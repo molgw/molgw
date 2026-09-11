@@ -1,0 +1,21 @@
+# implementation of self-consistent GW in MOLGW
+
+File `scgw_dg_v1.py` provides a valid and tested implementation of scGW using finite temperature formalism
+based on pyscf and sparse-ir libraries
+
+Goal:
+translate the python code into MOLGW fortran routines.
+
+Plan
+
+- [x] create a module `m_sparse_ir_tools.f90` following the spirit of `m_libxc_tools.f90` that contains all the interfaces to call the C API of sparce-ir using `ISO_C_BINDING`
+I don't want to fortran bindings.
+- [x] adapt the Makefile so to be able to link with MOLGW with sparse-ir and compile `m_sparse_ir_tools.f90`
+- [x] create a new file `m_scgw.f90` that contains a routine `calculate_scgw()` that implements the scGW loop, mimicing the python code.
+Limit the code the restricted HF starting point `nspin=1`, `scf='HF'`.
+Do not treat MPI or OPENMP parallelism at this stage. Only consider 1 core.
+- [x] turn the hardcoded scGW parameters (`scgw_beta`, `scgw_ir_eps`, `scgw_wmax_fact`, `scgw_maxiter`, `scgw_mix`, `scgw_e_tol`, `scgw_s_tol`) into input variables in `input_variables.yaml` and regenerate the automatic files with `utils/input_variables.py`
+- [x] insert call to `calculate_scgw()` in the main molgw.f90 when input variable is set to `postscf='SCGW'`
+- [x] create three test files for He atom, LiH and CO molecules running scgw in serial in cc-pVDZ basis.
+Add them to the test suite.  Check that the MOLGW implementation gives the same result as `scgw_dg_v1.py`
+- [x] define new timers with the methods from `m_timing.f90` to evaluate the hotspots of the scGW calculations, define a overall timer of the complete scGW calculations in routine `calculate_scgw()`
