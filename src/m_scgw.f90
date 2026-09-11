@@ -1,0 +1,741 @@
+!=========================================================================
+! This file is part of MOLGW.
+! Author: Fabien Bruneval
+!
+! This file contains
+! the finite-temperature, fully self-consistent GW method (scGW), solved
+! in the fixed restricted-HF molecular-orbital basis, formulated in terms
+! of dG = G - G_HF and using the intermediate representation (IR) with
+! sparse sampling (sparse-ir library, see m_sparse_ir_tools) for all
+! imaginary-time / Matsubara storage and transforms.
+!
+! This is a direct Fortran translation of the validated Python prototype
+! scgw_dg_v1.py. Restrictions of this first implementation:
+!   * restricted closed-shell reference only (nspin=1)
+!   * HF starting point only (scf='HF')
+!   * no MPI, no OpenMP: serial, single core
+!
+! Conventions (spatial orbitals, restricted / closed shell)
+! -----------------------------------------------------------------------
+! G(tau)      = -<T c(tau) c^+(0)>,  tau in (0,beta),  G(tau+beta) = -G(tau)
+! G_HF,p(tau) = -(1-f_p) e^{-(eps_p-mu) tau},   f = Fermi function
+! G_HF,p(iw_n)= 1 / (iw_n + mu - eps_p)
+! RI integrals: (pq|rs) = sum_P B[P,p,q] B[P,r,s]  (Coulomb metric absorbed
+!               in B; B is exactly eri_3center_mo from m_eri_ao_mo)
+! Pi_PQ(tau)  = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
+!               (spin-summed RPA bubble; G(-tau) = -G(beta-tau) supplies
+!               the sign)
+! Wc(inu)     = (1 - Pi(inu))^{-1} Pi(inu)      ("dressed" W_c = v^1/2...v^1/2)
+! Sigma_c(tau)= - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq  (per spin)
+! Dyson (solved for dG directly, keeps the exact 1/(iw)^2 tail):
+!   dG(iw) = [1 - G_HF(iw) M(iw)]^{-1} G_HF(iw) M(iw) G_HF(iw),
+!   M(iw)  = dF + Sigma_c(iw),   dF = F[gamma] - F_HF = veff[gamma - gamma_HF]
+! Density:  gamma = -2 G(tau -> beta^-) = diag(2 f(eps-mu)) - 2 dG(beta)
+! Energy:   E = E_nuc + Tr[h gamma] + 1/2 Tr[gamma veff(gamma)] + Ec_GM
+!   Ec_GM = (1/beta) sum_n Tr[Sigma_c(iw_n) G(iw_n)]
+!         = -sum_l p_l Tr[S_l G_l]   (IR coefficients; p_l = parity of u_l
+!                                     under tau -> beta - tau)
+!
+!=========================================================================
+#include "molgw.h"
+module m_scgw
+  use, intrinsic :: ISO_C_BINDING
+  use m_definitions
+  use m_warning
+  use m_inputparam, only: nspin, has_auxil_basis, &
+                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mix, scgw_e_tol, scgw_s_tol
+  use m_linear_algebra, only: invert
+  use m_hamiltonian_tools, only: h_ao_to_mo
+  use m_eri_ao_mo, only: eri_3center_mo, calculate_eri_3center_mo, destroy_eri_3center_mo
+  use m_sparse_ir_tools
+
+  implicit none
+  private
+
+  public :: calculate_scgw
+
+  !=========================================================================
+  ! scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mix, scgw_e_tol,
+  ! scgw_s_tol are input variables (see input_variables.yaml); their defaults
+  ! mirror scgw_dg_v1.py. Only the chemical-potential bisection tolerance
+  ! below is an internal numerical detail, not exposed as an input variable.
+  !=========================================================================
+  real(dp), parameter :: scgw_mu_xtol   = 1.0e-11_dp ! chemical-potential bisection tolerance
+
+
+contains
+
+
+!=========================================================================
+subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
+  real(dp), intent(in)  :: occupation(:, :), energy(:, :)
+  real(dp), intent(in)  :: c_matrix(:, :, :)
+  real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
+  real(dp), intent(in)  :: nuc_nuc
+  real(dp), intent(out) :: escgw
+  !=====
+  ! molecule / reference HF
+  integer               :: nbf, nstate, naux, nocc
+  real(dp), allocatable :: eps(:)
+  real(dp), allocatable :: h_ao_core(:, :), h_mo3(:, :, :)
+  real(dp), allocatable :: h_mo(:, :), gamma_hf0(:, :), gamma(:, :)
+  real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :)
+  real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
+  integer               :: pstate, istate, il, iscf, ibisect
+  logical               :: converged
+  !
+  ! IR bases and sparse sampling grids
+  real(dp)                :: wmax
+  type(C_PTR)             :: kernel, sve, basis_f, basis_b, funcs_uf, funcs_ub
+  type(C_PTR)             :: samp_tauf, samp_matsuf, samp_taub, samp_matsub
+  integer(C_INT)          :: status, lf, lb, ntauf, ntaub, nwf, nwb
+  real(dp), allocatable    :: tauf(:), taub(:), betataub(:)
+  integer(C_INT64_T), allocatable :: nfidx(:), nbidx(:)
+  complex(dp), allocatable :: iwf(:)
+  real(dp), allocatable    :: uf_tauf(:, :), uf_taub(:, :), uf_taubr(:, :), uf_beta(:), ub_tauf(:, :)
+  real(dp), allocatable    :: uf_beta_mat(:, :)
+  real(dp)                :: beta_pt(1)
+  real(dp), allocatable    :: par(:)
+  real(dp)                :: tt(3), btt(3)
+  integer                 :: idx_par
+  !
+  ! self-consistency loop working arrays
+  complex(dp), allocatable :: sc_iw(:, :, :), sc_iw_new(:, :, :)
+  real(dp), allocatable    :: cf(:, :, :), dgam(:, :)
+  real(dp), allocatable    :: gtf(:, :, :), gtb(:, :, :), gtbr(:, :, :)
+  real(dp), allocatable    :: ghf_tauf(:, :), ghf_taub(:, :), ghf_taubr(:, :)
+  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :), pi_iv(:, :, :)
+  complex(dp), allocatable :: pi_iv_cmplx(:, :, :), wc_iv_cmplx(:, :, :)
+  real(dp), allocatable    :: wc_iv(:, :, :), wc_coeffs(:, :, :), wc_tf(:, :, :)
+  real(dp), allocatable    :: sc_t(:, :, :), cs(:, :, :), cg(:, :, :)
+  real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
+  real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
+  integer                 :: iaux, iwpt
+  !=====
+
+  write(stdout, '(/,1x,a)') '=================================================='
+  write(stdout, '(1x,a)')   'Finite-temperature self-consistent GW (scGW)'
+  write(stdout, '(1x,a)')   'IR / sparse-ir formulation, restricted HF reference'
+  write(stdout, '(1x,a,/)') '=================================================='
+
+  if( nspin /= 1 ) call die('calculate_scgw: scGW is only implemented for nspin=1 (restricted, closed-shell)')
+  if( .NOT. has_auxil_basis ) call die('calculate_scgw: scGW requires an auxiliary basis (RI approximation)')
+
+  !
+  ! 1. molecule and reference HF
+  !
+  nbf    = SIZE(c_matrix, DIM=1)
+  nstate = SIZE(c_matrix, DIM=2)
+
+  allocate(eps(nstate))
+  eps(:) = energy(:, 1)
+
+  nocc = 0
+  do istate=1, nstate
+    if( occupation(istate, 1) > completely_empty ) nocc = istate
+  end do
+  nelec = SUM(occupation(:, 1))
+
+  allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
+  h_ao_core(:, :) = hamiltonian_kinetic(:, :) + hamiltonian_nucleus(:, :)
+  call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
+  h_mo(:, :) = h_mo3(:, :, 1)
+  deallocate(h_ao_core, h_mo3)
+
+  allocate(gamma_hf0(nstate, nstate))
+  gamma_hf0(:, :) = 0.0_dp
+  do istate=1, nstate
+    gamma_hf0(istate, istate) = occupation(istate, 1)
+  end do
+
+  write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (Ha) = ', &
+                                                 eps(MIN(nocc+1, nstate)) - eps(MAX(nocc, 1))
+
+  !
+  ! 2. density-fitted MO integrals B[P,p,q] (exactly eri_3center_mo)
+  !
+  call calculate_eri_3center_mo(c_matrix, 1, nstate, 1, nstate, only_one_spin=.TRUE.)
+  naux = SIZE(eri_3center_mo, DIM=1)
+  write(stdout, '(1x,a,i6)') 'RI: naux = ', naux
+
+  !
+  ! 3. IR bases and sparse sampling grids
+  !
+  wmax = scgw_wmax_fact * ( MAXVAL(eps) - MINVAL(eps) )
+
+  kernel = spir_logistic_kernel_new(scgw_beta*wmax, status)
+  call sparseir_check(status, 'spir_logistic_kernel_new')
+
+  sve = spir_sve_result_new(kernel, scgw_ir_eps, -1_C_INT, -1_C_INT, IR_TWORK_AUTO, status)
+  call sparseir_check(status, 'spir_sve_result_new')
+
+  basis_f = spir_basis_new(IR_STATISTICS_FERMIONIC, scgw_beta, wmax, scgw_ir_eps, kernel, sve, -1_C_INT, status)
+  call sparseir_check(status, 'spir_basis_new (fermionic)')
+  basis_b = spir_basis_new(IR_STATISTICS_BOSONIC, scgw_beta, wmax, scgw_ir_eps, kernel, sve, -1_C_INT, status)
+  call sparseir_check(status, 'spir_basis_new (bosonic)')
+
+  status = spir_basis_get_size(basis_f, lf)
+  call sparseir_check(status, 'spir_basis_get_size (fermionic)')
+  status = spir_basis_get_size(basis_b, lb)
+  call sparseir_check(status, 'spir_basis_get_size (bosonic)')
+
+  funcs_uf = spir_basis_get_u(basis_f, status)
+  call sparseir_check(status, 'spir_basis_get_u (fermionic)')
+  funcs_ub = spir_basis_get_u(basis_b, status)
+  call sparseir_check(status, 'spir_basis_get_u (bosonic)')
+
+  ! library-recommended (default) sparse sampling points
+  status = spir_basis_get_n_default_taus(basis_f, ntauf)
+  call sparseir_check(status, 'n_default_taus (fermionic)')
+  allocate(tauf(ntauf))
+  status = spir_basis_get_default_taus(basis_f, tauf)
+  call sparseir_check(status, 'default_taus (fermionic)')
+
+  status = spir_basis_get_n_default_taus(basis_b, ntaub)
+  call sparseir_check(status, 'n_default_taus (bosonic)')
+  allocate(taub(ntaub), betataub(ntaub))
+  status = spir_basis_get_default_taus(basis_b, taub)
+  call sparseir_check(status, 'default_taus (bosonic)')
+  betataub(:) = scgw_beta - taub(:)
+
+  status = spir_basis_get_n_default_matsus(basis_f, .FALSE._C_BOOL, nwf)
+  call sparseir_check(status, 'n_default_matsus (fermionic)')
+  allocate(nfidx(nwf), iwf(nwf))
+  status = spir_basis_get_default_matsus(basis_f, .FALSE._C_BOOL, nfidx)
+  call sparseir_check(status, 'default_matsus (fermionic)')
+  iwf(:) = CMPLX(0.0_dp, pi*REAL(nfidx(:), dp)/scgw_beta, dp)
+
+  status = spir_basis_get_n_default_matsus(basis_b, .FALSE._C_BOOL, nwb)
+  call sparseir_check(status, 'n_default_matsus (bosonic)')
+  allocate(nbidx(nwb))
+  status = spir_basis_get_default_matsus(basis_b, .FALSE._C_BOOL, nbidx)
+  call sparseir_check(status, 'default_matsus (bosonic)')
+
+  samp_tauf   = spir_tau_sampling_new(basis_f, ntauf, tauf, status)
+  call sparseir_check(status, 'spir_tau_sampling_new (fermionic)')
+  samp_matsuf = spir_matsu_sampling_new(basis_f, .FALSE._C_BOOL, nwf, nfidx, status)
+  call sparseir_check(status, 'spir_matsu_sampling_new (fermionic)')
+  samp_taub   = spir_tau_sampling_new(basis_b, ntaub, taub, status)
+  call sparseir_check(status, 'spir_tau_sampling_new (bosonic)')
+  samp_matsub = spir_matsu_sampling_new(basis_b, .FALSE._C_BOOL, nwb, nbidx, status)
+  call sparseir_check(status, 'spir_matsu_sampling_new (bosonic)')
+
+  ! basis functions u_l evaluated on the various tau grids
+  allocate(uf_tauf(lf, ntauf), uf_taub(lf, ntaub), uf_taubr(lf, ntaub), uf_beta(lf), ub_tauf(lb, ntauf))
+  call sir_eval_u(funcs_uf, ntauf, tauf, lf, uf_tauf)
+  call sir_eval_u(funcs_uf, ntaub, taub, lf, uf_taub)
+  call sir_eval_u(funcs_uf, ntaub, betataub, lf, uf_taubr)
+  call sir_eval_u(funcs_ub, ntauf, tauf, lb, ub_tauf)
+
+  allocate(uf_beta_mat(lf, 1))
+  beta_pt(1) = scgw_beta
+  call sir_eval_u(funcs_uf, 1, beta_pt, lf, uf_beta_mat)
+  uf_beta(:) = uf_beta_mat(:, 1)
+  deallocate(uf_beta_mat)
+
+  ! parity p_l of u_l under tau -> beta - tau (needed for the GM energy)
+  tt(:)  = scgw_beta * [0.17_dp, 0.29_dp, 0.41_dp]
+  btt(:) = scgw_beta - tt(:)
+  allocate(par(lf))
+  block
+    real(dp), allocatable :: num_l(:, :), den_l(:, :)
+    allocate(num_l(lf, 3), den_l(lf, 3))
+    call sir_eval_u(funcs_uf, 3, btt, lf, num_l)
+    call sir_eval_u(funcs_uf, 3, tt, lf, den_l)
+    do il=1, lf
+      idx_par = MAXLOC(ABS(den_l(il, :)), DIM=1)
+      par(il) = ANINT(num_l(il, idx_par)/den_l(il, idx_par))
+    end do
+    deallocate(num_l, den_l)
+  end block
+
+  write(stdout, '(1x,a,f8.1,4x,a,i0,4x,a,i0)') 'IR: Lambda = ', scgw_beta*wmax, 'L_F = ', lf, 'L_B = ', lb
+
+  !
+  ! 4. allocate the self-consistency loop working arrays
+  !
+  allocate(df(nstate, nstate), gamma(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
+  allocate(sc_iw(nwf, nstate, nstate), sc_iw_new(nwf, nstate, nstate))
+  allocate(cf(lf, nstate, nstate), dgam(nstate, nstate))
+  allocate(gtf(ntauf, nstate, nstate), gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate))
+  allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
+  allocate(pi_tau(ntaub, naux, naux), pi_coeffs(lb, naux, naux), pi_iv(nwb, naux, naux))
+  allocate(pi_iv_cmplx(nwb, naux, naux), wc_iv_cmplx(nwb, naux, naux))
+  allocate(wc_iv(nwb, naux, naux), wc_coeffs(lb, naux, naux), wc_tf(ntauf, naux, naux))
+  allocate(sc_t(ntauf, nstate, nstate), cs(lf, nstate, nstate), cg(lf, nstate, nstate))
+  allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
+
+  df(:, :)    = 0.0_dp
+  sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
+  cf(:, :, :) = 0.0_dp
+  dgam(:, :)  = 0.0_dp
+
+  call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma_hf0, veff_gamma)
+  e_hf = nuc_nuc + scgw_trace_matmul(h_mo, gamma_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma_hf0)
+  write(stdout, '(1x,a,f16.8,/)') 'Reference RHF total energy (Ha): ', e_hf
+  e_old = e_hf
+  e_tot = e_hf
+
+  !
+  ! 5. self-consistency loop
+  !
+  converged = .FALSE.
+  do iscf=1, scgw_maxiter
+
+    !
+    ! chemical potential: Tr gamma = nelec (smooth at finite T), by bisection
+    ! (cf, dgam are updated as a side effect of every nelec_residual() call)
+    !
+    mu_lo = MINVAL(eps) - 2.0_dp
+    mu_hi = MAXVAL(eps) + 2.0_dp
+    f_lo = nelec_residual(mu_lo)
+    f_hi = nelec_residual(mu_hi)
+    if( f_lo*f_hi > 0.0_dp ) call die('calculate_scgw: chemical potential search interval does not bracket a root')
+    do ibisect=1, 100
+      mu = 0.5_dp*(mu_lo+mu_hi)
+      f_mid = nelec_residual(mu)
+      if( f_lo*f_mid <= 0.0_dp ) then
+        mu_hi = mu
+        f_hi  = f_mid
+      else
+        mu_lo = mu
+        f_lo  = f_mid
+      end if
+      if( ABS(mu_hi-mu_lo) < scgw_mu_xtol ) exit
+    end do
+
+    gamma(:, :) = 0.0_dp
+    do pstate=1, nstate
+      gamma(pstate, pstate) = 2.0_dp*scgw_fermi(eps(pstate)-mu)
+    end do
+    gamma(:, :) = gamma(:, :) + dgam(:, :)
+
+    !
+    ! static (Hartree + exchange) update, exact in the correlated density
+    !
+    call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
+    df(:, :) = (1.0_dp-scgw_mix)*df(:, :) + scgw_mix*veff_dgamma(:, :)
+
+    !
+    ! G on the tau grids: G = G_HF + dG
+    !
+    call scgw_g_hf_tau(ntauf, tauf, nstate, mu, eps, ghf_tauf)
+    call scgw_g_hf_tau(ntaub, taub, nstate, mu, eps, ghf_taub)
+    call scgw_g_hf_tau(ntaub, betataub, nstate, mu, eps, ghf_taubr)
+    call scgw_tau_from_coeffs(uf_tauf, cf, gtf)
+    call scgw_tau_from_coeffs(uf_taub, cf, gtb)
+    call scgw_tau_from_coeffs(uf_taubr, cf, gtbr)
+    do pstate=1, nstate
+      gtf(:, pstate, pstate)  = gtf(:, pstate, pstate)  + ghf_tauf(:, pstate)
+      gtb(:, pstate, pstate)  = gtb(:, pstate, pstate)  + ghf_taub(:, pstate)
+      gtbr(:, pstate, pstate) = gtbr(:, pstate, pstate) + ghf_taubr(:, pstate)
+    end do
+
+    !
+    ! polarizability Pi(tau_B), transform to bosonic i*nu
+    !
+    call scgw_polarizability_tau(naux, nstate, ntaub, eri_3center_mo(:, :, :, 1), gtb, gtbr, pi_tau)
+    call sir_fit_dd(samp_taub, ntaub, lb, naux, pi_tau, pi_coeffs)
+    call sir_eval_dz(samp_matsub, lb, nwb, naux, pi_coeffs, pi_iv_cmplx)
+    pi_iv(:, :, :) = REAL(pi_iv_cmplx(:, :, :), dp)
+
+    !
+    ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
+    !
+    do iwpt=1, nwb
+      amat_aux(:, :) = -pi_iv(iwpt, :, :)
+      do iaux=1, naux
+        amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
+      end do
+      call invert(amat_aux, ainv_aux)
+      wc_iv(iwpt, :, :) = MATMUL(ainv_aux, pi_iv(iwpt, :, :))
+    end do
+    wc_iv_cmplx(:, :, :) = CMPLX(wc_iv(:, :, :), 0.0_dp, dp)
+    call sir_fit_zd(samp_matsub, nwb, lb, naux, wc_iv_cmplx, wc_coeffs)
+    call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
+
+    !
+    ! self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
+    !
+    call scgw_selfenergy_tau(naux, nstate, ntauf, eri_3center_mo(:, :, :, 1), gtf, wc_tf, sc_t)
+    call sir_fit_dd(samp_tauf, ntauf, lf, nstate, sc_t, cs)
+    call sir_eval_dz(samp_matsuf, lf, nwf, nstate, cs, sc_iw_new)
+    ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
+    sc_iw(:, :, :) = (1.0_dp-scgw_mix)*sc_iw(:, :, :) + scgw_mix*sc_iw_new(:, :, :)
+
+    !
+    ! Galitskii-Migdal energy
+    !
+    call sir_fit_dd(samp_tauf, ntauf, lf, nstate, gtf, cg)
+    ec = 0.0_dp
+    do il=1, lf
+      ec = ec - par(il)*scgw_trace_matmul(cs(il, :, :), cg(il, :, :))
+    end do
+
+    call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma, veff_gamma)
+    e_tot = nuc_nuc + scgw_trace_matmul(h_mo, gamma) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma) + ec
+
+    decay = MAXVAL(ABS(cf(lf, :, :))) / MAX(MAXVAL(ABS(cf(1, :, :))), 1.0e-300_dp)
+
+    write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
+      'scGW it=', iscf, 'E=', e_tot, 'Ec=', ec, 'mu=', mu, '|dSigma|=', ds, 'IR-decay=', decay
+
+    if( ABS(e_tot-e_old) < scgw_e_tol .AND. ds < scgw_s_tol ) then
+      converged = .TRUE.
+      write(stdout, '(1x,a,/)') 'scGW cycle converged.'
+      exit
+    end if
+    e_old = e_tot
+
+  end do
+
+  if( .NOT. converged ) call issue_warning('calculate_scgw: scGW cycle did NOT converge within scgw_maxiter iterations')
+
+  write(stdout, '(1x,a,f16.8)')   'scGW total energy  (Ha): ', e_tot
+  write(stdout, '(1x,a,f16.8)')   'HF total energy    (Ha): ', e_hf
+  write(stdout, '(1x,a,f16.8,/)') 'GM correlation     (Ha): ', ec
+
+  escgw = e_tot
+
+  !
+  ! cleanup
+  !
+  call destroy_eri_3center_mo()
+
+  call spir_funcs_release(funcs_uf)
+  call spir_funcs_release(funcs_ub)
+  call spir_sampling_release(samp_tauf)
+  call spir_sampling_release(samp_matsuf)
+  call spir_sampling_release(samp_taub)
+  call spir_sampling_release(samp_matsub)
+  call spir_basis_release(basis_f)
+  call spir_basis_release(basis_b)
+  call spir_sve_result_release(sve)
+  call spir_kernel_release(kernel)
+
+
+contains
+
+
+  !=========================================================================
+  ! dG(iw) on the sparse fermionic Matsubara frequencies, at chemical
+  ! potential mu_try, with the (host-associated) current dF and Sigma_c(iw).
+  !=========================================================================
+  subroutine solve_dyson_at_mu(mu_try, dg_iw)
+    real(dp), intent(in)     :: mu_try
+    complex(dp), intent(out) :: dg_iw(nwf, nstate, nstate)
+    !=====
+    complex(dp) :: g0(nstate), mmat(nstate, nstate), g0m(nstate, nstate)
+    complex(dp) :: amat(nstate, nstate), ainv(nstate, nstate), rhs(nstate, nstate)
+    integer     :: iw, ip, iq
+    !=====
+
+    do iw=1, nwf
+      do ip=1, nstate
+        g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - eps(ip) )
+      end do
+      mmat(:, :) = df(:, :) + sc_iw(iw, :, :)
+      do iq=1, nstate
+        do ip=1, nstate
+          g0m(ip, iq) = g0(ip)*mmat(ip, iq)
+        end do
+      end do
+      amat(:, :) = -g0m(:, :)
+      do ip=1, nstate
+        amat(ip, ip) = amat(ip, ip) + (1.0_dp, 0.0_dp)
+      end do
+      call invert(amat, ainv)
+      do iq=1, nstate
+        rhs(:, iq) = g0m(:, iq)*g0(iq)
+      end do
+      dg_iw(iw, :, :) = MATMUL(ainv, rhs)
+    end do
+
+  end subroutine solve_dyson_at_mu
+
+
+  !=========================================================================
+  ! residual of Tr[gamma(mu)] - nelec ; updates the host cf and dgam
+  ! (IR coefficients of dG and the resulting dgamma) as a side effect, so
+  ! that after the bisection search converges, cf and dgam are consistent
+  ! with the returned mu without any extra evaluation.
+  !=========================================================================
+  function nelec_residual(mu_try) result(resid)
+    real(dp), intent(in) :: mu_try
+    real(dp)              :: resid
+    !=====
+    complex(dp) :: dg_iw(nwf, nstate, nstate)
+    integer     :: ip, iq
+    !=====
+
+    call solve_dyson_at_mu(mu_try, dg_iw)
+    call sir_fit_zd(samp_matsuf, nwf, lf, nstate, dg_iw, cf)
+
+    do iq=1, nstate
+      do ip=1, nstate
+        dgam(ip, iq) = -2.0_dp * DOT_PRODUCT(uf_beta(:), cf(:, ip, iq))
+      end do
+    end do
+
+    resid = 2.0_dp*SUM(scgw_fermi(eps(:)-mu_try))
+    do ip=1, nstate
+      resid = resid + dgam(ip, ip)
+    end do
+    resid = resid - nelec
+
+  end function nelec_residual
+
+
+  end subroutine calculate_scgw
+
+
+!=========================================================================
+! Fermi-Dirac occupation number 1/(e^{beta x}+1), stable form.
+!=========================================================================
+elemental function scgw_fermi(x) result(f)
+  real(dp), intent(in) :: x
+  real(dp)             :: f
+  !=====
+
+  f = 0.5_dp*(1.0_dp - TANH(0.5_dp*scgw_beta*x))
+
+end function scgw_fermi
+
+
+!=========================================================================
+! Stable log(1+e^y) = logaddexp(0,y)
+!=========================================================================
+elemental function scgw_logaddexp0(y) result(f)
+  real(dp), intent(in) :: y
+  real(dp)             :: f
+  !=====
+
+  f = MAX(0.0_dp, y) + LOG(1.0_dp + EXP(-ABS(y)))
+
+end function scgw_logaddexp0
+
+
+!=========================================================================
+! Diagonal G_HF,p(tau) = -(1-f_p) e^{-(eps_p-mu) tau}, tau in [0,beta].
+! Exponent -x*t - log(1+e^{-beta x}) is <= 0 for both signs of x: stable.
+!=========================================================================
+subroutine scgw_g_hf_tau(ntau, tau, nstate, mu, eps, gtau)
+  integer, intent(in)   :: ntau, nstate
+  real(dp), intent(in)  :: tau(ntau), mu, eps(nstate)
+  real(dp), intent(out) :: gtau(ntau, nstate)
+  !=====
+  integer  :: itau, pstate
+  real(dp) :: x
+  !=====
+
+  do pstate=1, nstate
+    x = eps(pstate) - mu
+    do itau=1, ntau
+      gtau(itau, pstate) = -EXP( -x*tau(itau) - scgw_logaddexp0(-scgw_beta*x) )
+    end do
+  end do
+
+end subroutine scgw_g_hf_tau
+
+
+!=========================================================================
+! J[dm] - 1/2 K[dm] in the MO basis from RI integrals B (dm spin-summed)
+!=========================================================================
+subroutine scgw_veff_mo(naux, nstate, bmo, dm, veff)
+  integer, intent(in)   :: naux, nstate
+  real(dp), intent(in)  :: bmo(naux, nstate, nstate)
+  real(dp), intent(in)  :: dm(nstate, nstate)
+  real(dp), intent(out) :: veff(nstate, nstate)
+  !=====
+  real(dp) :: vaux(naux), kmat(nstate, nstate), tmp(nstate, nstate)
+  integer  :: iaux, pstate, qstate
+  !=====
+
+  do iaux=1, naux
+    vaux(iaux) = SUM( bmo(iaux, :, :) * dm(:, :) )
+  end do
+
+  do qstate=1, nstate
+    do pstate=1, nstate
+      veff(pstate, qstate) = DOT_PRODUCT(bmo(:, pstate, qstate), vaux(:))
+    end do
+  end do
+
+  kmat(:, :) = 0.0_dp
+  do iaux=1, naux
+    tmp(:, :)  = MATMUL(bmo(iaux, :, :), dm(:, :))
+    kmat(:, :) = kmat(:, :) + MATMUL(tmp, bmo(iaux, :, :))
+  end do
+
+  veff(:, :) = veff(:, :) - 0.5_dp*kmat(:, :)
+
+end subroutine scgw_veff_mo
+
+
+!=========================================================================
+! Tr[A @ B] = sum_pq A(p,q) B(q,p)
+!=========================================================================
+function scgw_trace_matmul(amat, bmat) result(tr)
+  real(dp), intent(in) :: amat(:, :), bmat(:, :)
+  real(dp)             :: tr
+  !=====
+
+  tr = SUM( amat(:, :) * TRANSPOSE(bmat(:, :)) )
+
+end function scgw_trace_matmul
+
+
+!=========================================================================
+! values(t,p,q) = sum_l umat(l,t) * coeffs(l,p,q)
+! (reconstruct a tau-dependent matrix quantity from its IR coefficients)
+!=========================================================================
+subroutine scgw_tau_from_coeffs(umat, coeffs, values)
+  real(dp), intent(in)  :: umat(:, :)
+  real(dp), intent(in)  :: coeffs(:, :, :)
+  real(dp), intent(out) :: values(:, :, :)
+  !=====
+  integer :: lsize, npts, n2
+  !=====
+
+  lsize = SIZE(umat, DIM=1)
+  npts  = SIZE(umat, DIM=2)
+  n2    = SIZE(coeffs, DIM=2)
+
+  values(:, :, :) = RESHAPE( MATMUL( TRANSPOSE(umat), RESHAPE(coeffs, [lsize, n2*n2]) ), [npts, n2, n2] )
+
+end subroutine scgw_tau_from_coeffs
+
+
+!=========================================================================
+! Pi_PQ(tau) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
+! (spin-summed RPA bubble)
+!=========================================================================
+subroutine scgw_polarizability_tau(naux, nstate, ntaub, bmo, gtb, gtbr, pi_tau)
+  integer, intent(in)   :: naux, nstate, ntaub
+  real(dp), intent(in)  :: bmo(naux, nstate, nstate)
+  real(dp), intent(in)  :: gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate)
+  real(dp), intent(out) :: pi_tau(ntaub, naux, naux)
+  !=====
+  real(dp) :: dmat(nstate, nstate), emat(nstate, nstate)
+  real(dp) :: e_all(naux, nstate*nstate), bmo_flat(naux, nstate*nstate)
+  integer  :: itau, iaux
+  !=====
+
+  bmo_flat(:, :) = RESHAPE(bmo, [naux, nstate*nstate])
+
+  do itau=1, ntaub
+    do iaux=1, naux
+      dmat(:, :) = MATMUL(bmo(iaux, :, :), gtb(itau, :, :))
+      emat(:, :) = MATMUL(TRANSPOSE(dmat), TRANSPOSE(gtbr(itau, :, :)))
+      e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
+    end do
+    pi_tau(itau, :, :) = -2.0_dp * MATMUL(e_all, TRANSPOSE(bmo_flat))
+  end do
+
+end subroutine scgw_polarizability_tau
+
+
+!=========================================================================
+! Sigma_c(tau_F) = - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq
+!=========================================================================
+subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
+  integer, intent(in)   :: naux, nstate, ntauf
+  real(dp), intent(in)  :: bmo(naux, nstate, nstate)
+  real(dp), intent(in)  :: gtf(ntauf, nstate, nstate)
+  real(dp), intent(in)  :: wc_tf(ntauf, naux, naux)
+  real(dp), intent(out) :: sc_t(ntauf, nstate, nstate)
+  !=====
+  real(dp) :: t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate), umat(nstate, nstate)
+  integer  :: itau, iaux
+  !=====
+
+  do itau=1, ntauf
+    do iaux=1, naux
+      t_flat(iaux, :) = RESHAPE( MATMUL(bmo(iaux, :, :), gtf(itau, :, :)), [nstate*nstate] )
+    end do
+    u_flat(:, :) = MATMUL(TRANSPOSE(wc_tf(itau, :, :)), t_flat)
+
+    sc_t(itau, :, :) = 0.0_dp
+    do iaux=1, naux
+      umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
+      sc_t(itau, :, :) = sc_t(itau, :, :) - MATMUL(umat, bmo(iaux, :, :))
+    end do
+  end do
+
+end subroutine scgw_selfenergy_tau
+
+
+!=========================================================================
+! Thin wrappers around the m_sparse_ir_tools C-API bindings: all the
+! quantities manipulated here are 3-index arrays (l|tau|iw, n2, n2), always
+! stored with the sampling/IR-coefficient axis first, matching the sparse-ir
+! COLUMN_MAJOR / target_dim=0 convention directly.
+!=========================================================================
+subroutine sir_eval_u(funcs, npts, xpts, lsize, umat)
+  type(C_PTR), intent(in) :: funcs
+  integer, intent(in)     :: npts, lsize
+  real(dp), intent(in)    :: xpts(npts)
+  real(dp), intent(out)   :: umat(lsize, npts)
+  !=====
+  integer(C_INT) :: status
+  !=====
+
+  status = spir_funcs_batch_eval(funcs, IR_ORDER_COLUMN_MAJOR, INT(npts, C_INT), xpts, umat)
+  call sparseir_check(status, 'spir_funcs_batch_eval')
+
+end subroutine sir_eval_u
+
+
+!=========================================================================
+subroutine sir_fit_dd(sampling, npts, lsize, n2, values, coeffs)
+  type(C_PTR), intent(in) :: sampling
+  integer, intent(in)     :: npts, lsize, n2
+  real(dp), intent(in)    :: values(npts, n2, n2)
+  real(dp), intent(out)   :: coeffs(lsize, n2, n2)
+  !=====
+  integer(C_INT) :: dims(3), status
+  !=====
+
+  dims(:) = [INT(npts, C_INT), INT(n2, C_INT), INT(n2, C_INT)]
+  status = spir_sampling_fit_dd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, values, coeffs)
+  call sparseir_check(status, 'spir_sampling_fit_dd')
+
+end subroutine sir_fit_dd
+
+
+!=========================================================================
+subroutine sir_fit_zd(sampling, npts, lsize, n2, values, coeffs)
+  type(C_PTR), intent(in) :: sampling
+  integer, intent(in)     :: npts, lsize, n2
+  complex(dp), intent(in) :: values(npts, n2, n2)
+  real(dp), intent(out)   :: coeffs(lsize, n2, n2)
+  !=====
+  integer(C_INT) :: dims(3), status
+  !=====
+
+  dims(:) = [INT(npts, C_INT), INT(n2, C_INT), INT(n2, C_INT)]
+  status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, values, coeffs)
+  call sparseir_check(status, 'spir_sampling_fit_zd')
+
+end subroutine sir_fit_zd
+
+
+!=========================================================================
+subroutine sir_eval_dz(sampling, lsize, npts, n2, coeffs, values)
+  type(C_PTR), intent(in)   :: sampling
+  integer, intent(in)       :: lsize, npts, n2
+  real(dp), intent(in)      :: coeffs(lsize, n2, n2)
+  complex(dp), intent(out)  :: values(npts, n2, n2)
+  !=====
+  integer(C_INT) :: dims(3), status
+  !=====
+
+  dims(:) = [INT(lsize, C_INT), INT(n2, C_INT), INT(n2, C_INT)]
+  status = spir_sampling_eval_dz(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, coeffs, values)
+  call sparseir_check(status, 'spir_sampling_eval_dz')
+
+end subroutine sir_eval_dz
+
+
+end module m_scgw
+!=========================================================================

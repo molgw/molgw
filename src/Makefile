@@ -232,7 +232,7 @@ level030: m_eri_calculate.o m_density_tools.o m_io.o
 
 level035: m_eri_ao_mo.o
 
-level040: m_hamiltonian_twobodies.o m_hamiltonian_onebody.o m_tddft_fxc.o
+level040: m_hamiltonian_twobodies.o m_hamiltonian_onebody.o m_tddft_fxc.o m_scgw.o
 
 level045: m_spectral_function.o m_hamiltonian_periodic.o
 
@@ -548,6 +548,10 @@ m_spectral_function.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o
 m_eri_ao_mo.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_basis_set.o m_inputparam.o \
                m_scalapack.o m_eri.o m_eri_ao_mo.f90
 	$(FC_W_OPTS) -c m_eri_ao_mo.f90 $(LIBXC_INCS)
+
+m_scgw.o: m_definitions.o m_warning.o m_inputparam.o m_linear_algebra.o m_hamiltonian_tools.o m_eri_ao_mo.o \
+          m_sparse_ir_tools.o m_scgw.f90
+	$(FC_W_OPTS) -c m_scgw.f90 $(LIBXC_INCS)
 
 m_spectra.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_basis_set.o m_inputparam.o m_mpi.o m_cart_to_pure.o \
                m_scalapack.o m_spectral_function.o m_hamiltonian_onebody.o m_spectra.f90

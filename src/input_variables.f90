@@ -147,6 +147,13 @@
     rcut_mbpt,       &
     rdm_filtering_mo,       &
     rdm_filtering_no,       &
+    scgw_beta,       &
+    scgw_e_tol,       &
+    scgw_ir_eps,       &
+    scgw_maxiter,       &
+    scgw_mix,       &
+    scgw_s_tol,       &
+    scgw_wmax_fact,       &
     scissor,       &
     selfenergy_state_max,       &
     selfenergy_state_min,       &
@@ -401,6 +408,13 @@
  rcut_mbpt = 1.0_dp 
  rdm_filtering_mo = 0
  rdm_filtering_no = 0
+ scgw_beta = 100.0_dp 
+ scgw_e_tol = 1e-08_dp 
+ scgw_ir_eps = 1e-07_dp 
+ scgw_maxiter = 60
+ scgw_mix = 0.4_dp 
+ scgw_s_tol = 1e-06_dp 
+ scgw_wmax_fact = 3.0_dp 
  scissor = 0.0_dp 
  selfenergy_state_max = 100000
  selfenergy_state_min = 1

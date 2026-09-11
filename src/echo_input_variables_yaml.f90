@@ -215,6 +215,13 @@
  write(unit_yaml, '(4x,a,27x,a)') 'scf:', TRIM(scf) 
  write(unit_yaml, '(4x,a,14x,a)') 'scf_diago_flavor:', TRIM(scf_diago_flavor) 
  write(unit_yaml, '(4x,a,14x,es16.8)') 'scf_energy_shift:', scf_energy_shift 
+ write(unit_yaml, '(4x,a,21x,es16.8)') 'scgw_beta:', scgw_beta 
+ write(unit_yaml, '(4x,a,20x,es16.8)') 'scgw_e_tol:', scgw_e_tol 
+ write(unit_yaml, '(4x,a,19x,es16.8)') 'scgw_ir_eps:', scgw_ir_eps 
+ write(unit_yaml, '(4x,a,18x,i8)') 'scgw_maxiter:', scgw_maxiter 
+ write(unit_yaml, '(4x,a,22x,es16.8)') 'scgw_mix:', scgw_mix 
+ write(unit_yaml, '(4x,a,20x,es16.8)') 'scgw_s_tol:', scgw_s_tol 
+ write(unit_yaml, '(4x,a,16x,es16.8)') 'scgw_wmax_fact:', scgw_wmax_fact 
  write(unit_yaml, '(4x,a,23x,es16.8)') 'scissor:', scissor 
  write(unit_yaml, '(4x,a,10x,i8)') 'selfenergy_state_max:', selfenergy_state_max 
  write(unit_yaml, '(4x,a,10x,i8)') 'selfenergy_state_min:', selfenergy_state_min 

@@ -139,6 +139,13 @@
 [rcut_mbpt](#rcut_mbpt)
 [rdm_filtering_mo](#rdm_filtering_mo)
 [rdm_filtering_no](#rdm_filtering_no)
+[scgw_beta](#scgw_beta)
+[scgw_e_tol](#scgw_e_tol)
+[scgw_ir_eps](#scgw_ir_eps)
+[scgw_maxiter](#scgw_maxiter)
+[scgw_mix](#scgw_mix)
+[scgw_s_tol](#scgw_s_tol)
+[scgw_wmax_fact](#scgw_wmax_fact)
 [scissor](#scissor)
 [selfenergy_state_max](#selfenergy_state_max)
 [selfenergy_state_min](#selfenergy_state_min)
@@ -3655,6 +3662,132 @@ Selects the LAPACK/ScaLAPACK diagonalization routines in the SCF cycles. Current
 **Description:**
 
 Shifts the energy of the projectile to tune its occupation. A positive value would depopulate the projectile (=creates a positive ion).
+
+
+---
+### scgw_beta
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 100.0
+
+**Description:**
+
+Sets the inverse temperature beta (in Ha^-1) of the finite-temperature Green's function used in the self-consistent GW (scGW) calculation. A larger value gets closer to the T=0 limit, but requires beta times the HOMO-LUMO gap to remain much larger than 1 for the intermediate representation (IR) sparse sampling to stay well-conditioned.
+
+
+---
+### scgw_e_tol
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 1e-08
+
+**Description:**
+
+Sets the total energy convergence criterion (in Hartree) of the self-consistent GW (scGW) cycle.
+
+
+---
+### scgw_ir_eps
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 1e-07
+
+**Description:**
+
+Sets the accuracy of the intermediate representation (IR) basis used to compress the imaginary-time and Matsubara Green's functions in the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_maxiter
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** integer
+
+**Default:** 60
+
+**Description:**
+
+Sets the maximum number of self-consistency iterations in the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_mix
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 0.4
+
+**Description:**
+
+Sets the linear mixing parameter used to update the correlation self-energy Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_s_tol
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 1e-06
+
+**Description:**
+
+Sets the self-energy convergence criterion (maximum absolute change of Sigma_c on the Matsubara grid) of the self-consistent GW (scGW) cycle. Should be kept at least about 10 times larger than scgw_ir_eps, since the self-energy residual bottoms out at the IR/sparse-sampling accuracy.
+
+
+---
+### scgw_wmax_fact
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 3.0
+
+**Description:**
+
+Sets the maximum real frequency of the intermediate representation (IR) basis, as scgw_wmax_fact times the spectral spread (maximum minus minimum) of the HF orbital energies, in the self-consistent GW (scGW) calculation.
 
 
 ---

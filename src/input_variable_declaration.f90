@@ -205,6 +205,13 @@
  real(dp), protected :: rcut_mbpt
  integer, protected :: rdm_filtering_mo
  integer, protected :: rdm_filtering_no
+ real(dp), protected :: scgw_beta
+ real(dp), protected :: scgw_e_tol
+ real(dp), protected :: scgw_ir_eps
+ integer, protected :: scgw_maxiter
+ real(dp), protected :: scgw_mix
+ real(dp), protected :: scgw_s_tol
+ real(dp), protected :: scgw_wmax_fact
  real(dp), protected :: scissor
  integer, protected :: selfenergy_state_max
  integer, protected :: selfenergy_state_min

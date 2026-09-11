@@ -1297,6 +1297,76 @@ rdm_filtering_no:
   default: 0
   comment: Number of natural orbitals in addition to the fixed `rdm_filtering_mo` when creating CC4S-compatible files. Default 0 means skip it.
 
+scgw_beta:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 100.0
+  comment: Sets the inverse temperature beta (in Ha^-1) of the finite-temperature Green's
+    function used in the self-consistent GW (scGW) calculation. A larger value gets closer
+    to the T=0 limit, but requires beta times the HOMO-LUMO gap to remain much larger than
+    1 for the intermediate representation (IR) sparse sampling to stay well-conditioned.
+
+scgw_e_tol:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-8
+  comment: Sets the total energy convergence criterion (in Hartree) of the self-consistent
+    GW (scGW) cycle.
+
+scgw_ir_eps:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-7
+  comment: Sets the accuracy of the intermediate representation (IR) basis used to compress
+    the imaginary-time and Matsubara Green's functions in the self-consistent GW (scGW)
+    calculation.
+
+scgw_maxiter:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 60
+  comment: Sets the maximum number of self-consistency iterations in the self-consistent
+    GW (scGW) calculation.
+
+scgw_mix:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 0.4
+  comment: Sets the linear mixing parameter used to update the correlation self-energy
+    Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW)
+    calculation.
+
+scgw_s_tol:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-6
+  comment: Sets the self-energy convergence criterion (maximum absolute change of Sigma_c
+    on the Matsubara grid) of the self-consistent GW (scGW) cycle. Should be kept at least
+    about 10 times larger than scgw_ir_eps, since the self-energy residual bottoms out at
+    the IR/sparse-sampling accuracy.
+
+scgw_wmax_fact:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 3.0
+  comment: Sets the maximum real frequency of the intermediate representation (IR) basis,
+    as scgw_wmax_fact times the spectral spread (maximum minus minimum) of the HF orbital
+    energies, in the self-consistent GW (scGW) calculation.
+
 scissor:
   family: post
   datatype: real
