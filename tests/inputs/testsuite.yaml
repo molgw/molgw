@@ -3908,8 +3908,38 @@ co_rpa_dm@pbe0.in:
     -   Exchange Energy:
             reference: -13.19756408  
             tolerance: 1.0e-07
-    -    Dipole (a.u.):  
+    -    Dipole (a.u.):
             reference: 0.092030
             tolerance: 1.0e-07
             column: 2
+he_scgw.in:
+    description: scGW helium atom cc-pVDZ with RI (checked against scgw_dg_v1.py)
+    keywords: [GW]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8563513456
+            tolerance: 1.0e-07
+    -   scGW Total Energy:
+            reference: -2.9011597920
+            tolerance: 1.0e-06
+lih_scgw.in:
+    description: scGW LiH molecule cc-pVDZ with RI (checked against scgw_dg_v1.py)
+    keywords: [GW]
+    checks:
+    -   SCF Total Energy:
+            reference: -7.9836148058
+            tolerance: 1.0e-07
+    -   scGW Total Energy:
+            reference: -8.0210439383
+            tolerance: 1.0e-06
+co_scgw.in:
+    description: scGW CO molecule cc-pVDZ with RI (checked against scgw_dg_v1.py)
+    keywords: [GW]
+    checks:
+    -   SCF Total Energy:
+            reference: -112.7477135855
+            tolerance: 1.0e-07
+    -   scGW Total Energy:
+            reference: -113.0586359493
+            tolerance: 1.0e-06
 ...

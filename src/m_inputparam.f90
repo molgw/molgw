@@ -89,6 +89,7 @@ module m_inputparam
     logical            :: is_mp2
     logical            :: is_mp3
     logical            :: is_noft
+    logical            :: is_scgw
     logical            :: is_selfenergy
     logical            :: is_ci
     logical            :: is_bse, include_tddft_kernel, include_tdhf_kernel, need_qp_energy
@@ -158,6 +159,7 @@ subroutine init_calculation_type(scf, postscf)
   calc_type%is_mp2               = .FALSE.
   calc_type%is_mp3               = .FALSE.
   calc_type%is_noft              = .FALSE.
+  calc_type%is_scgw              = .FALSE.
   calc_type%is_ci                = .FALSE.
   calc_type%is_bse               = .FALSE.
   calc_type%include_tddft_kernel = .FALSE.
@@ -303,6 +305,8 @@ subroutine init_calculation_type(scf, postscf)
       calc_type%selfenergy_technique = EVSC
     case('NOFT', 'PCCD')
       calc_type%is_noft   =.TRUE.
+    case('SCGW')
+      calc_type%is_scgw   =.TRUE.
     case('TWO_RINGS', 'TWO-RINGS', 'TWORINGS', '2RINGS')
       calc_type%selfenergy_approx = TWO_RINGS
     case('ONE_RING', 'ONE-RING', 'ONERING','1RING')

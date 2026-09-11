@@ -89,7 +89,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   type(C_PTR)             :: kernel, sve, basis_f, basis_b, funcs_uf, funcs_ub
   type(C_PTR)             :: samp_tauf, samp_matsuf, samp_taub, samp_matsub
   integer(C_INT)          :: status, lf, lb, ntauf, ntaub, nwf, nwb
-  real(dp), allocatable    :: tauf(:), taub(:), betataub(:)
+  real(dp), allocatable    :: tauf(:), taub(:), betataub(:), betataub_safe(:), betataub_sign(:)
   integer(C_INT64_T), allocatable :: nfidx(:), nbidx(:)
   complex(dp), allocatable :: iwf(:)
   real(dp), allocatable    :: uf_tauf(:, :), uf_taub(:, :), uf_taubr(:, :), uf_beta(:), ub_tauf(:, :)
@@ -193,10 +193,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
   status = spir_basis_get_n_default_taus(basis_b, ntaub)
   call sparseir_check(status, 'n_default_taus (bosonic)')
-  allocate(taub(ntaub), betataub(ntaub))
+  allocate(taub(ntaub), betataub(ntaub), betataub_safe(ntaub), betataub_sign(ntaub))
   status = spir_basis_get_default_taus(basis_b, taub)
   call sparseir_check(status, 'default_taus (bosonic)')
+  ! taub lies in [-beta,beta], so betataub = beta - taub lies in [0,2*beta]:
+  ! reduce it to the fundamental domain (with its fermionic sign) before
+  ! handing it to spir_funcs_batch_eval, which only accepts [-beta,beta].
   betataub(:) = scgw_beta - taub(:)
+  call scgw_reduce_tau_fermionic(betataub, betataub_safe, betataub_sign)
 
   status = spir_basis_get_n_default_matsus(basis_f, .FALSE._C_BOOL, nwf)
   call sparseir_check(status, 'n_default_matsus (fermionic)')
@@ -220,17 +224,21 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   samp_matsub = spir_matsu_sampling_new(basis_b, .FALSE._C_BOOL, nwb, nbidx, status)
   call sparseir_check(status, 'spir_matsu_sampling_new (bosonic)')
 
-  ! basis functions u_l evaluated on the various tau grids
-  allocate(uf_tauf(lf, ntauf), uf_taub(lf, ntaub), uf_taubr(lf, ntaub), uf_beta(lf), ub_tauf(lb, ntauf))
+  ! basis functions u_l evaluated on the various tau grids.
+  ! NOTE: spir_funcs_batch_eval, unlike the spir_sampling_* fit/eval family,
+  ! returns COLUMN_MAJOR output as (point, func) and NOT (func, point): the
+  ! sampling-point axis comes first. sir_eval_u below follows that layout.
+  allocate(uf_tauf(ntauf, lf), uf_taub(ntaub, lf), uf_taubr(ntaub, lf), uf_beta(lf), ub_tauf(ntauf, lb))
   call sir_eval_u(funcs_uf, ntauf, tauf, lf, uf_tauf)
   call sir_eval_u(funcs_uf, ntaub, taub, lf, uf_taub)
-  call sir_eval_u(funcs_uf, ntaub, betataub, lf, uf_taubr)
+  call sir_eval_u(funcs_uf, ntaub, betataub_safe, lf, uf_taubr)
+  uf_taubr(:, :) = uf_taubr(:, :) * SPREAD(betataub_sign(:), DIM=2, NCOPIES=lf)
   call sir_eval_u(funcs_ub, ntauf, tauf, lb, ub_tauf)
 
-  allocate(uf_beta_mat(lf, 1))
+  allocate(uf_beta_mat(1, lf))
   beta_pt(1) = scgw_beta
   call sir_eval_u(funcs_uf, 1, beta_pt, lf, uf_beta_mat)
-  uf_beta(:) = uf_beta_mat(:, 1)
+  uf_beta(:) = uf_beta_mat(1, :)
   deallocate(uf_beta_mat)
 
   ! parity p_l of u_l under tau -> beta - tau (needed for the GM energy)
@@ -239,12 +247,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   allocate(par(lf))
   block
     real(dp), allocatable :: num_l(:, :), den_l(:, :)
-    allocate(num_l(lf, 3), den_l(lf, 3))
+    allocate(num_l(3, lf), den_l(3, lf))
     call sir_eval_u(funcs_uf, 3, btt, lf, num_l)
     call sir_eval_u(funcs_uf, 3, tt, lf, den_l)
     do il=1, lf
-      idx_par = MAXLOC(ABS(den_l(il, :)), DIM=1)
-      par(il) = ANINT(num_l(il, idx_par)/den_l(il, idx_par))
+      idx_par = MAXLOC(ABS(den_l(:, il)), DIM=1)
+      par(il) = ANINT(num_l(idx_par, il)/den_l(idx_par, il))
     end do
     deallocate(num_l, den_l)
   end block
@@ -516,8 +524,41 @@ end function scgw_logaddexp0
 
 
 !=========================================================================
+! sparse-ir's default sampling points are not restricted to the fundamental
+! domain [0,beta]: they may lie anywhere in [-beta,beta] (chosen there for
+! sampling-matrix conditioning), and a beta-tau reflection of such a point
+! may in turn land as far as [0,2*beta]. spir_funcs_batch_eval transparently
+! handles a single period step (i.e. any input already within [-beta,beta]),
+! but every *fermionic* analytic quantity computed in this module (G_HF, see
+! scgw_g_hf_tau below) must apply the corresponding antiperiodic extension
+! G(tau) = -G(tau +/- beta) itself. This reduces any tau in [-beta,2*beta]
+! back to the fundamental domain [0,beta] and returns the accompanying
+! fermionic sign; bosonic quantities are periodic and never need this.
+!=========================================================================
+elemental subroutine scgw_reduce_tau_fermionic(tau, tau_r, tau_sign)
+  real(dp), intent(in)  :: tau
+  real(dp), intent(out) :: tau_r
+  real(dp), intent(out) :: tau_sign
+  !=====
+
+  if( tau < 0.0_dp ) then
+    tau_r    = tau + scgw_beta
+    tau_sign = -1.0_dp
+  else if( tau > scgw_beta ) then
+    tau_r    = tau - scgw_beta
+    tau_sign = -1.0_dp
+  else
+    tau_r    = tau
+    tau_sign = 1.0_dp
+  end if
+
+end subroutine scgw_reduce_tau_fermionic
+
+
+!=========================================================================
 ! Diagonal G_HF,p(tau) = -(1-f_p) e^{-(eps_p-mu) tau}, tau in [0,beta].
 ! Exponent -x*t - log(1+e^{-beta x}) is <= 0 for both signs of x: stable.
+! tau itself may lie anywhere in [-beta,2*beta] (see scgw_reduce_tau_fermionic).
 !=========================================================================
 subroutine scgw_g_hf_tau(ntau, tau, nstate, mu, eps, gtau)
   integer, intent(in)   :: ntau, nstate
@@ -526,12 +567,15 @@ subroutine scgw_g_hf_tau(ntau, tau, nstate, mu, eps, gtau)
   !=====
   integer  :: itau, pstate
   real(dp) :: x
+  real(dp) :: tau_r(ntau), tau_sign(ntau)
   !=====
+
+  call scgw_reduce_tau_fermionic(tau, tau_r, tau_sign)
 
   do pstate=1, nstate
     x = eps(pstate) - mu
     do itau=1, ntau
-      gtau(itau, pstate) = -EXP( -x*tau(itau) - scgw_logaddexp0(-scgw_beta*x) )
+      gtau(itau, pstate) = tau_sign(itau) * ( -EXP( -x*tau_r(itau) - scgw_logaddexp0(-scgw_beta*x) ) )
     end do
   end do
 
@@ -586,8 +630,9 @@ end function scgw_trace_matmul
 
 
 !=========================================================================
-! values(t,p,q) = sum_l umat(l,t) * coeffs(l,p,q)
+! values(t,p,q) = sum_l umat(t,l) * coeffs(l,p,q)
 ! (reconstruct a tau-dependent matrix quantity from its IR coefficients)
+! umat follows the (point, func) layout of sir_eval_u/spir_funcs_batch_eval.
 !=========================================================================
 subroutine scgw_tau_from_coeffs(umat, coeffs, values)
   real(dp), intent(in)  :: umat(:, :)
@@ -597,11 +642,11 @@ subroutine scgw_tau_from_coeffs(umat, coeffs, values)
   integer :: lsize, npts, n2
   !=====
 
-  lsize = SIZE(umat, DIM=1)
-  npts  = SIZE(umat, DIM=2)
+  npts  = SIZE(umat, DIM=1)
+  lsize = SIZE(umat, DIM=2)
   n2    = SIZE(coeffs, DIM=2)
 
-  values(:, :, :) = RESHAPE( MATMUL( TRANSPOSE(umat), RESHAPE(coeffs, [lsize, n2*n2]) ), [npts, n2, n2] )
+  values(:, :, :) = RESHAPE( MATMUL( umat, RESHAPE(coeffs, [lsize, n2*n2]) ), [npts, n2, n2] )
 
 end subroutine scgw_tau_from_coeffs
 
@@ -666,16 +711,25 @@ end subroutine scgw_selfenergy_tau
 
 
 !=========================================================================
-! Thin wrappers around the m_sparse_ir_tools C-API bindings: all the
-! quantities manipulated here are 3-index arrays (l|tau|iw, n2, n2), always
+! Thin wrappers around the m_sparse_ir_tools C-API bindings.
+!
+! The spir_sampling_* fit/eval family (used by sir_fit_dd, sir_fit_zd,
+! sir_eval_dz below) manipulate 3-index arrays (l|tau|iw, n2, n2), always
 ! stored with the sampling/IR-coefficient axis first, matching the sparse-ir
-! COLUMN_MAJOR / target_dim=0 convention directly.
+! COLUMN_MAJOR / target_dim=0 convention directly, as verified against a
+! delta-coefficient probe.
+!
+! spir_funcs_batch_eval (used by sir_eval_u) is DIFFERENT: verified against
+! a repeated-point probe, its COLUMN_MAJOR output is (point, func), i.e. the
+! sampling-point axis comes first and the basis-function index second -- the
+! opposite of the spir_sampling_* convention above, despite the similarly
+! worded documentation.
 !=========================================================================
 subroutine sir_eval_u(funcs, npts, xpts, lsize, umat)
   type(C_PTR), intent(in) :: funcs
   integer, intent(in)     :: npts, lsize
   real(dp), intent(in)    :: xpts(npts)
-  real(dp), intent(out)   :: umat(lsize, npts)
+  real(dp), intent(out)   :: umat(npts, lsize)
   !=====
   integer(C_INT) :: status
   !=====

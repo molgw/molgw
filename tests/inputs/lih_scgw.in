@@ -1,0 +1,14 @@
+&molgw
+ scf='HF'
+ postscf='SCGW'
+ nspin=1
+ tolscf=1.0e-10
+
+ basis='cc-pVDZ'
+ auxil_basis='cc-pVDZ-RI'
+
+ natom=2
+ length_unit='bohr'
+/
+Li   0.000000   0.0  1.50
+H    0.000000   0.0 -1.50

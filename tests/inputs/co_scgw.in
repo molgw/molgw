@@ -1,0 +1,13 @@
+&molgw
+ scf='HF'
+ postscf='SCGW'
+ nspin=1
+ tolscf=1.0e-10
+
+ basis='cc-pVDZ'
+ auxil_basis='cc-pVDZ-RI'
+
+ natom=2
+/
+8           .000000     .000000     .493003
+6           .000000     .000000    -.657337
