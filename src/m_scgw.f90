@@ -105,13 +105,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   real(dp), allocatable    :: cf(:, :, :), dgam(:, :)
   real(dp), allocatable    :: gtf(:, :, :), gtb(:, :, :), gtbr(:, :, :)
   real(dp), allocatable    :: ghf_tauf(:, :), ghf_taub(:, :), ghf_taubr(:, :)
-  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :), pi_iv(:, :, :)
+  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :), pi_iv(:, :)
   complex(dp), allocatable :: pi_iv_cmplx(:, :, :), wc_iv_cmplx(:, :, :)
-  real(dp), allocatable    :: wc_iv(:, :, :), wc_coeffs(:, :, :), wc_tf(:, :, :)
+  real(dp), allocatable    :: wc_iv(:, :), wc_coeffs(:, :, :), wc_tf(:, :, :)
   real(dp), allocatable    :: sc_t(:, :, :), cs(:, :, :), cg(:, :, :)
   real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
   real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
-  integer                 :: iaux, iwpt
+  integer                 :: iaux, iwb
   !=====
 
   write(stdout, '(/,1x,a)') '=================================================='
@@ -275,9 +275,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   allocate(cf(lf, nstate, nstate), dgam(nstate, nstate))
   allocate(gtf(ntauf, nstate, nstate), gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
-  allocate(pi_tau(ntaub, naux, naux), pi_coeffs(lb, naux, naux), pi_iv(nwb, naux, naux))
+  allocate(pi_tau(ntaub, naux, naux), pi_coeffs(lb, naux, naux), pi_iv(naux, naux))
   allocate(pi_iv_cmplx(nwb, naux, naux), wc_iv_cmplx(nwb, naux, naux))
-  allocate(wc_iv(nwb, naux, naux), wc_coeffs(lb, naux, naux), wc_tf(ntauf, naux, naux))
+  allocate(wc_iv(naux, naux), wc_coeffs(lb, naux, naux), wc_tf(ntauf, naux, naux))
   allocate(sc_t(ntauf, nstate, nstate), cs(lf, nstate, nstate), cg(lf, nstate, nstate))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
@@ -358,7 +358,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call scgw_polarizability_tau(naux, nstate, ntaub, eri_3center_mo(:, :, :, 1), gtb, gtbr, pi_tau)
     call sir_fit_dd(samp_taub, ntaub, lb, naux, pi_tau, pi_coeffs)
     call sir_eval_dz(samp_matsub, lb, nwb, naux, pi_coeffs, pi_iv_cmplx)
-    pi_iv(:, :, :) = REAL(pi_iv_cmplx(:, :, :), dp)
 
     call timer_scgw_polarizability%stop()
     call timer_scgw_screened_w%start()
@@ -366,15 +365,18 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
     !
-    do iwpt=1, nwb
-      amat_aux(:, :) = -pi_iv(iwpt, :, :)
+    do iwb=1, nwb
+      pi_iv(:, :) = pi_iv_cmplx(iwb, :, :)%re
+      amat_aux(:, :) = -pi_iv(:, :)
       do iaux=1, naux
         amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
       end do
       call invert(amat_aux, ainv_aux)
-      wc_iv(iwpt, :, :) = MATMUL(ainv_aux, pi_iv(iwpt, :, :))
+      !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
+      call DGEMM('N', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
+
+      wc_iv_cmplx(iwb, :, :) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
-    wc_iv_cmplx(:, :, :) = CMPLX(wc_iv(:, :, :), 0.0_dp, dp)
     call sir_fit_zd(samp_matsub, nwb, lb, naux, wc_iv_cmplx, wc_coeffs)
     call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
 
@@ -471,7 +473,7 @@ contains
       mmat(:, :) = df(:, :) + sc_iw(iw, :, :)
       do iq=1, nstate
         do ip=1, nstate
-          g0m(ip, iq) = g0(ip)*mmat(ip, iq)
+          g0m(ip, iq) = g0(ip) * mmat(ip, iq)
         end do
       end do
       amat(:, :) = -g0m(:, :)
@@ -482,7 +484,10 @@ contains
       do iq=1, nstate
         rhs(:, iq) = g0m(:, iq)*g0(iq)
       end do
-      dg_iw(iw, :, :) = MATMUL(ainv, rhs)
+      !dg_iw(iw, :, :) = MATMUL(ainv, rhs)
+      call ZGEMM('N', 'N', nstate, nstate, nstate, (1.0d0, 0.0d0), &
+                 ainv, nstate, rhs, nstate, (0.0d0, 0.0d0), amat, nstate)
+      dg_iw(iw, :, :) = amat
     end do
 
   end subroutine solve_dyson_at_mu
