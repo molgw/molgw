@@ -43,7 +43,7 @@ module m_scgw
   use m_definitions
   use m_warning
   use m_timing
-  use m_inputparam, only: nspin, has_auxil_basis, &
+  use m_inputparam, only: nspin, has_auxil_basis, scf, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mix, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
   use m_hamiltonian_tools, only: h_ao_to_mo
@@ -121,6 +121,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
   if( nspin /= 1 ) call die('calculate_scgw: scGW is only implemented for nspin=1 (restricted, closed-shell)')
   if( .NOT. has_auxil_basis ) call die('calculate_scgw: scGW requires an auxiliary basis (RI approximation)')
+  if( TRIM(scf) /= 'HF' ) call die('calculate_scgw: scGW only implemented for HF starting point')
 
   call timer_scgw%start()
 
@@ -686,20 +687,42 @@ subroutine scgw_polarizability_tau(naux, nstate, ntaub, bmo, gtb, gtbr, pi_tau)
   real(dp), intent(in)  :: gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate)
   real(dp), intent(out) :: pi_tau(ntaub, naux, naux)
   !=====
+  ! bmo(iaux,:,:), gtb(itau,:,:), gtbr(itau,:,:) and pi_tau(itau,:,:) are all
+  ! strided sections of arrays whose FIRST (fastest-varying) extent is the
+  ! batch index (naux or ntaub): fixing that index does not yield a
+  ! unit-row-stride submatrix, so unlike a genuine leading-dimension
+  ! submatrix they cannot be passed to DGEMM directly (BLAS only supports a
+  ! stride between columns via LDA, never a stride within a column). Hence
+  ! the small contiguous copies below.
+  real(dp) :: bmo_p(nstate, nstate), gtb_t(nstate, nstate), gtbr_t(nstate, nstate)
   real(dp) :: dmat(nstate, nstate), emat(nstate, nstate)
   real(dp) :: e_all(naux, nstate*nstate), bmo_flat(naux, nstate*nstate)
+  real(dp) :: pi_local(naux, naux)
   integer  :: itau, iaux
   !=====
 
   bmo_flat(:, :) = RESHAPE(bmo, [naux, nstate*nstate])
 
   do itau=1, ntaub
+    gtb_t(:, :)  = gtb(itau, :, :)
+    gtbr_t(:, :) = gtbr(itau, :, :)
     do iaux=1, naux
-      dmat(:, :) = MATMUL(bmo(iaux, :, :), gtb(itau, :, :))
-      emat(:, :) = MATMUL(TRANSPOSE(dmat), TRANSPOSE(gtbr(itau, :, :)))
+      bmo_p(:, :) = bmo(iaux, :, :)
+      ! dmat(p,r) = sum_q bmo(iaux,p,q) gtb(itau,q,r)
+      call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
+                 bmo_p, nstate, gtb_t, nstate, &
+                 0.0_dp, dmat, nstate)
+      ! emat(r,s) = sum_p dmat(p,r) gtbr(itau,s,p) = dmat**T @ gtbr(itau,:,:)**T
+      call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
+                 dmat, nstate, gtbr_t, nstate, &
+                 0.0_dp, emat, nstate)
       e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
     end do
-    pi_tau(itau, :, :) = -2.0_dp * MATMUL(e_all, TRANSPOSE(bmo_flat))
+    ! pi_tau(itau,P,Q) = -2 sum_k e_all(P,k) bmo_flat(Q,k) = -2 e_all @ bmo_flat**T
+    call DGEMM('N', 'T', naux, naux, nstate*nstate, -2.0_dp, &
+               e_all, naux, bmo_flat, naux, &
+               0.0_dp, pi_local, naux)
+    pi_tau(itau, :, :) = pi_local(:, :)
   end do
 
 end subroutine scgw_polarizability_tau
