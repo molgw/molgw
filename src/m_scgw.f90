@@ -42,6 +42,7 @@ module m_scgw
   use, intrinsic :: ISO_C_BINDING
   use m_definitions
   use m_warning
+  use m_timing
   use m_inputparam, only: nspin, has_auxil_basis, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mix, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
@@ -121,6 +122,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   if( nspin /= 1 ) call die('calculate_scgw: scGW is only implemented for nspin=1 (restricted, closed-shell)')
   if( .NOT. has_auxil_basis ) call die('calculate_scgw: scGW requires an auxiliary basis (RI approximation)')
 
+  call timer_scgw%start()
+
   !
   ! 1. molecule and reference HF
   !
@@ -150,6 +153,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
   write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (Ha) = ', &
                                                  eps(MIN(nocc+1, nstate)) - eps(MAX(nocc, 1))
+
+  call timer_scgw_setup%start()
 
   !
   ! 2. density-fitted MO integrals B[P,p,q] (exactly eri_3center_mo)
@@ -259,6 +264,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
   write(stdout, '(1x,a,f8.1,4x,a,i0,4x,a,i0)') 'IR: Lambda = ', scgw_beta*wmax, 'L_F = ', lf, 'L_B = ', lb
 
+  call timer_scgw_setup%stop()
+
   !
   ! 4. allocate the self-consistency loop working arrays
   !
@@ -289,6 +296,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   !
   converged = .FALSE.
   do iscf=1, scgw_maxiter
+
+    call timer_scgw_dyson%start()
 
     !
     ! chemical potential: Tr gamma = nelec (smooth at finite T), by bisection
@@ -339,6 +348,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
       gtbr(:, pstate, pstate) = gtbr(:, pstate, pstate) + ghf_taubr(:, pstate)
     end do
 
+    call timer_scgw_dyson%stop()
+    call timer_scgw_polarizability%start()
+
     !
     ! polarizability Pi(tau_B), transform to bosonic i*nu
     !
@@ -346,6 +358,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call sir_fit_dd(samp_taub, ntaub, lb, naux, pi_tau, pi_coeffs)
     call sir_eval_dz(samp_matsub, lb, nwb, naux, pi_coeffs, pi_iv_cmplx)
     pi_iv(:, :, :) = REAL(pi_iv_cmplx(:, :, :), dp)
+
+    call timer_scgw_polarizability%stop()
+    call timer_scgw_screened_w%start()
 
     !
     ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
@@ -362,6 +377,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call sir_fit_zd(samp_matsub, nwb, lb, naux, wc_iv_cmplx, wc_coeffs)
     call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
 
+    call timer_scgw_screened_w%stop()
+    call timer_scgw_selfenergy%start()
+
     !
     ! self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
     !
@@ -370,6 +388,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call sir_eval_dz(samp_matsuf, lf, nwf, nstate, cs, sc_iw_new)
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
     sc_iw(:, :, :) = (1.0_dp-scgw_mix)*sc_iw(:, :, :) + scgw_mix*sc_iw_new(:, :, :)
+
+    call timer_scgw_selfenergy%stop()
+    call timer_scgw_energy%start()
 
     !
     ! Galitskii-Migdal energy
@@ -384,6 +405,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     e_tot = nuc_nuc + scgw_trace_matmul(h_mo, gamma) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma) + ec
 
     decay = MAXVAL(ABS(cf(lf, :, :))) / MAX(MAXVAL(ABS(cf(1, :, :))), 1.0e-300_dp)
+
+    call timer_scgw_energy%stop()
 
     write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
       'scGW it=', iscf, 'E=', e_tot, 'Ec=', ec, 'mu=', mu, '|dSigma|=', ds, 'IR-decay=', decay
@@ -420,6 +443,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   call spir_basis_release(basis_b)
   call spir_sve_result_release(sve)
   call spir_kernel_release(kernel)
+
+  call timer_scgw%stop()
 
 
 contains
