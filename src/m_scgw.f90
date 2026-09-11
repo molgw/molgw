@@ -738,21 +738,44 @@ subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
   real(dp), intent(in)  :: wc_tf(ntauf, naux, naux)
   real(dp), intent(out) :: sc_t(ntauf, nstate, nstate)
   !=====
-  real(dp) :: t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate), umat(nstate, nstate)
+  ! bmo(iaux,:,:), gtf(itau,:,:), wc_tf(itau,:,:) and sc_t(itau,:,:) are all
+  ! sections of arrays whose fastest-varying extent is the batch index
+  ! (naux/ntauf): a fixed-index slice is not a unit-row-stride BLAS
+  ! submatrix, so it is copied into a small contiguous local array first
+  ! (see scgw_polarizability_tau for the same pattern).
+  real(dp) :: bmo_p(nstate, nstate), gtf_t(nstate, nstate), wc_t(naux, naux)
+  real(dp) :: tmat(nstate, nstate), umat(nstate, nstate), sc_local(nstate, nstate)
+  real(dp) :: t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate)
   integer  :: itau, iaux
   !=====
 
   do itau=1, ntauf
+    gtf_t(:, :) = gtf(itau, :, :)
     do iaux=1, naux
-      t_flat(iaux, :) = RESHAPE( MATMUL(bmo(iaux, :, :), gtf(itau, :, :)), [nstate*nstate] )
+      bmo_p(:, :) = bmo(iaux, :, :)
+      ! T(P,p,s) = sum_r bmo(P,p,r) gtf(itau,r,s)
+      call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
+                 bmo_p, nstate, gtf_t, nstate, &
+                 0.0_dp, tmat, nstate)
+      t_flat(iaux, :) = RESHAPE(tmat, [nstate*nstate])
     end do
-    u_flat(:, :) = MATMUL(TRANSPOSE(wc_tf(itau, :, :)), t_flat)
 
-    sc_t(itau, :, :) = 0.0_dp
+    ! U(Q,p,s) = sum_P Wc_tF(itau,P,Q) T(P,p,s) = Wc_tF(itau,:,:)**T @ T_flat
+    wc_t(:, :) = wc_tf(itau, :, :)
+    call DGEMM('T', 'N', naux, nstate*nstate, naux, 1.0_dp, &
+               wc_t, naux, t_flat, naux, &
+               0.0_dp, u_flat, naux)
+
+    ! Sc_t(itau,p,q) = -sum_{Q,s} U(Q,p,s) bmo(Q,s,q)
+    sc_local(:, :) = 0.0_dp
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
-      sc_t(itau, :, :) = sc_t(itau, :, :) - MATMUL(umat, bmo(iaux, :, :))
+      bmo_p(:, :) = bmo(iaux, :, :)
+      call DGEMM('N', 'N', nstate, nstate, nstate, -1.0_dp, &
+                 umat, nstate, bmo_p, nstate, &
+                 1.0_dp, sc_local, nstate)
     end do
+    sc_t(itau, :, :) = sc_local(:, :)
   end do
 
 end subroutine scgw_selfenergy_tau
