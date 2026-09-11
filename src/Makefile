@@ -80,6 +80,30 @@ endif
 
 ##################################
 #
+# SPARSEIR variables
+#
+#   sparse-ir C API (libsparseir), used by m_sparse_ir_tools.f90 (and, in turn,
+#   by the finite-temperature self-consistent GW module m_scgw.f90).
+#   No include path is needed: m_sparse_ir_tools.f90 declares the C prototypes
+#   itself via ISO_C_BINDING instead of #include-ing the C header.
+#
+#   if SPARSEIR is already set, don't do anything
+#   if SPARSEIR is not set, check out SPARSEIR_ROOT and set SPARSEIR accordingly
+#   SPARSEIR_ROOT is expected to point to a sparse-ir-rs checkout
+#   (https://github.com/SpM-lab/sparse-ir-rs), whose 'cargo build --release'
+#   (run inside sparse-ir-capi/) produces target/release/libsparse_ir_capi.{so,a}
+#
+##################################
+ifeq ($(SPARSEIR),)
+  ifeq ($(SPARSEIR_ROOT),)
+    SPARSEIR= -lsparse_ir_capi
+  else
+    SPARSEIR= -L$(SPARSEIR_ROOT)/target/release/ -Wl,-rpath,$(SPARSEIR_ROOT)/target/release/ -lsparse_ir_capi
+  endif
+endif
+
+##################################
+#
 # LIBINT variables
 #
 #   if LIBINT is already set, don't do anything
@@ -194,7 +218,7 @@ level008: m_mpi_tools.o m_elag.o
 level010: m_elements.o m_nvtx.o m_timing.o m_hdf5_tools.o m_memory.o m_fftw3.o \
           m_string_tools.o m_numerical_tools.o m_linear_algebra.o m_solid_harmonics.o \
 	  m_mpi.o m_lbfgs.o m_cart_to_pure.o m_libxc_tools.o m_hessian.o m_gammatodm2.o \
-	  m_adam.o
+	  m_adam.o m_sparse_ir_tools.o
 
 level015: m_scalapack.o m_elpa.o m_atoms.o m_ecp.o m_gaussian.o m_diagf.o m_e_grad_occ.o m_e_grad_occ_cpx.o  
 
@@ -235,7 +259,7 @@ level100: molgw.o
 ../molgw: m_definitions.o m_hdf5_tools.o m_fftw3.o libint_onebody.o libint_onebody_grad.o libint_twobody.o libint_twobody_grad.o \
         lebedev_quadrature.o pdbssolver1.o boys_function.o \
         m_warning.o real_spherical_harmonics.o m_lbfgs.o \
-        m_mpi_tools.o m_libxc_tools.o \
+        m_mpi_tools.o m_libxc_tools.o m_sparse_ir_tools.o \
         m_elements.o m_nvtx.o m_timing.o m_memory.o m_string_tools.o m_numerical_tools.o m_linear_algebra.o m_mpi.o m_cart_to_pure.o m_solid_harmonics.o \
         m_scalapack.o m_elpa.o m_atoms.o m_ecp.o m_gaussian.o m_block_diago.o \
         m_basis_set.o \
@@ -254,7 +278,7 @@ level100: molgw.o
 	$(LINKER) \
                         m_definitions.o m_warning.o m_lbfgs.o m_elements.o m_cart_to_pure.o m_solid_harmonics.o \
                         m_mpi.o m_mpi_tools.o m_hdf5_tools.o m_fftw3.o m_scalapack_interface.o \
-                        m_libxc_tools.o m_scalapack.o m_elpa.o m_nvtx.o m_timing.o m_memory.o m_inputparam.o \
+                        m_libxc_tools.o m_sparse_ir_tools.o m_scalapack.o m_elpa.o m_nvtx.o m_timing.o m_memory.o m_inputparam.o \
                         m_string_tools.o m_numerical_tools.o m_linear_algebra.o m_scf.o m_selfenergy_tools.o m_atoms.o m_ecp.o \
                         m_gaussian.o m_block_diago.o m_basis_set.o m_eri.o m_dft_grid.o m_libint_tools.o m_libcint_tools.o \
                         m_eri_calculate.o m_eri_ao_mo.o m_density_tools.o m_tddft_fxc.o m_mbpt_density_matrix_driver.o m_spectra.o \
@@ -274,6 +298,7 @@ level100: molgw.o
                         $(LIBINT) $(LIBINT_INCS) \
                         $(ELPA) $(ELPA_INCS) \
                         $(LIBCINT) \
+                        $(SPARSEIR) \
 			$(HDF5) $(HDF5_INCS) \
                         $(SCALAPACK) $(LAPACK)   \
 			$(FFTW3) $(FFTW3_INCS) \
@@ -620,6 +645,9 @@ m_warning.o: m_definitions.o m_warning.f90
 
 m_libxc_tools.o: m_definitions.o m_warning.o m_libxc_tools.f90
 	$(FC_W_OPTS) -c m_libxc_tools.f90 $(LIBXC_INCS)
+
+m_sparse_ir_tools.o: m_definitions.o m_warning.o m_sparse_ir_tools.f90
+	$(FC_W_OPTS) -c m_sparse_ir_tools.f90 $(LIBXC_INCS)
 
 m_scalapack_interface.o: m_scalapack_interface.f90
 	$(FC_W_OPTS) -c m_scalapack_interface.f90 $(LIBXC_INCS)
