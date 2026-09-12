@@ -19,3 +19,6 @@ Do not treat MPI or OPENMP parallelism at this stage. Only consider 1 core.
 - [x] create three test files for He atom, LiH and CO molecules running scgw in serial in cc-pVDZ basis.
 Add them to the test suite.  Check that the MOLGW implementation gives the same result as `scgw_dg_v1.py`
 - [x] define new timers with the methods from `m_timing.f90` to evaluate the hotspots of the scGW calculations, define a overall timer of the complete scGW calculations in routine `calculate_scgw()`
+- [x] create new AO->MO transform routine and array `eri_3center_mo_t` with order nstate x nstate x naux x nspin. Create the corresponding destroy routine to deallocate.
+- [ ] in m_scgw, replace the use of eri_3center_mo with eri_3center_mo_t. Check that the 3 scgw tests pass, ask for my permission to commit
+- [ ] restructure gtf, gtb, gtbr, sc_t, pi_tau, pi_iv, wc_iv, wc_tf, cf, cs, cg, sc_iw, sc_iw_new to (n2,n2,npts).  Check that the 3 scgw tests pass, ask for my permission to commit
