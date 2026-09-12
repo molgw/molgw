@@ -866,7 +866,14 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
   allocate(tmat(nstate, nstate), umat(nstate, nstate))
   allocate(t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate))
 
+  ! poorman MPI: the tau points are fully independent, so round-robin them
+  ! over poorman%nproc tasks (zero sc_t everywhere first, since a rank may
+  ! own none of the tau points when ntauf < poorman%nproc) and combine with
+  ! a single reduction after the loop.
+  sc_t(:, :, :) = 0.0_dp
+
   do itau=1, ntauf
+    if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
     do iaux=1, naux
       call timer_scgw_dgemm%start()
       ! T(P,p,s) = sum_r bmo(p,r,P) gtf(r,s,itau)
@@ -885,7 +892,8 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
     call timer_scgw_dgemm%stop()
 
     ! Sc_t(p,q,itau) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
-    sc_t(:, :, itau) = 0.0_dp
+    ! (sc_t(:,:,itau) is already zero from the whole-array init above, ready
+    ! for this beta=1.0 accumulation over iaux)
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
       call timer_scgw_dgemm%start()
@@ -895,6 +903,8 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
       call timer_scgw_dgemm%stop()
     end do
   end do
+
+  call poorman%sum(sc_t)
 
 end subroutine scgw_selfenergy_tau
 
