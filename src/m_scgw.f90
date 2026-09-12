@@ -56,6 +56,7 @@ module m_scgw
   use, intrinsic :: ISO_C_BINDING
   use m_timing
   use m_memory, only: clean_allocate, clean_deallocate
+  use m_mpi, only: poorman
   use m_inputparam, only: nspin, has_auxil_basis, scf, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
@@ -829,7 +830,14 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
 
   bmo_flat(:, :) = RESHAPE(bmo, [nstate*nstate, naux])
 
+  ! poorman MPI: the tau points are fully independent, so round-robin them
+  ! over poorman%nproc tasks (zero pi_tau everywhere first, since a rank may
+  ! own none of the tau points when ntaub < poorman%nproc) and combine with
+  ! a single reduction after the loop.
+  pi_tau(:, :, :) = 0.0_dp
+
   do itau=1, ntaub
+    if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
     gtb_t(:, :)  = gtb(:, :, itau)
     gtbr_t(:, :) = gtbr(:, :, itau)
     do iaux=1, naux
@@ -853,6 +861,8 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
     call timer_scgw_dgemm%stop()
     pi_tau(:, :, itau) = pi_local(:, :)
   end do
+
+  call poorman%sum(pi_tau)
 
 end subroutine scgw_polarizability_tau
 
