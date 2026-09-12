@@ -237,15 +237,15 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   ! returns COLUMN_MAJOR output as (point, func) and NOT (func, point): the
   ! sampling-point axis comes first. sir_eval_u below follows that layout.
   allocate(uf_tauf(ntauf, lf), uf_taub(ntaub, lf), uf_taubr(ntaub, lf), uf_beta(lf), ub_tauf(ntauf, lb))
-  call sir_eval_u(funcs_uf, ntauf, tauf, lf, uf_tauf)
-  call sir_eval_u(funcs_uf, ntaub, taub, lf, uf_taub)
-  call sir_eval_u(funcs_uf, ntaub, betataub_safe, lf, uf_taubr)
+  call sir_eval_u(funcs_uf, tauf, uf_tauf)
+  call sir_eval_u(funcs_uf, taub, uf_taub)
+  call sir_eval_u(funcs_uf, betataub_safe, uf_taubr)
   uf_taubr(:, :) = uf_taubr(:, :) * SPREAD(betataub_sign(:), DIM=2, NCOPIES=lf)
-  call sir_eval_u(funcs_ub, ntauf, tauf, lb, ub_tauf)
+  call sir_eval_u(funcs_ub, tauf, ub_tauf)
 
   allocate(uf_beta_mat(1, lf))
   beta_pt(1) = scgw_beta
-  call sir_eval_u(funcs_uf, 1, beta_pt, lf, uf_beta_mat)
+  call sir_eval_u(funcs_uf, beta_pt, uf_beta_mat)
   uf_beta(:) = uf_beta_mat(1, :)
   deallocate(uf_beta_mat)
 
@@ -256,8 +256,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   block
     real(dp), allocatable :: num_l(:, :), den_l(:, :)
     allocate(num_l(3, lf), den_l(3, lf))
-    call sir_eval_u(funcs_uf, 3, btt, lf, num_l)
-    call sir_eval_u(funcs_uf, 3, tt, lf, den_l)
+    call sir_eval_u(funcs_uf, btt, num_l)
+    call sir_eval_u(funcs_uf, tt, den_l)
     do il=1, lf
       idx_par = MAXLOC(ABS(den_l(:, il)), DIM=1)
       par(il) = ANINT(num_l(idx_par, il)/den_l(idx_par, il))
@@ -288,7 +288,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   cf(:, :, :) = 0.0_dp
   dgam(:, :)  = 0.0_dp
 
-  call scgw_veff_mo(naux, nstate, eri_3center_mo_t(:, :, :, 1), gamma_hf0, veff_gamma)
+  call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma_hf0, veff_gamma)
   e_hf = nuc_nuc + scgw_trace_matmul(h_mo, gamma_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma_hf0)
   write(stdout, '(1x,a,f16.8,/)') 'Reference RHF total energy (Ha): ', e_hf
   e_old = e_hf
@@ -304,16 +304,17 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
     !
     ! chemical potential: Tr gamma = nelec (smooth at finite T), by bisection
-    ! (cf, dgam are updated as a side effect of every nelec_residual() call)
+    ! (cf, dgam are updated as a side effect of every scgw_nelec_residual()
+    ! call)
     !
     mu_lo = MINVAL(eps) - 2.0_dp
     mu_hi = MAXVAL(eps) + 2.0_dp
-    f_lo = nelec_residual(mu_lo)
-    f_hi = nelec_residual(mu_hi)
+    f_lo = scgw_nelec_residual(mu_lo, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
+    f_hi = scgw_nelec_residual(mu_hi, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
     if( f_lo*f_hi > 0.0_dp ) call die('calculate_scgw: chemical potential search interval does not bracket a root')
     do ibisect=1, 100
       mu = 0.5_dp*(mu_lo+mu_hi)
-      f_mid = nelec_residual(mu)
+      f_mid = scgw_nelec_residual(mu, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
       if( f_lo*f_mid <= 0.0_dp ) then
         mu_hi = mu
         f_hi  = f_mid
@@ -333,15 +334,15 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! static (Hartree + exchange) update, exact in the correlated density
     !
-    call scgw_veff_mo(naux, nstate, eri_3center_mo_t(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
+    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
     df(:, :) = (1.0_dp-scgw_mixing)*df(:, :) + scgw_mixing*veff_dgamma(:, :)
 
     !
     ! G on the tau grids: G = G_HF + dG
     !
-    call scgw_g_hf_tau(ntauf, tauf, nstate, mu, eps, ghf_tauf)
-    call scgw_g_hf_tau(ntaub, taub, nstate, mu, eps, ghf_taub)
-    call scgw_g_hf_tau(ntaub, betataub, nstate, mu, eps, ghf_taubr)
+    call scgw_g_hf_tau(tauf, mu, eps, ghf_tauf)
+    call scgw_g_hf_tau(taub, mu, eps, ghf_taub)
+    call scgw_g_hf_tau(betataub, mu, eps, ghf_taubr)
     call scgw_tau_from_coeffs(uf_tauf, cf, gtf)
     call scgw_tau_from_coeffs(uf_taub, cf, gtb)
     call scgw_tau_from_coeffs(uf_taubr, cf, gtbr)
@@ -357,9 +358,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! polarizability Pi(tau_B), transform to bosonic i*nu
     !
-    call scgw_polarizability_tau(naux, nstate, ntaub, eri_3center_mo_t(:, :, :, 1), gtb, gtbr, pi_tau)
-    call sir_fit_dd(samp_taub, ntaub, lb, naux, pi_tau, pi_coeffs)
-    call sir_eval_dz(samp_matsub, lb, nwb, naux, pi_coeffs, pi_iv_cmplx)
+    call scgw_polarizability_tau(eri_3center_mo_t(:, :, :, 1), gtb, gtbr, pi_tau)
+    call sir_fit_dd(samp_taub, pi_tau, pi_coeffs)
+    call sir_eval_dz(samp_matsub, pi_coeffs, pi_iv_cmplx)
 
     call timer_scgw_polarizability%stop()
     call timer_scgw_screened_w%start()
@@ -379,7 +380,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
       wc_iv_cmplx(iwb, :, :) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
-    call sir_fit_zd(samp_matsub, nwb, lb, naux, wc_iv_cmplx, wc_coeffs)
+    call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
     call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
 
     call timer_scgw_screened_w%stop()
@@ -388,9 +389,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
     !
-    call scgw_selfenergy_tau(naux, nstate, ntauf, eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, sc_t)
-    call sir_fit_dd(samp_tauf, ntauf, lf, nstate, sc_t, cs)
-    call sir_eval_dz(samp_matsuf, lf, nwf, nstate, cs, sc_iw_new)
+    call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, sc_t)
+    call sir_fit_dd(samp_tauf, sc_t, cs)
+    call sir_eval_dz(samp_matsuf, cs, sc_iw_new)
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
     sc_iw(:, :, :) = (1.0_dp-scgw_mixing)*sc_iw(:, :, :) + scgw_mixing*sc_iw_new(:, :, :)
 
@@ -400,13 +401,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! Galitskii-Migdal energy
     !
-    call sir_fit_dd(samp_tauf, ntauf, lf, nstate, gtf, cg)
+    call sir_fit_dd(samp_tauf, gtf, cg)
     ec = 0.0_dp
     do il=1, lf
       ec = ec - par(il)*scgw_trace_matmul(cs(il, :, :), cg(il, :, :))
     end do
 
-    call scgw_veff_mo(naux, nstate, eri_3center_mo_t(:, :, :, 1), gamma, veff_gamma)
+    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma, veff_gamma)
     e_tot = nuc_nuc + scgw_trace_matmul(h_mo, gamma) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma) + ec
 
     decay = MAXVAL(ABS(cf(lf, :, :))) / MAX(MAXVAL(ABS(cf(1, :, :))), 1.0e-300_dp)
@@ -451,83 +452,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
   call timer_scgw%stop()
 
-
-contains
-
-
-  !=========================================================================
-  ! dG(iw) on the sparse fermionic Matsubara frequencies, at chemical
-  ! potential mu_try, with the (host-associated) current dF and Sigma_c(iw).
-  !=========================================================================
-  subroutine solve_dyson_at_mu(mu_try, dg_iw)
-    real(dp), intent(in)     :: mu_try
-    complex(dp), intent(out) :: dg_iw(nwf, nstate, nstate)
-    !=====
-    complex(dp) :: g0(nstate), mmat(nstate, nstate), g0m(nstate, nstate)
-    complex(dp) :: amat(nstate, nstate), ainv(nstate, nstate), rhs(nstate, nstate)
-    integer     :: iw, ip, iq
-    !=====
-
-    do iw=1, nwf
-      do ip=1, nstate
-        g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - eps(ip) )
-      end do
-      mmat(:, :) = df(:, :) + sc_iw(iw, :, :)
-      do iq=1, nstate
-        do ip=1, nstate
-          g0m(ip, iq) = g0(ip) * mmat(ip, iq)
-        end do
-      end do
-      amat(:, :) = -g0m(:, :)
-      do ip=1, nstate
-        amat(ip, ip) = amat(ip, ip) + (1.0_dp, 0.0_dp)
-      end do
-      call invert(amat, ainv)
-      do iq=1, nstate
-        rhs(:, iq) = g0m(:, iq)*g0(iq)
-      end do
-      !dg_iw(iw, :, :) = MATMUL(ainv, rhs)
-      call ZGEMM('N', 'N', nstate, nstate, nstate, (1.0d0, 0.0d0), &
-                 ainv, nstate, rhs, nstate, (0.0d0, 0.0d0), amat, nstate)
-      dg_iw(iw, :, :) = amat
-    end do
-
-  end subroutine solve_dyson_at_mu
-
-
-  !=========================================================================
-  ! residual of Tr[gamma(mu)] - nelec ; updates the host cf and dgam
-  ! (IR coefficients of dG and the resulting dgamma) as a side effect, so
-  ! that after the bisection search converges, cf and dgam are consistent
-  ! with the returned mu without any extra evaluation.
-  !=========================================================================
-  function nelec_residual(mu_try) result(resid)
-    real(dp), intent(in) :: mu_try
-    real(dp)              :: resid
-    !=====
-    complex(dp) :: dg_iw(nwf, nstate, nstate)
-    integer     :: ip, iq
-    !=====
-
-    call solve_dyson_at_mu(mu_try, dg_iw)
-    call sir_fit_zd(samp_matsuf, nwf, lf, nstate, dg_iw, cf)
-
-    do iq=1, nstate
-      do ip=1, nstate
-        dgam(ip, iq) = -2.0_dp * DOT_PRODUCT(uf_beta(:), cf(:, ip, iq))
-      end do
-    end do
-
-    resid = 2.0_dp*SUM(scgw_fermi(eps(:)-mu_try))
-    do ip=1, nstate
-      resid = resid + dgam(ip, ip)
-    end do
-    resid = resid - nelec
-
-  end function nelec_residual
-
-
-  end subroutine calculate_scgw
+end subroutine calculate_scgw
 
 
 !=========================================================================
@@ -593,15 +518,18 @@ end subroutine scgw_reduce_tau_fermionic
 ! Exponent -x*t - log(1+e^{-beta x}) is <= 0 for both signs of x: stable.
 ! tau itself may lie anywhere in [-beta,2*beta] (see scgw_reduce_tau_fermionic).
 !=========================================================================
-subroutine scgw_g_hf_tau(ntau, tau, nstate, mu, eps, gtau)
-  integer, intent(in)   :: ntau, nstate
-  real(dp), intent(in)  :: tau(ntau), mu, eps(nstate)
-  real(dp), intent(out) :: gtau(ntau, nstate)
+subroutine scgw_g_hf_tau(tau, mu, eps, gtau)
+  real(dp), intent(in)  :: tau(:), mu, eps(:)
+  real(dp), intent(out) :: gtau(:, :)
   !=====
+  integer  :: ntau, nstate
   integer  :: itau, pstate
   real(dp) :: x
-  real(dp) :: tau_r(ntau), tau_sign(ntau)
+  real(dp) :: tau_r(SIZE(tau)), tau_sign(SIZE(tau))
   !=====
+
+  ntau   = SIZE(tau)
+  nstate = SIZE(eps)
 
   call scgw_reduce_tau_fermionic(tau, tau_r, tau_sign)
 
@@ -616,17 +544,118 @@ end subroutine scgw_g_hf_tau
 
 
 !=========================================================================
+! dG(iw) on the sparse fermionic Matsubara frequencies, at chemical
+! potential mu_try, with the current dF and Sigma_c(iw).
+!=========================================================================
+subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
+  real(dp), intent(in)     :: mu_try
+  real(dp), intent(in)     :: eps(:)
+  complex(dp), intent(in)  :: iwf(:)
+  real(dp), intent(in)     :: df(:, :)
+  complex(dp), intent(in)  :: sc_iw(:, :, :)
+  complex(dp), intent(out) :: dg_iw(:, :, :)
+  !=====
+  integer     :: nstate, nwf
+  complex(dp), allocatable :: g0(:), mmat(:, :), g0m(:, :)
+  complex(dp), allocatable :: amat(:, :), ainv(:, :), rhs(:, :)
+  integer     :: iw, ip, iq
+  !=====
+
+  nstate = SIZE(eps)
+  nwf    = SIZE(iwf)
+
+  allocate(g0(nstate), mmat(nstate, nstate), g0m(nstate, nstate))
+  allocate(amat(nstate, nstate), ainv(nstate, nstate), rhs(nstate, nstate))
+
+  do iw=1, nwf
+    do ip=1, nstate
+      g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - eps(ip) )
+    end do
+    mmat(:, :) = df(:, :) + sc_iw(iw, :, :)
+    do iq=1, nstate
+      do ip=1, nstate
+        g0m(ip, iq) = g0(ip) * mmat(ip, iq)
+      end do
+    end do
+    amat(:, :) = -g0m(:, :)
+    do ip=1, nstate
+      amat(ip, ip) = amat(ip, ip) + (1.0_dp, 0.0_dp)
+    end do
+    call invert(amat, ainv)
+    do iq=1, nstate
+      rhs(:, iq) = g0m(:, iq)*g0(iq)
+    end do
+    !dg_iw(iw, :, :) = MATMUL(ainv, rhs)
+    call ZGEMM('N', 'N', nstate, nstate, nstate, (1.0d0, 0.0d0), &
+               ainv, nstate, rhs, nstate, (0.0d0, 0.0d0), amat, nstate)
+    dg_iw(iw, :, :) = amat
+  end do
+
+end subroutine scgw_solve_dyson_at_mu
+
+
+!=========================================================================
+! residual of Tr[gamma(mu)] - nelec_target ; updates cf and dgam (IR
+! coefficients of dG and the resulting dgamma) as a side effect, so that
+! after a bisection search converges, cf and dgam are consistent with the
+! returned mu without any extra evaluation.
+!=========================================================================
+function scgw_nelec_residual(mu_try, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec_target, cf, dgam) result(resid)
+  real(dp), intent(in)    :: mu_try
+  real(dp), intent(in)    :: eps(:)
+  complex(dp), intent(in) :: iwf(:)
+  real(dp), intent(in)    :: df(:, :)
+  complex(dp), intent(in) :: sc_iw(:, :, :)
+  type(C_PTR), intent(in) :: samp_matsuf
+  real(dp), intent(in)    :: uf_beta(:)
+  real(dp), intent(in)    :: nelec_target
+  real(dp), intent(inout) :: cf(:, :, :)
+  real(dp), intent(inout) :: dgam(:, :)
+  real(dp)                :: resid
+  !=====
+  integer                  :: nstate
+  complex(dp), allocatable :: dg_iw(:, :, :)
+  integer                  :: ip, iq
+  !=====
+
+  nstate = SIZE(eps)
+  allocate(dg_iw(SIZE(iwf), nstate, nstate))
+
+  call scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
+  call sir_fit_zd(samp_matsuf, dg_iw, cf)
+
+  do iq=1, nstate
+    do ip=1, nstate
+      dgam(ip, iq) = -2.0_dp * DOT_PRODUCT(uf_beta(:), cf(:, ip, iq))
+    end do
+  end do
+
+  resid = 2.0_dp*SUM(scgw_fermi(eps(:)-mu_try))
+  do ip=1, nstate
+    resid = resid + dgam(ip, ip)
+  end do
+  resid = resid - nelec_target
+
+end function scgw_nelec_residual
+
+
+!=========================================================================
 ! J[dm] - 1/2 K[dm] in the MO basis from RI integrals B (dm spin-summed)
 !=========================================================================
-subroutine scgw_veff_mo(naux, nstate, bmo, dm, veff)
-  integer, intent(in)   :: naux, nstate
-  real(dp), intent(in)  :: bmo(nstate, nstate, naux)
-  real(dp), intent(in)  :: dm(nstate, nstate)
-  real(dp), intent(out) :: veff(nstate, nstate)
+subroutine scgw_veff_mo(bmo, dm, veff)
+  real(dp), intent(in), contiguous :: bmo(:, :, :)
+  real(dp), intent(in)  :: dm(:, :)
+  real(dp), intent(out) :: veff(:, :)
   !=====
-  real(dp) :: vaux(naux), kmat(nstate, nstate), tmp(nstate, nstate)
-  integer  :: iaux, pstate, qstate
+  integer               :: naux, nstate
+  real(dp), allocatable :: vaux(:), kmat(:, :), tmp(:, :)
+  integer               :: iaux, pstate, qstate
   !=====
+
+  nstate = SIZE(bmo, 1)
+  naux   = SIZE(bmo, 3)
+
+  allocate(vaux(naux), kmat(nstate, nstate), tmp(nstate, nstate))
 
   do iaux=1, naux
     vaux(iaux) = SUM( bmo(:, :, iaux) * dm(:, :) )
@@ -688,11 +717,18 @@ end subroutine scgw_tau_from_coeffs
 ! Pi_PQ(tau) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
 ! (spin-summed RPA bubble)
 !=========================================================================
-subroutine scgw_polarizability_tau(naux, nstate, ntaub, bmo, gtb, gtbr, pi_tau)
-  integer, intent(in)   :: naux, nstate, ntaub
-  real(dp), intent(in)  :: bmo(nstate, nstate, naux)
-  real(dp), intent(in)  :: gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate)
-  real(dp), intent(out) :: pi_tau(ntaub, naux, naux)
+subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
+  real(dp), intent(in)  :: gtb(:, :, :), gtbr(:, :, :)
+  real(dp), intent(out) :: pi_tau(:, :, :)
+  ! bmo must stay explicit-shape (not assumed-shape, even with CONTIGUOUS):
+  ! passing an ELEMENT of an assumed-shape/pointer array as the start of a
+  ! sequence to a non-interfaced external procedure (DGEMM's bmo(1,1,iaux)
+  ! below) is not legal Fortran, unlike for a genuine explicit-shape or
+  ! assumed-size dummy, which supports classic F77 sequence association.
+  ! Its bounds are written in terms of the other (assumed-shape) dummy
+  ! arguments so that no extra dimension arguments are needed at the call
+  ! site.
+  real(dp), intent(in)  :: bmo(SIZE(gtb, 2), SIZE(gtb, 2), SIZE(pi_tau, 2))
   !=====
   ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
   ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
@@ -703,12 +739,22 @@ subroutine scgw_polarizability_tau(naux, nstate, ntaub, bmo, gtb, gtbr, pi_tau)
   ! DGEMM directly (BLAS only supports a stride between columns via LDA,
   ! never a stride within a column) -- hence the small contiguous copies
   ! below for those two.
-  real(dp) :: gtb_t(nstate, nstate), gtbr_t(nstate, nstate)
-  real(dp) :: dmat(nstate, nstate), emat(nstate, nstate)
-  real(dp) :: e_all(naux, nstate*nstate), bmo_flat(nstate*nstate, naux)
-  real(dp) :: pi_local(naux, naux)
-  integer  :: itau, iaux
+  integer               :: naux, nstate, ntaub
+  real(dp), allocatable :: gtb_t(:, :), gtbr_t(:, :)
+  real(dp), allocatable :: dmat(:, :), emat(:, :)
+  real(dp), allocatable :: e_all(:, :), bmo_flat(:, :)
+  real(dp), allocatable :: pi_local(:, :)
+  integer               :: itau, iaux
   !=====
+
+  nstate = SIZE(gtb, 2)
+  naux   = SIZE(pi_tau, 2)
+  ntaub  = SIZE(gtb, 1)
+
+  allocate(gtb_t(nstate, nstate), gtbr_t(nstate, nstate))
+  allocate(dmat(nstate, nstate), emat(nstate, nstate))
+  allocate(e_all(naux, nstate*nstate), bmo_flat(nstate*nstate, naux))
+  allocate(pi_local(naux, naux))
 
   bmo_flat(:, :) = RESHAPE(bmo, [nstate*nstate, naux])
 
@@ -739,12 +785,14 @@ end subroutine scgw_polarizability_tau
 !=========================================================================
 ! Sigma_c(tau_F) = - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq
 !=========================================================================
-subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
-  integer, intent(in)   :: naux, nstate, ntauf
-  real(dp), intent(in)  :: bmo(nstate, nstate, naux)
-  real(dp), intent(in)  :: gtf(ntauf, nstate, nstate)
-  real(dp), intent(in)  :: wc_tf(ntauf, naux, naux)
-  real(dp), intent(out) :: sc_t(ntauf, nstate, nstate)
+subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
+  real(dp), intent(in)  :: gtf(:, :, :)
+  real(dp), intent(in)  :: wc_tf(:, :, :)
+  real(dp), intent(out) :: sc_t(:, :, :)
+  ! bmo must stay explicit-shape: see scgw_polarizability_tau for why an
+  ! assumed-shape (even CONTIGUOUS) array cannot support the bmo(1,1,iaux)
+  ! sequence association used below with DGEMM.
+  real(dp), intent(in)  :: bmo(SIZE(gtf, 2), SIZE(gtf, 2), SIZE(wc_tf, 2))
   !=====
   ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
   ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
@@ -753,11 +801,20 @@ subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
   ! (ntauf): a fixed-index slice of those is not a unit-row-stride BLAS
   ! submatrix, so it is copied into a small contiguous local array first
   ! (see scgw_polarizability_tau for the same pattern).
-  real(dp) :: gtf_t(nstate, nstate), wc_t(naux, naux)
-  real(dp) :: tmat(nstate, nstate), umat(nstate, nstate), sc_local(nstate, nstate)
-  real(dp) :: t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate)
-  integer  :: itau, iaux
+  integer               :: naux, nstate, ntauf
+  real(dp), allocatable :: gtf_t(:, :), wc_t(:, :)
+  real(dp), allocatable :: tmat(:, :), umat(:, :), sc_local(:, :)
+  real(dp), allocatable :: t_flat(:, :), u_flat(:, :)
+  integer               :: itau, iaux
   !=====
+
+  nstate = SIZE(gtf, 2)
+  naux   = SIZE(wc_tf, 2)
+  ntauf  = SIZE(gtf, 1)
+
+  allocate(gtf_t(nstate, nstate), wc_t(naux, naux))
+  allocate(tmat(nstate, nstate), umat(nstate, nstate), sc_local(nstate, nstate))
+  allocate(t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate))
 
   do itau=1, ntauf
     gtf_t(:, :) = gtf(itau, :, :)
@@ -803,33 +860,37 @@ end subroutine scgw_selfenergy_tau
 ! sampling-point axis comes first and the basis-function index second -- the
 ! opposite of the spir_sampling_* convention above, despite the similarly
 ! worded documentation.
+!
+! All array dummies are declared CONTIGUOUS: they are handed straight to
+! BIND(C) interfaces (spir_funcs_batch_eval, spir_sampling_*) that expect
+! plain contiguous storage, and every actual argument at every call site is
+! either a whole allocatable array or a section with a fixed trailing
+! index -- both always simply contiguous in Fortran.
 !=========================================================================
-subroutine sir_eval_u(funcs, npts, xpts, lsize, umat)
-  type(C_PTR), intent(in) :: funcs
-  integer, intent(in)     :: npts, lsize
-  real(dp), intent(in)    :: xpts(npts)
-  real(dp), intent(out)   :: umat(npts, lsize)
+subroutine sir_eval_u(funcs, xpts, umat)
+  type(C_PTR), intent(in)           :: funcs
+  real(dp), intent(in), contiguous  :: xpts(:)
+  real(dp), intent(out), contiguous :: umat(:, :)
   !=====
   integer(C_INT) :: status
   !=====
 
-  status = spir_funcs_batch_eval(funcs, IR_ORDER_COLUMN_MAJOR, INT(npts, C_INT), xpts, umat)
+  status = spir_funcs_batch_eval(funcs, IR_ORDER_COLUMN_MAJOR, INT(SIZE(xpts), C_INT), xpts, umat)
   call sparseir_check(status, 'spir_funcs_batch_eval')
 
 end subroutine sir_eval_u
 
 
 !=========================================================================
-subroutine sir_fit_dd(sampling, npts, lsize, n2, values, coeffs)
-  type(C_PTR), intent(in) :: sampling
-  integer, intent(in)     :: npts, lsize, n2
-  real(dp), intent(in)    :: values(npts, n2, n2)
-  real(dp), intent(out)   :: coeffs(lsize, n2, n2)
+subroutine sir_fit_dd(sampling, values, coeffs)
+  type(C_PTR), intent(in)           :: sampling
+  real(dp), intent(in), contiguous  :: values(:, :, :)
+  real(dp), intent(out), contiguous :: coeffs(:, :, :)
   !=====
   integer(C_INT) :: dims(3), status
   !=====
 
-  dims(:) = [INT(npts, C_INT), INT(n2, C_INT), INT(n2, C_INT)]
+  dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
   status = spir_sampling_fit_dd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, values, coeffs)
   call sparseir_check(status, 'spir_sampling_fit_dd')
 
@@ -837,16 +898,15 @@ end subroutine sir_fit_dd
 
 
 !=========================================================================
-subroutine sir_fit_zd(sampling, npts, lsize, n2, values, coeffs)
-  type(C_PTR), intent(in) :: sampling
-  integer, intent(in)     :: npts, lsize, n2
-  complex(dp), intent(in) :: values(npts, n2, n2)
-  real(dp), intent(out)   :: coeffs(lsize, n2, n2)
+subroutine sir_fit_zd(sampling, values, coeffs)
+  type(C_PTR), intent(in)              :: sampling
+  complex(dp), intent(in), contiguous  :: values(:, :, :)
+  real(dp), intent(out), contiguous    :: coeffs(:, :, :)
   !=====
   integer(C_INT) :: dims(3), status
   !=====
 
-  dims(:) = [INT(npts, C_INT), INT(n2, C_INT), INT(n2, C_INT)]
+  dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
   status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, values, coeffs)
   call sparseir_check(status, 'spir_sampling_fit_zd')
 
@@ -854,16 +914,15 @@ end subroutine sir_fit_zd
 
 
 !=========================================================================
-subroutine sir_eval_dz(sampling, lsize, npts, n2, coeffs, values)
-  type(C_PTR), intent(in)   :: sampling
-  integer, intent(in)       :: lsize, npts, n2
-  real(dp), intent(in)      :: coeffs(lsize, n2, n2)
-  complex(dp), intent(out)  :: values(npts, n2, n2)
+subroutine sir_eval_dz(sampling, coeffs, values)
+  type(C_PTR), intent(in)              :: sampling
+  real(dp), intent(in), contiguous     :: coeffs(:, :, :)
+  complex(dp), intent(out), contiguous :: values(:, :, :)
   !=====
   integer(C_INT) :: dims(3), status
   !=====
 
-  dims(:) = [INT(lsize, C_INT), INT(n2, C_INT), INT(n2, C_INT)]
+  dims(:) = [INT(SIZE(coeffs, 1), C_INT), INT(SIZE(coeffs, 2), C_INT), INT(SIZE(coeffs, 3), C_INT)]
   status = spir_sampling_eval_dz(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, coeffs, values)
   call sparseir_check(status, 'spir_sampling_eval_dz')
 
