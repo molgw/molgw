@@ -56,8 +56,8 @@ module m_scgw
   use, intrinsic :: ISO_C_BINDING
   use m_timing
   use m_memory, only: clean_allocate, clean_deallocate
-  use m_mpi, only: poorman
-  use m_inputparam, only: nspin, has_auxil_basis, scf, &
+  use m_mpi, only: world, poorman
+  use m_inputparam, only: nspin, has_auxil_basis, scf, mpi_poorman_, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
   use m_hamiltonian_tools, only: h_ao_to_mo
@@ -148,6 +148,16 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   if( nspin /= 1 ) call die('calculate_scgw: scGW is only implemented for nspin=1 (restricted, closed-shell)')
   if( .NOT. has_auxil_basis ) call die('calculate_scgw: scGW requires an auxiliary basis (RI approximation)')
   if( TRIM(scf) /= 'HF' ) call die('calculate_scgw: scGW only implemented for HF starting point')
+  ! scGW parallelizes exclusively via the poorman MPI scheme (round-robin
+  ! independent tau/frequency loops + poorman%sum reductions); without
+  ! mpi_poorman='yes', poorman%nproc stays 1 for every task (see
+  ! init_mpi_other_communicators in m_mpi.f90), so every MPI task would
+  ! silently redundantly repeat the exact same full calculation instead of
+  ! sharing the work.
+  if( world%nproc > 1 .AND. .NOT. mpi_poorman_ ) then
+    call die('calculate_scgw: scGW only parallelizes over MPI tasks via the poorman scheme; ' // &
+             'set mpi_poorman=''yes'' when running with more than one MPI task')
+  end if
 
   call timer_scgw%start()
 
