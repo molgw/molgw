@@ -87,6 +87,13 @@ endif
 #   No include path is needed: m_sparse_ir_tools.f90 declares the C prototypes
 #   itself via ISO_C_BINDING instead of #include-ing the C header.
 #
+#   sparse-ir is an optional dependency (like HDF5 or FFTW3 below): if
+#   SPARSEIR_ROOT is not set, SPARSEIR stays empty and nothing is linked, so
+#   MOLGW builds without ever requiring libsparse_ir_capi to be installed.
+#   Actually enabling scGW (postscf='SCGW') also requires -DHAVE_SPARSE_IR to
+#   be added to CPPFLAGS (see my_machine.arch): m_scgw.f90 is gated on that
+#   macro, and without it calculate_scgw() only calls die().
+#
 #   if SPARSEIR is already set, don't do anything
 #   if SPARSEIR is not set, check out SPARSEIR_ROOT and set SPARSEIR accordingly
 #   SPARSEIR_ROOT is expected to point to a sparse-ir-rs checkout
@@ -96,7 +103,7 @@ endif
 ##################################
 ifeq ($(SPARSEIR),)
   ifeq ($(SPARSEIR_ROOT),)
-    SPARSEIR= -lsparse_ir_capi
+    SPARSEIR=
   else
     SPARSEIR= -L$(SPARSEIR_ROOT)/target/release/ -Wl,-rpath,$(SPARSEIR_ROOT)/target/release/ -lsparse_ir_capi
   endif

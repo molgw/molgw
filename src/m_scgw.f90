@@ -50,9 +50,10 @@
 !=========================================================================
 #include "molgw.h"
 module m_scgw
-  use, intrinsic :: ISO_C_BINDING
   use m_definitions
   use m_warning
+#if defined(HAVE_SPARSE_IR)
+  use, intrinsic :: ISO_C_BINDING
   use m_timing
   use m_inputparam, only: nspin, has_auxil_basis, scf, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
@@ -60,12 +61,14 @@ module m_scgw
   use m_hamiltonian_tools, only: h_ao_to_mo
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
   use m_sparse_ir_tools
+#endif
 
   implicit none
   private
 
   public :: calculate_scgw
 
+#if defined(HAVE_SPARSE_IR)
   !=========================================================================
   ! scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol,
   ! scgw_s_tol are input variables (see input_variables.yaml); their defaults
@@ -73,11 +76,20 @@ module m_scgw
   ! below is an internal numerical detail, not exposed as an input variable.
   !=========================================================================
   real(dp), parameter :: scgw_mu_xtol   = 1.0e-11_dp ! chemical-potential bisection tolerance
+#endif
 
 
 contains
 
 
+#if defined(HAVE_SPARSE_IR)
+!=========================================================================
+! Full scGW implementation: only compiled in when MOLGW is built with
+! sparse-ir support (SPARSEIR_ROOT set and -DHAVE_SPARSE_IR in CPPFLAGS,
+! see my_machine.arch and src/Makefile). Otherwise, the trivial call-die
+! stub at the bottom of this file (#else branch) is compiled instead, so
+! that MOLGW as a whole never requires libsparse_ir_capi to be installed
+! unless scGW is actually going to be used.
 !=========================================================================
 subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
@@ -945,6 +957,32 @@ subroutine sir_eval_dz(sampling, coeffs, values)
 
 end subroutine sir_eval_dz
 
+#else
+
+!=========================================================================
+! MOLGW was compiled without sparse-ir support: SPARSEIR_ROOT was not set
+! and/or -DHAVE_SPARSE_IR was not added to CPPFLAGS (see my_machine.arch and
+! src/Makefile). This minimal stub is compiled in that case instead of the
+! real implementation above, so that MOLGW as a whole links cleanly with no
+! dependency whatsoever on sparse-ir-rs; any attempt to actually run scGW
+! (postscf='SCGW') then fails cleanly through call die() below.
+!=========================================================================
+subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
+  real(dp), intent(in)  :: occupation(:, :), energy(:, :)
+  real(dp), intent(in)  :: c_matrix(:, :, :)
+  real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
+  real(dp), intent(in)  :: nuc_nuc
+  real(dp), intent(out) :: escgw
+  !=====
+
+  escgw = 0.0_dp
+  call die('calculate_scgw: MOLGW was compiled without sparse-ir support. ' // &
+           'Set SPARSEIR_ROOT to a sparse-ir-rs checkout and add -DHAVE_SPARSE_IR ' // &
+           'to CPPFLAGS in my_machine.arch, then recompile, to enable postscf=SCGW.')
+
+end subroutine calculate_scgw
+
+#endif
 
 end module m_scgw
 !=========================================================================

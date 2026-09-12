@@ -41,6 +41,7 @@
 #   HAVE_FORCES      Atomic forces
 #   HAVE_LIBCINT     LIBCINT integral library
 #   HAVE_FFTW3       FFTW3 fast Fourier transform library
+#   HAVE_SPARSE_IR   sparse-ir library (IR / sparse sampling, scGW)
 #
 
 he.in:
@@ -3916,6 +3917,7 @@ co_rpa_dm@pbe0.in:
 he_scgw.in:
     description: scGW helium atom cc-pVTZ with RI
     keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
     checks:
     -   SCF Total Energy:
             reference: -2.8611875291
@@ -3926,6 +3928,7 @@ he_scgw.in:
 lih_scgw.in:
     description: scGW LiH molecule cc-pVDZ with RI
     keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
     checks:
     -   SCF Total Energy:
             reference: -7.9836148058
@@ -3936,6 +3939,7 @@ lih_scgw.in:
 co_scgw.in:
     description: scGW CO molecule cc-pVDZ with RI
     keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
     checks:
     -   SCF Total Energy:
             reference: -112.7477135855
