@@ -22,4 +22,4 @@ Add them to the test suite.  Check that the MOLGW implementation gives the same 
 - [x] create new AO->MO transform routine and array `eri_3center_mo_t` with order nstate x nstate x naux x nspin. Create the corresponding destroy routine to deallocate.
 - [x] in m_scgw, replace the use of eri_3center_mo with eri_3center_mo_t. Check that the 3 scgw tests pass, ask for my permission to commit
 - [x] in m_scgw.f90 avoid the function/routines inside routines with "contains". Move them out. Remove dimensions in calls with they can be obtained in the routine with SIZE()
-- [ ] restructure gtf, gtb, gtbr, sc_t, pi_tau, pi_iv, wc_iv, wc_tf, cf, cs, cg, sc_iw, sc_iw_new to (n2,n2,npts).  Check that the 3 scgw tests pass, ask for my permission to commit
+- [x] restructure gtf, gtb, gtbr, sc_t, pi_tau, pi_iv, wc_iv, wc_tf, cf, cs, cg, sc_iw, sc_iw_new to (n2,n2,npts).  Check that the 3 scgw tests pass, ask for my permission to commit

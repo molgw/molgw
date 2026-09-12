@@ -36,6 +36,17 @@
 !         = -sum_l p_l Tr[S_l G_l]   (IR coefficients; p_l = parity of u_l
 !                                     under tau -> beta - tau)
 !
+! Every physical tau/Matsubara-dependent quantity (G, Pi, Wc, Sigma_c, and
+! their IR coefficients) is stored with its two MO/auxiliary indices FIRST
+! and the sampling/IR-coefficient index LAST: array(:,:,ipoint). Since
+! Fortran is column-major (the first index is the fastest-varying one),
+! a fixed-ipoint section is then a genuinely contiguous submatrix, usable
+! directly by DGEMM with no copy -- the same convention as eri_3center_mo_t
+! in m_eri_ao_mo. Only the raw sparse-ir sampling-point arrays (tauf, taub,
+! iwf, ...) and the u_l(tau) evaluation matrices from sir_eval_u (which
+! follow spir_funcs_batch_eval's own fixed (point,func) layout) keep the
+! point axis first.
+!
 !=========================================================================
 #include "molgw.h"
 module m_scgw
@@ -100,7 +111,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   real(dp)                :: tt(3), btt(3)
   integer                 :: idx_par
   !
-  ! self-consistency loop working arrays
+  ! self-consistency loop working arrays: all (n2,n2,npts) -- see the
+  ! module header for why.
   complex(dp), allocatable :: sc_iw(:, :, :), sc_iw_new(:, :, :)
   real(dp), allocatable    :: cf(:, :, :), dgam(:, :)
   real(dp), allocatable    :: gtf(:, :, :), gtb(:, :, :), gtbr(:, :, :)
@@ -273,14 +285,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   ! 4. allocate the self-consistency loop working arrays
   !
   allocate(df(nstate, nstate), gamma(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
-  allocate(sc_iw(nwf, nstate, nstate), sc_iw_new(nwf, nstate, nstate))
-  allocate(cf(lf, nstate, nstate), dgam(nstate, nstate))
-  allocate(gtf(ntauf, nstate, nstate), gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate))
+  allocate(sc_iw(nstate, nstate, nwf), sc_iw_new(nstate, nstate, nwf))
+  allocate(cf(nstate, nstate, lf), dgam(nstate, nstate))
+  allocate(gtf(nstate, nstate, ntauf), gtb(nstate, nstate, ntaub), gtbr(nstate, nstate, ntaub))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
-  allocate(pi_tau(ntaub, naux, naux), pi_coeffs(lb, naux, naux), pi_iv(naux, naux))
-  allocate(pi_iv_cmplx(nwb, naux, naux), wc_iv_cmplx(nwb, naux, naux))
-  allocate(wc_iv(naux, naux), wc_coeffs(lb, naux, naux), wc_tf(ntauf, naux, naux))
-  allocate(sc_t(ntauf, nstate, nstate), cs(lf, nstate, nstate), cg(lf, nstate, nstate))
+  allocate(pi_tau(naux, naux, ntaub), pi_coeffs(naux, naux, lb), pi_iv(naux, naux))
+  allocate(pi_iv_cmplx(naux, naux, nwb), wc_iv_cmplx(naux, naux, nwb))
+  allocate(wc_iv(naux, naux), wc_coeffs(naux, naux, lb), wc_tf(naux, naux, ntauf))
+  allocate(sc_t(nstate, nstate, ntauf), cs(nstate, nstate, lf), cg(nstate, nstate, lf))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
   df(:, :)    = 0.0_dp
@@ -347,9 +359,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call scgw_tau_from_coeffs(uf_taub, cf, gtb)
     call scgw_tau_from_coeffs(uf_taubr, cf, gtbr)
     do pstate=1, nstate
-      gtf(:, pstate, pstate)  = gtf(:, pstate, pstate)  + ghf_tauf(:, pstate)
-      gtb(:, pstate, pstate)  = gtb(:, pstate, pstate)  + ghf_taub(:, pstate)
-      gtbr(:, pstate, pstate) = gtbr(:, pstate, pstate) + ghf_taubr(:, pstate)
+      gtf(pstate, pstate, :)  = gtf(pstate, pstate, :)  + ghf_tauf(:, pstate)
+      gtb(pstate, pstate, :)  = gtb(pstate, pstate, :)  + ghf_taub(:, pstate)
+      gtbr(pstate, pstate, :) = gtbr(pstate, pstate, :) + ghf_taubr(:, pstate)
     end do
 
     call timer_scgw_dyson%stop()
@@ -369,7 +381,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
     !
     do iwb=1, nwb
-      pi_iv(:, :) = pi_iv_cmplx(iwb, :, :)%re
+      pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
       amat_aux(:, :) = -pi_iv(:, :)
       do iaux=1, naux
         amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
@@ -378,7 +390,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
       !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
       call DGEMM('N', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
 
-      wc_iv_cmplx(iwb, :, :) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
+      wc_iv_cmplx(:, :, iwb) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
     call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
     call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
@@ -404,13 +416,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call sir_fit_dd(samp_tauf, gtf, cg)
     ec = 0.0_dp
     do il=1, lf
-      ec = ec - par(il)*scgw_trace_matmul(cs(il, :, :), cg(il, :, :))
+      ec = ec - par(il)*scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
     end do
 
     call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma, veff_gamma)
     e_tot = nuc_nuc + scgw_trace_matmul(h_mo, gamma) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma) + ec
 
-    decay = MAXVAL(ABS(cf(lf, :, :))) / MAX(MAXVAL(ABS(cf(1, :, :))), 1.0e-300_dp)
+    decay = MAXVAL(ABS(cf(:, :, lf))) / MAX(MAXVAL(ABS(cf(:, :, 1))), 1.0e-300_dp)
 
     call timer_scgw_energy%stop()
 
@@ -517,6 +529,9 @@ end subroutine scgw_reduce_tau_fermionic
 ! Diagonal G_HF,p(tau) = -(1-f_p) e^{-(eps_p-mu) tau}, tau in [0,beta].
 ! Exponent -x*t - log(1+e^{-beta x}) is <= 0 for both signs of x: stable.
 ! tau itself may lie anywhere in [-beta,2*beta] (see scgw_reduce_tau_fermionic).
+! NOTE: gtau keeps the plain (point,state) layout, not (n2,n2,npts): it is
+! only ever used as a diagonal correction added to the reconstructed G, not
+! sliced per tau point for a matrix operation.
 !=========================================================================
 subroutine scgw_g_hf_tau(tau, mu, eps, gtau)
   real(dp), intent(in)  :: tau(:), mu, eps(:)
@@ -571,7 +586,7 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
     do ip=1, nstate
       g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - eps(ip) )
     end do
-    mmat(:, :) = df(:, :) + sc_iw(iw, :, :)
+    mmat(:, :) = df(:, :) + sc_iw(:, :, iw)
     do iq=1, nstate
       do ip=1, nstate
         g0m(ip, iq) = g0(ip) * mmat(ip, iq)
@@ -585,10 +600,10 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
     do iq=1, nstate
       rhs(:, iq) = g0m(:, iq)*g0(iq)
     end do
-    !dg_iw(iw, :, :) = MATMUL(ainv, rhs)
+    !dg_iw(:, :, iw) = MATMUL(ainv, rhs)
     call ZGEMM('N', 'N', nstate, nstate, nstate, (1.0d0, 0.0d0), &
                ainv, nstate, rhs, nstate, (0.0d0, 0.0d0), amat, nstate)
-    dg_iw(iw, :, :) = amat
+    dg_iw(:, :, iw) = amat
   end do
 
 end subroutine scgw_solve_dyson_at_mu
@@ -619,14 +634,14 @@ function scgw_nelec_residual(mu_try, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, 
   !=====
 
   nstate = SIZE(eps)
-  allocate(dg_iw(SIZE(iwf), nstate, nstate))
+  allocate(dg_iw(nstate, nstate, SIZE(iwf)))
 
   call scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
   call sir_fit_zd(samp_matsuf, dg_iw, cf)
 
   do iq=1, nstate
     do ip=1, nstate
-      dgam(ip, iq) = -2.0_dp * DOT_PRODUCT(uf_beta(:), cf(:, ip, iq))
+      dgam(ip, iq) = -2.0_dp * DOT_PRODUCT(uf_beta(:), cf(ip, iq, :))
     end do
   end do
 
@@ -692,9 +707,10 @@ end function scgw_trace_matmul
 
 
 !=========================================================================
-! values(t,p,q) = sum_l umat(t,l) * coeffs(l,p,q)
+! values(p,q,t) = sum_l umat(t,l) * coeffs(p,q,l)
 ! (reconstruct a tau-dependent matrix quantity from its IR coefficients)
-! umat follows the (point, func) layout of sir_eval_u/spir_funcs_batch_eval.
+! umat follows the (point, func) layout of sir_eval_u/spir_funcs_batch_eval;
+! coeffs and values follow this module's (n2,n2,npts) convention.
 !=========================================================================
 subroutine scgw_tau_from_coeffs(umat, coeffs, values)
   real(dp), intent(in)  :: umat(:, :)
@@ -706,9 +722,9 @@ subroutine scgw_tau_from_coeffs(umat, coeffs, values)
 
   npts  = SIZE(umat, DIM=1)
   lsize = SIZE(umat, DIM=2)
-  n2    = SIZE(coeffs, DIM=2)
+  n2    = SIZE(coeffs, DIM=1)
 
-  values(:, :, :) = RESHAPE( MATMUL( umat, RESHAPE(coeffs, [lsize, n2*n2]) ), [npts, n2, n2] )
+  values(:, :, :) = RESHAPE( MATMUL( RESHAPE(coeffs, [n2*n2, lsize]), TRANSPOSE(umat) ), [n2, n2, npts] )
 
 end subroutine scgw_tau_from_coeffs
 
@@ -728,17 +744,15 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
   ! Its bounds are written in terms of the other (assumed-shape) dummy
   ! arguments so that no extra dimension arguments are needed at the call
   ! site.
-  real(dp), intent(in)  :: bmo(SIZE(gtb, 2), SIZE(gtb, 2), SIZE(pi_tau, 2))
+  real(dp), intent(in)  :: bmo(SIZE(gtb, 1), SIZE(gtb, 1), SIZE(pi_tau, 1))
   !=====
   ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
   ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
-  ! directly, with no copy. gtb(itau,:,:) and gtbr(itau,:,:), however, are
-  ! sections of arrays whose FASTEST-varying extent is the batch index
-  ! (ntaub): fixing that index does not yield a unit-row-stride submatrix,
-  ! so unlike a genuine leading-dimension submatrix they cannot be passed to
-  ! DGEMM directly (BLAS only supports a stride between columns via LDA,
-  ! never a stride within a column) -- hence the small contiguous copies
-  ! below for those two.
+  ! directly, with no copy. gtb(:,:,itau) and gtbr(:,:,itau) are technically
+  ! contiguous too now (ntaub is their slowest extent as well), but bmo
+  ! already occupies the one dummy argument slot that can be made
+  ! explicit-shape without a circular SIZE() dependency (see above), so
+  ! these two still go through a small once-per-itau contiguous copy.
   integer               :: naux, nstate, ntaub
   real(dp), allocatable :: gtb_t(:, :), gtbr_t(:, :)
   real(dp), allocatable :: dmat(:, :), emat(:, :)
@@ -747,9 +761,9 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
   integer               :: itau, iaux
   !=====
 
-  nstate = SIZE(gtb, 2)
-  naux   = SIZE(pi_tau, 2)
-  ntaub  = SIZE(gtb, 1)
+  nstate = SIZE(gtb, 1)
+  naux   = SIZE(pi_tau, 1)
+  ntaub  = SIZE(gtb, 3)
 
   allocate(gtb_t(nstate, nstate), gtbr_t(nstate, nstate))
   allocate(dmat(nstate, nstate), emat(nstate, nstate))
@@ -759,24 +773,24 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
   bmo_flat(:, :) = RESHAPE(bmo, [nstate*nstate, naux])
 
   do itau=1, ntaub
-    gtb_t(:, :)  = gtb(itau, :, :)
-    gtbr_t(:, :) = gtbr(itau, :, :)
+    gtb_t(:, :)  = gtb(:, :, itau)
+    gtbr_t(:, :) = gtbr(:, :, itau)
     do iaux=1, naux
-      ! dmat(p,r) = sum_q bmo(p,q,iaux) gtb(itau,q,r)
+      ! dmat(p,r) = sum_q bmo(p,q,iaux) gtb(q,r,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
                  bmo(1, 1, iaux), nstate, gtb_t, nstate, &
                  0.0_dp, dmat, nstate)
-      ! emat(r,s) = sum_p dmat(p,r) gtbr(itau,s,p) = dmat**T @ gtbr(itau,:,:)**T
+      ! emat(r,s) = sum_p dmat(p,r) gtbr(s,p,itau) = dmat**T @ gtbr(:,:,itau)**T
       call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
                  dmat, nstate, gtbr_t, nstate, &
                  0.0_dp, emat, nstate)
       e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
     end do
-    ! pi_tau(itau,P,Q) = -2 sum_pq e_all(P,pq) bmo_flat(pq,Q) = -2 e_all @ bmo_flat
+    ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) bmo_flat(pq,Q) = -2 e_all @ bmo_flat
     call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
                e_all, naux, bmo_flat, nstate*nstate, &
                0.0_dp, pi_local, naux)
-    pi_tau(itau, :, :) = pi_local(:, :)
+    pi_tau(:, :, itau) = pi_local(:, :)
   end do
 
 end subroutine scgw_polarizability_tau
@@ -792,15 +806,14 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
   ! bmo must stay explicit-shape: see scgw_polarizability_tau for why an
   ! assumed-shape (even CONTIGUOUS) array cannot support the bmo(1,1,iaux)
   ! sequence association used below with DGEMM.
-  real(dp), intent(in)  :: bmo(SIZE(gtf, 2), SIZE(gtf, 2), SIZE(wc_tf, 2))
+  real(dp), intent(in)  :: bmo(SIZE(gtf, 1), SIZE(gtf, 1), SIZE(wc_tf, 1))
   !=====
   ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
   ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
-  ! directly, with no copy. gtf(itau,:,:), wc_tf(itau,:,:) and sc_t(itau,:,:)
-  ! are sections of arrays whose FASTEST-varying extent is the batch index
-  ! (ntauf): a fixed-index slice of those is not a unit-row-stride BLAS
-  ! submatrix, so it is copied into a small contiguous local array first
-  ! (see scgw_polarizability_tau for the same pattern).
+  ! directly, with no copy. gtf(:,:,itau) and wc_tf(:,:,itau) are technically
+  ! contiguous too now, but bmo already occupies the one explicit-shape slot
+  ! (see scgw_polarizability_tau), so these two still go through a small
+  ! once-per-itau contiguous copy.
   integer               :: naux, nstate, ntauf
   real(dp), allocatable :: gtf_t(:, :), wc_t(:, :)
   real(dp), allocatable :: tmat(:, :), umat(:, :), sc_local(:, :)
@@ -808,31 +821,31 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
   integer               :: itau, iaux
   !=====
 
-  nstate = SIZE(gtf, 2)
-  naux   = SIZE(wc_tf, 2)
-  ntauf  = SIZE(gtf, 1)
+  nstate = SIZE(gtf, 1)
+  naux   = SIZE(wc_tf, 1)
+  ntauf  = SIZE(gtf, 3)
 
   allocate(gtf_t(nstate, nstate), wc_t(naux, naux))
   allocate(tmat(nstate, nstate), umat(nstate, nstate), sc_local(nstate, nstate))
   allocate(t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate))
 
   do itau=1, ntauf
-    gtf_t(:, :) = gtf(itau, :, :)
+    gtf_t(:, :) = gtf(:, :, itau)
     do iaux=1, naux
-      ! T(P,p,s) = sum_r bmo(p,r,P) gtf(itau,r,s)
+      ! T(P,p,s) = sum_r bmo(p,r,P) gtf(r,s,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
                  bmo(1, 1, iaux), nstate, gtf_t, nstate, &
                  0.0_dp, tmat, nstate)
       t_flat(iaux, :) = RESHAPE(tmat, [nstate*nstate])
     end do
 
-    ! U(Q,p,s) = sum_P Wc_tF(itau,P,Q) T(P,p,s) = Wc_tF(itau,:,:)**T @ T_flat
-    wc_t(:, :) = wc_tf(itau, :, :)
+    ! U(Q,p,s) = sum_P Wc_tF(P,Q,itau) T(P,p,s) = Wc_tF(:,:,itau)**T @ T_flat
+    wc_t(:, :) = wc_tf(:, :, itau)
     call DGEMM('T', 'N', naux, nstate*nstate, naux, 1.0_dp, &
                wc_t, naux, t_flat, naux, &
                0.0_dp, u_flat, naux)
 
-    ! Sc_t(itau,p,q) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
+    ! Sc_t(p,q,itau) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
     sc_local(:, :) = 0.0_dp
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
@@ -840,7 +853,7 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
                  umat, nstate, bmo(1, 1, iaux), nstate, &
                  1.0_dp, sc_local, nstate)
     end do
-    sc_t(itau, :, :) = sc_local(:, :)
+    sc_t(:, :, itau) = sc_local(:, :)
   end do
 
 end subroutine scgw_selfenergy_tau
@@ -850,16 +863,20 @@ end subroutine scgw_selfenergy_tau
 ! Thin wrappers around the m_sparse_ir_tools C-API bindings.
 !
 ! The spir_sampling_* fit/eval family (used by sir_fit_dd, sir_fit_zd,
-! sir_eval_dz below) manipulate 3-index arrays (l|tau|iw, n2, n2), always
-! stored with the sampling/IR-coefficient axis first, matching the sparse-ir
-! COLUMN_MAJOR / target_dim=0 convention directly, as verified against a
-! delta-coefficient probe.
+! sir_eval_dz below) manipulate 3-index arrays (n2, n2, l|tau|iw), always
+! stored with the sampling/IR-coefficient axis LAST (target_dim=ndim-1),
+! matching this module's (n2,n2,npts) convention directly -- the library
+! documents target_dim=0 and target_dim=ndim-1 as equally supported
+! (avoiding large temporary allocations either way), and this was verified
+! against a delta-coefficient probe.
 !
 ! spir_funcs_batch_eval (used by sir_eval_u) is DIFFERENT: verified against
 ! a repeated-point probe, its COLUMN_MAJOR output is (point, func), i.e. the
-! sampling-point axis comes first and the basis-function index second -- the
-! opposite of the spir_sampling_* convention above, despite the similarly
-! worded documentation.
+! sampling-point axis comes first and the basis-function index second, and
+! this is NOT reconfigurable via target_dim (that parameter does not apply
+! to this function) -- hence umat keeps the (point,func) layout wherever it
+! appears (sir_eval_u itself, and as the first argument of
+! scgw_tau_from_coeffs).
 !
 ! All array dummies are declared CONTIGUOUS: they are handed straight to
 ! BIND(C) interfaces (spir_funcs_batch_eval, spir_sampling_*) that expect
@@ -891,7 +908,7 @@ subroutine sir_fit_dd(sampling, values, coeffs)
   !=====
 
   dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
-  status = spir_sampling_fit_dd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, values, coeffs)
+  status = spir_sampling_fit_dd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
   call sparseir_check(status, 'spir_sampling_fit_dd')
 
 end subroutine sir_fit_dd
@@ -907,7 +924,7 @@ subroutine sir_fit_zd(sampling, values, coeffs)
   !=====
 
   dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
-  status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, values, coeffs)
+  status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
   call sparseir_check(status, 'spir_sampling_fit_zd')
 
 end subroutine sir_fit_zd
@@ -923,7 +940,7 @@ subroutine sir_eval_dz(sampling, coeffs, values)
   !=====
 
   dims(:) = [INT(SIZE(coeffs, 1), C_INT), INT(SIZE(coeffs, 2), C_INT), INT(SIZE(coeffs, 3), C_INT)]
-  status = spir_sampling_eval_dz(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 0_C_INT, coeffs, values)
+  status = spir_sampling_eval_dz(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, coeffs, values)
   call sparseir_check(status, 'spir_sampling_eval_dz')
 
 end subroutine sir_eval_dz
