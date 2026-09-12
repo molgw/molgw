@@ -558,7 +558,7 @@ m_eri_ao_mo.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_basis
                m_scalapack.o m_eri.o m_eri_ao_mo.f90
 	$(FC_W_OPTS) -c m_eri_ao_mo.f90 $(LIBXC_INCS)
 
-m_scgw.o: m_definitions.o m_warning.o m_timing.o m_inputparam.o m_linear_algebra.o m_hamiltonian_tools.o m_eri_ao_mo.o \
+m_scgw.o: m_definitions.o m_warning.o m_timing.o m_memory.o m_inputparam.o m_linear_algebra.o m_hamiltonian_tools.o m_eri_ao_mo.o \
           m_sparse_ir_tools.o m_scgw.f90
 	$(FC_W_OPTS) -c m_scgw.f90 $(LIBXC_INCS)
 

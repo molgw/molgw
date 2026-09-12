@@ -145,6 +145,7 @@ module m_timing
   type(timer), target :: timer_scgw_sparseir
   type(timer), target :: timer_scgw_dgemm
   type(timer), target :: timer_scgw_inverse
+  type(timer), target :: timer_scgw_veff
 
   ! CI
   type(timer), target :: timer_full_ci
@@ -315,6 +316,7 @@ subroutine init_timers()
   call timer_scgw_sparseir%init('sparse-ir calls (all phases)')
   call timer_scgw_dgemm%init('DGEMM/ZGEMM calls (all phases)')
   call timer_scgw_inverse%init('Matrix inversion (all phases)')
+  call timer_scgw_veff%init('Effective potential veff (all phases)')
 
   ! CI
   call timer_full_ci%init('Full CI for few electrons')
@@ -576,6 +578,7 @@ subroutine output_timers()
   call timer_scgw_sparseir%print(2)
   call timer_scgw_dgemm%print(2)
   call timer_scgw_inverse%print(2)
+  call timer_scgw_veff%print(2)
 
   ! CI
   call timer_full_ci%print(1)

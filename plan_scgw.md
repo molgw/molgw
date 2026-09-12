@@ -25,3 +25,5 @@ Add them to the test suite.  Check that the MOLGW implementation gives the same 
 - [x] restructure gtf, gtb, gtbr, sc_t, pi_tau, pi_iv, wc_iv, wc_tf, cf, cs, cg, sc_iw, sc_iw_new to (n2,n2,npts).  Check that the 3 scgw tests pass, ask for my permission to commit
 - [x] code should compile without library sparse-ir. Add a preprocessing #if defined(HAVE_SPARSE_IR) encapsulating the complete routine in m_scgw.f90. If not defined, exit from scGW with `call die`. Create an output in m_io/header to output the linkage with sparse-ir. Create a "requirement" HAVE_SPARSE_IR in the test suite so to skip the scGW tests if not compiled with sparse-ir.
 - [x] add more precise timers in m_scgw.f90 to obtain sub-timings for the calls to sparse-ir and DGEMM and inverse
+- [x] use methods clean_allocate and clean_deallocate to monitor memory for large arrays in m_scgw.f90. Monitor those with 3 indices.
+- [ ] propose a plan to use poorman MPI parallelism to distribute the workload among MPI tasks in particular around the inversions in Dyson and in polarizability

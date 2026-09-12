@@ -55,6 +55,7 @@ module m_scgw
 #if defined(HAVE_SPARSE_IR)
   use, intrinsic :: ISO_C_BINDING
   use m_timing
+  use m_memory, only: clean_allocate, clean_deallocate
   use m_inputparam, only: nspin, has_auxil_basis, scf, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
@@ -297,15 +298,31 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   ! 4. allocate the self-consistency loop working arrays
   !
   allocate(df(nstate, nstate), gamma(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
-  allocate(sc_iw(nstate, nstate, nwf), sc_iw_new(nstate, nstate, nwf))
-  allocate(cf(nstate, nstate, lf), dgam(nstate, nstate))
-  allocate(gtf(nstate, nstate, ntauf), gtb(nstate, nstate, ntaub), gtbr(nstate, nstate, ntaub))
+  allocate(dgam(nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
-  allocate(pi_tau(naux, naux, ntaub), pi_coeffs(naux, naux, lb), pi_iv(naux, naux))
-  allocate(pi_iv_cmplx(naux, naux, nwb), wc_iv_cmplx(naux, naux, nwb))
-  allocate(wc_iv(naux, naux), wc_coeffs(naux, naux, lb), wc_tf(naux, naux, ntauf))
-  allocate(sc_t(nstate, nstate, ntauf), cs(nstate, nstate, lf), cg(nstate, nstate, lf))
+  allocate(pi_iv(naux, naux), wc_iv(naux, naux))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
+
+  ! The large (n2,n2,npts)-shaped working arrays are memory-tracked with
+  ! clean_allocate/clean_deallocate: unlike the small nstate x nstate or
+  ! naux x naux matrices above, their footprint scales with the IR-basis
+  ! size and the number of tau/Matsubara sampling points, and can become
+  ! significant for larger molecules or tighter scgw_ir_eps.
+  call clean_allocate('scGW dG(iw)', sc_iw, nstate, nstate, nwf)
+  call clean_allocate('scGW dG(iw) new', sc_iw_new, nstate, nstate, nwf)
+  call clean_allocate('scGW dG IR coefficients', cf, nstate, nstate, lf)
+  call clean_allocate('scGW G(tau_F)', gtf, nstate, nstate, ntauf)
+  call clean_allocate('scGW G(tau_B)', gtb, nstate, nstate, ntaub)
+  call clean_allocate('scGW G(beta-tau_B)', gtbr, nstate, nstate, ntaub)
+  call clean_allocate('scGW Pi(tau_B)', pi_tau, naux, naux, ntaub)
+  call clean_allocate('scGW Pi IR coefficients', pi_coeffs, naux, naux, lb)
+  call clean_allocate('scGW Pi(inu)', pi_iv_cmplx, naux, naux, nwb)
+  call clean_allocate('scGW Wc(inu)', wc_iv_cmplx, naux, naux, nwb)
+  call clean_allocate('scGW Wc IR coefficients', wc_coeffs, naux, naux, lb)
+  call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)
+  call clean_allocate('scGW Sigma_c(tau_F)', sc_t, nstate, nstate, ntauf)
+  call clean_allocate('scGW Sigma_c IR coefficients', cs, nstate, nstate, lf)
+  call clean_allocate('scGW G(tau_F) IR coefficients', cg, nstate, nstate, lf)
 
   df(:, :)    = 0.0_dp
   sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
@@ -466,6 +483,22 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   ! cleanup
   !
   call destroy_eri_3center_mo_t()
+
+  call clean_deallocate('scGW dG(iw)', sc_iw)
+  call clean_deallocate('scGW dG(iw) new', sc_iw_new)
+  call clean_deallocate('scGW dG IR coefficients', cf)
+  call clean_deallocate('scGW G(tau_F)', gtf)
+  call clean_deallocate('scGW G(tau_B)', gtb)
+  call clean_deallocate('scGW G(beta-tau_B)', gtbr)
+  call clean_deallocate('scGW Pi(tau_B)', pi_tau)
+  call clean_deallocate('scGW Pi IR coefficients', pi_coeffs)
+  call clean_deallocate('scGW Pi(inu)', pi_iv_cmplx)
+  call clean_deallocate('scGW Wc(inu)', wc_iv_cmplx)
+  call clean_deallocate('scGW Wc IR coefficients', wc_coeffs)
+  call clean_deallocate('scGW Wc(tau_F)', wc_tf)
+  call clean_deallocate('scGW Sigma_c(tau_F)', sc_t)
+  call clean_deallocate('scGW Sigma_c IR coefficients', cs)
+  call clean_deallocate('scGW G(tau_F) IR coefficients', cg)
 
   call spir_funcs_release(funcs_uf)
   call spir_funcs_release(funcs_ub)
@@ -687,6 +720,8 @@ subroutine scgw_veff_mo(bmo, dm, veff)
   integer               :: iaux, pstate, qstate
   !=====
 
+  call timer_scgw_veff%start()
+
   nstate = SIZE(bmo, 1)
   naux   = SIZE(bmo, 3)
 
@@ -709,6 +744,8 @@ subroutine scgw_veff_mo(bmo, dm, veff)
   end do
 
   veff(:, :) = veff(:, :) - 0.5_dp*kmat(:, :)
+
+  call timer_scgw_veff%stop()
 
 end subroutine scgw_veff_mo
 
