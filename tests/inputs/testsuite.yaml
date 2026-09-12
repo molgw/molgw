@@ -19,6 +19,7 @@
 #   DFT              DFT with local or semi-local functional (LDA, GGA)
 #   hybrid           Hybrid DFT (fixed fraction or range-separated HF exchange)
 #   GW               GW, QSGW, or COHSEX self-energy
+#   scGW             Finite-temperature fully self-consistent GW (IR/sparse-ir)
 #   vertex           Vertex corrections beyond GW (SOSEX, SOX, G3W2, sigma_TDHF)
 #   MP2              MP2, MP3, PT2/PT3, or double-hybrid DFT
 #   RPA              Random phase approximation correlation energy
@@ -3914,7 +3915,7 @@ co_rpa_dm@pbe0.in:
             column: 2
 he_scgw.in:
     description: scGW helium atom cc-pVTZ with RI
-    keywords: [HF, GW]
+    keywords: [scGW]
     checks:
     -   SCF Total Energy:
             reference: -2.8611875291
@@ -3924,7 +3925,7 @@ he_scgw.in:
             tolerance: 1.0e-06
 lih_scgw.in:
     description: scGW LiH molecule cc-pVDZ with RI
-    keywords: [HF, GW]
+    keywords: [scGW]
     checks:
     -   SCF Total Energy:
             reference: -7.9836148058
@@ -3934,7 +3935,7 @@ lih_scgw.in:
             tolerance: 5.0e-06
 co_scgw.in:
     description: scGW CO molecule cc-pVDZ with RI
-    keywords: [HF, GW]
+    keywords: [scGW]
     checks:
     -   SCF Total Energy:
             reference: -112.7477135855
