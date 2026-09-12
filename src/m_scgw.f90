@@ -419,8 +419,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
     !
     ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
+    ! poorman MPI: the bosonic frequencies are fully independent, so
+    ! round-robin them over poorman%nproc tasks (zero wc_iv_cmplx everywhere
+    ! first, since a rank may own none of the frequencies when
+    ! nwb < poorman%nproc) and combine with a single reduction after the loop.
     !
+    wc_iv_cmplx(:, :, :) = (0.0_dp, 0.0_dp)
     do iwb=1, nwb
+      if( MODULO(iwb-1, poorman%nproc) /= poorman%rank ) cycle
       pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
       amat_aux(:, :) = -pi_iv(:, :)
       do iaux=1, naux
@@ -436,6 +442,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
 
       wc_iv_cmplx(:, :, iwb) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
+    call poorman%sum(wc_iv_cmplx)
+
     call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
     call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
 
