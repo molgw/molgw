@@ -7,7 +7,13 @@
  basis='cc-pVDZ'
  auxil_basis='cc-pVDZ-RI'
 
+ scgw_beta=101.
+ scgw_mixing=0.75
+
+ scgw_e_tol=1.0e-6
+
  natom=2
+ mpi_poorman='yes'
 /
-8           .000000     .000000     .493003
-6           .000000     .000000    -.657337
+O           .000000     .000000     .493003
+C           .000000     .000000    -.657337

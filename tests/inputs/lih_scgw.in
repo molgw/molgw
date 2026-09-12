@@ -7,6 +7,11 @@
  basis='cc-pVDZ'
  auxil_basis='cc-pVDZ-RI'
 
+ scgw_mixing=0.75
+ scgw_e_tol=1.0-6
+
+ mpi_poorman='yes'
+
  natom=2
  length_unit='bohr'
 /

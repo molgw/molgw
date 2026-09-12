@@ -4,11 +4,12 @@
  nspin=1
  tolscf=1.0e-10
 
- basis='cc-pVDZ'
- auxil_basis='cc-pVDZ-RI'
+ basis='cc-pVTZ'
+ auxil_basis='cc-pVTZ-RI'
 
  natom=1
  alpha_mixing=0.5
  mixing_scheme='simple'
+ mpi_poorman='yes'
 /
 He 0. 0. 0.

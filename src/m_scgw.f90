@@ -44,7 +44,7 @@ module m_scgw
   use m_warning
   use m_timing
   use m_inputparam, only: nspin, has_auxil_basis, scf, &
-                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mix, scgw_e_tol, scgw_s_tol
+                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
   use m_hamiltonian_tools, only: h_ao_to_mo
   use m_eri_ao_mo, only: eri_3center_mo, calculate_eri_3center_mo, destroy_eri_3center_mo
@@ -56,7 +56,7 @@ module m_scgw
   public :: calculate_scgw
 
   !=========================================================================
-  ! scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mix, scgw_e_tol,
+  ! scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol,
   ! scgw_s_tol are input variables (see input_variables.yaml); their defaults
   ! mirror scgw_dg_v1.py. Only the chemical-potential bisection tolerance
   ! below is an internal numerical detail, not exposed as an input variable.
@@ -332,7 +332,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     ! static (Hartree + exchange) update, exact in the correlated density
     !
     call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
-    df(:, :) = (1.0_dp-scgw_mix)*df(:, :) + scgw_mix*veff_dgamma(:, :)
+    df(:, :) = (1.0_dp-scgw_mixing)*df(:, :) + scgw_mixing*veff_dgamma(:, :)
 
     !
     ! G on the tau grids: G = G_HF + dG
@@ -390,7 +390,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call sir_fit_dd(samp_tauf, ntauf, lf, nstate, sc_t, cs)
     call sir_eval_dz(samp_matsuf, lf, nwf, nstate, cs, sc_iw_new)
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
-    sc_iw(:, :, :) = (1.0_dp-scgw_mix)*sc_iw(:, :, :) + scgw_mix*sc_iw_new(:, :, :)
+    sc_iw(:, :, :) = (1.0_dp-scgw_mixing)*sc_iw(:, :, :) + scgw_mixing*sc_iw_new(:, :, :)
 
     call timer_scgw_selfenergy%stop()
     call timer_scgw_energy%start()

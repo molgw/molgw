@@ -1336,12 +1336,12 @@ scgw_maxiter:
   comment: Sets the maximum number of self-consistency iterations in the self-consistent
     GW (scGW) calculation.
 
-scgw_mix:
+scgw_mixing:
   family: post
   datatype: real
   mandatory: 'no'
   experimental: 'yes'
-  default: 0.4
+  default: 0.7
   comment: Sets the linear mixing parameter used to update the correlation self-energy
     Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW)
     calculation.
