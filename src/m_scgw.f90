@@ -792,30 +792,14 @@ end subroutine scgw_tau_from_coeffs
 ! (spin-summed RPA bubble)
 !=========================================================================
 subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
-  real(dp), intent(in)  :: gtb(:, :, :), gtbr(:, :, :)
+  real(dp), intent(in)  :: gtb(:, :, :)
   real(dp), intent(out) :: pi_tau(:, :, :)
-  ! bmo must stay explicit-shape (not assumed-shape, even with CONTIGUOUS):
-  ! passing an ELEMENT of an assumed-shape/pointer array as the start of a
-  ! sequence to a non-interfaced external procedure (DGEMM's bmo(1,1,iaux)
-  ! below) is not legal Fortran, unlike for a genuine explicit-shape or
-  ! assumed-size dummy, which supports classic F77 sequence association.
-  ! Its bounds are written in terms of the other (assumed-shape) dummy
-  ! arguments so that no extra dimension arguments are needed at the call
-  ! site.
-  real(dp), intent(in)  :: bmo(SIZE(gtb, 1), SIZE(gtb, 1), SIZE(pi_tau, 1))
+  real(dp), intent(in)  :: bmo(:, :, :)
+  real(dp), intent(in)  :: gtbr(:, :, :)
   !=====
-  ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
-  ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
-  ! directly, with no copy. gtb(:,:,itau) and gtbr(:,:,itau) are technically
-  ! contiguous too now (ntaub is their slowest extent as well), but bmo
-  ! already occupies the one dummy argument slot that can be made
-  ! explicit-shape without a circular SIZE() dependency (see above), so
-  ! these two still go through a small once-per-itau contiguous copy.
   integer               :: naux, nstate, ntaub
-  real(dp), allocatable :: gtb_t(:, :), gtbr_t(:, :)
   real(dp), allocatable :: dmat(:, :), emat(:, :)
-  real(dp), allocatable :: e_all(:, :), bmo_flat(:, :)
-  real(dp), allocatable :: pi_local(:, :)
+  real(dp), allocatable :: e_all(:, :)
   integer               :: itau, iaux
   !=====
 
@@ -823,12 +807,8 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
   naux   = SIZE(pi_tau, 1)
   ntaub  = SIZE(gtb, 3)
 
-  allocate(gtb_t(nstate, nstate), gtbr_t(nstate, nstate))
   allocate(dmat(nstate, nstate), emat(nstate, nstate))
-  allocate(e_all(naux, nstate*nstate), bmo_flat(nstate*nstate, naux))
-  allocate(pi_local(naux, naux))
-
-  bmo_flat(:, :) = RESHAPE(bmo, [nstate*nstate, naux])
+  allocate(e_all(naux, nstate*nstate))
 
   ! poorman MPI: the tau points are fully independent, so round-robin them
   ! over poorman%nproc tasks (zero pi_tau everywhere first, since a rank may
@@ -838,28 +818,25 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
 
   do itau=1, ntaub
     if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
-    gtb_t(:, :)  = gtb(:, :, itau)
-    gtbr_t(:, :) = gtbr(:, :, itau)
     do iaux=1, naux
       call timer_scgw_dgemm%start()
       ! dmat(p,r) = sum_q bmo(p,q,iaux) gtb(q,r,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
-                 bmo(1, 1, iaux), nstate, gtb_t, nstate, &
+                 bmo(:, :, iaux), nstate, gtb(:, :, itau), nstate, &
                  0.0_dp, dmat, nstate)
       ! emat(r,s) = sum_p dmat(p,r) gtbr(s,p,itau) = dmat**T @ gtbr(:,:,itau)**T
       call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
-                 dmat, nstate, gtbr_t, nstate, &
+                 dmat, nstate, gtbr(:, :, itau), nstate, &
                  0.0_dp, emat, nstate)
       call timer_scgw_dgemm%stop()
       e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
     end do
-    ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) bmo_flat(pq,Q) = -2 e_all @ bmo_flat
+    ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) bmo(pq,Q) = -2 e_all @ bmo
     call timer_scgw_dgemm%start()
     call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
-               e_all, naux, bmo_flat, nstate*nstate, &
-               0.0_dp, pi_local, naux)
+               e_all, naux, bmo(:, :, :), nstate*nstate, &
+               0.0_dp, pi_tau(:, :, itau), naux)
     call timer_scgw_dgemm%stop()
-    pi_tau(:, :, itau) = pi_local(:, :)
   end do
 
   call poorman%sum(pi_tau)
@@ -871,23 +848,13 @@ end subroutine scgw_polarizability_tau
 ! Sigma_c(tau_F) = - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq
 !=========================================================================
 subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
+  real(dp), intent(in)  :: bmo(:, :, :)
   real(dp), intent(in)  :: gtf(:, :, :)
   real(dp), intent(in)  :: wc_tf(:, :, :)
   real(dp), intent(out) :: sc_t(:, :, :)
-  ! bmo must stay explicit-shape: see scgw_polarizability_tau for why an
-  ! assumed-shape (even CONTIGUOUS) array cannot support the bmo(1,1,iaux)
-  ! sequence association used below with DGEMM.
-  real(dp), intent(in)  :: bmo(SIZE(gtf, 1), SIZE(gtf, 1), SIZE(wc_tf, 1))
   !=====
-  ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
-  ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
-  ! directly, with no copy. gtf(:,:,itau) and wc_tf(:,:,itau) are technically
-  ! contiguous too now, but bmo already occupies the one explicit-shape slot
-  ! (see scgw_polarizability_tau), so these two still go through a small
-  ! once-per-itau contiguous copy.
   integer               :: naux, nstate, ntauf
-  real(dp), allocatable :: gtf_t(:, :), wc_t(:, :)
-  real(dp), allocatable :: tmat(:, :), umat(:, :), sc_local(:, :)
+  real(dp), allocatable :: tmat(:, :), umat(:, :)
   real(dp), allocatable :: t_flat(:, :), u_flat(:, :)
   integer               :: itau, iaux
   !=====
@@ -896,41 +863,37 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
   naux   = SIZE(wc_tf, 1)
   ntauf  = SIZE(gtf, 3)
 
-  allocate(gtf_t(nstate, nstate), wc_t(naux, naux))
-  allocate(tmat(nstate, nstate), umat(nstate, nstate), sc_local(nstate, nstate))
+  allocate(tmat(nstate, nstate), umat(nstate, nstate))
   allocate(t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate))
 
   do itau=1, ntauf
-    gtf_t(:, :) = gtf(:, :, itau)
     do iaux=1, naux
       call timer_scgw_dgemm%start()
       ! T(P,p,s) = sum_r bmo(p,r,P) gtf(r,s,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
-                 bmo(1, 1, iaux), nstate, gtf_t, nstate, &
+                 bmo(:, :, iaux), nstate, gtf(:, :, itau), nstate, &
                  0.0_dp, tmat, nstate)
       call timer_scgw_dgemm%stop()
       t_flat(iaux, :) = RESHAPE(tmat, [nstate*nstate])
     end do
 
     ! U(Q,p,s) = sum_P Wc_tF(P,Q,itau) T(P,p,s) = Wc_tF(:,:,itau)**T @ T_flat
-    wc_t(:, :) = wc_tf(:, :, itau)
     call timer_scgw_dgemm%start()
     call DGEMM('T', 'N', naux, nstate*nstate, naux, 1.0_dp, &
-               wc_t, naux, t_flat, naux, &
+               wc_tf(:, :, itau), naux, t_flat, naux, &
                0.0_dp, u_flat, naux)
     call timer_scgw_dgemm%stop()
 
     ! Sc_t(p,q,itau) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
-    sc_local(:, :) = 0.0_dp
+    sc_t(:, :, itau) = 0.0_dp
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
       call timer_scgw_dgemm%start()
       call DGEMM('N', 'N', nstate, nstate, nstate, -1.0_dp, &
-                 umat, nstate, bmo(1, 1, iaux), nstate, &
-                 1.0_dp, sc_local, nstate)
+                 umat, nstate, bmo(:, :, iaux), nstate, &
+                 1.0_dp, sc_t(:, :, itau), nstate)
       call timer_scgw_dgemm%stop()
     end do
-    sc_t(:, :, itau) = sc_local(:, :)
   end do
 
 end subroutine scgw_selfenergy_tau
