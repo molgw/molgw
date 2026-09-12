@@ -363,18 +363,18 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     mu_hi = MAXVAL(eps) + 2.0_dp
     f_lo = scgw_nelec_residual(mu_lo, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
     f_hi = scgw_nelec_residual(mu_hi, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
-    if( f_lo*f_hi > 0.0_dp ) call die('calculate_scgw: chemical potential search interval does not bracket a root')
+    if( f_lo * f_hi > 0.0_dp ) call die('calculate_scgw: chemical potential search interval does not bracket a root')
     do ibisect=1, 100
-      mu = 0.5_dp*(mu_lo+mu_hi)
+      mu = 0.5_dp * (mu_lo + mu_hi)
       f_mid = scgw_nelec_residual(mu, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
-      if( f_lo*f_mid <= 0.0_dp ) then
+      if( f_lo * f_mid <= 0.0_dp ) then
         mu_hi = mu
         f_hi  = f_mid
       else
         mu_lo = mu
         f_lo  = f_mid
       end if
-      if( ABS(mu_hi-mu_lo) < scgw_mu_xtol ) exit
+      if( ABS(mu_hi - mu_lo) < scgw_mu_xtol ) exit
     end do
 
     gamma(:, :) = 0.0_dp
@@ -650,7 +650,17 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
   allocate(g0(nstate), mmat(nstate, nstate), g0m(nstate, nstate))
   allocate(amat(nstate, nstate), ainv(nstate, nstate), rhs(nstate, nstate))
 
+  ! poorman MPI: the Matsubara frequencies are fully independent, so
+  ! round-robin them over poorman%nproc tasks (zero dg_iw everywhere first,
+  ! since a rank may own none of the frequencies when nwf < poorman%nproc)
+  ! and combine with a single reduction after the loop. Note this routine is
+  ! called repeatedly (~100x per SCF iteration) by the mu-bisection in
+  ! calculate_scgw, so this adds one ALLREDUCE per call, not just once per
+  ! SCF iteration.
+  dg_iw(:, :, :) = (0.0_dp, 0.0_dp)
+
   do iw=1, nwf
+    if( MODULO(iw-1, poorman%nproc) /= poorman%rank ) cycle
     do ip=1, nstate
       g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - eps(ip) )
     end do
@@ -677,6 +687,8 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
     call timer_scgw_dgemm%stop()
     dg_iw(:, :, iw) = amat
   end do
+
+  call poorman%sum(dg_iw)
 
 end subroutine scgw_solve_dyson_at_mu
 
