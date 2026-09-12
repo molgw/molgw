@@ -141,6 +141,10 @@ module m_timing
   type(timer), target :: timer_scgw_screened_w
   type(timer), target :: timer_scgw_selfenergy
   type(timer), target :: timer_scgw_energy
+  ! scGW: cross-cutting operation totals, accumulated over every scGW phase above
+  type(timer), target :: timer_scgw_sparseir
+  type(timer), target :: timer_scgw_dgemm
+  type(timer), target :: timer_scgw_inverse
 
   ! CI
   type(timer), target :: timer_full_ci
@@ -308,6 +312,9 @@ subroutine init_timers()
   call timer_scgw_screened_w%init('Screened interaction Wc')
   call timer_scgw_selfenergy%init('Self-energy Sigma_c')
   call timer_scgw_energy%init('Galitskii-Migdal energy')
+  call timer_scgw_sparseir%init('sparse-ir calls (all phases)')
+  call timer_scgw_dgemm%init('DGEMM/ZGEMM calls (all phases)')
+  call timer_scgw_inverse%init('Matrix inversion (all phases)')
 
   ! CI
   call timer_full_ci%init('Full CI for few electrons')
@@ -566,6 +573,9 @@ subroutine output_timers()
   call timer_scgw_screened_w%print(2)
   call timer_scgw_selfenergy%print(2)
   call timer_scgw_energy%print(2)
+  call timer_scgw_sparseir%print(2)
+  call timer_scgw_dgemm%print(2)
+  call timer_scgw_inverse%print(2)
 
   ! CI
   call timer_full_ci%print(1)

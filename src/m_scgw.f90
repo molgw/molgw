@@ -398,9 +398,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
       do iaux=1, naux
         amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
       end do
+      call timer_scgw_inverse%start()
       call invert(amat_aux, ainv_aux)
+      call timer_scgw_inverse%stop()
       !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
+      call timer_scgw_dgemm%start()
       call DGEMM('N', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
+      call timer_scgw_dgemm%stop()
 
       wc_iv_cmplx(:, :, iwb) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
@@ -608,13 +612,17 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
     do ip=1, nstate
       amat(ip, ip) = amat(ip, ip) + (1.0_dp, 0.0_dp)
     end do
+    call timer_scgw_inverse%start()
     call invert(amat, ainv)
+    call timer_scgw_inverse%stop()
     do iq=1, nstate
       rhs(:, iq) = g0m(:, iq)*g0(iq)
     end do
     !dg_iw(:, :, iw) = MATMUL(ainv, rhs)
+    call timer_scgw_dgemm%start()
     call ZGEMM('N', 'N', nstate, nstate, nstate, (1.0d0, 0.0d0), &
                ainv, nstate, rhs, nstate, (0.0d0, 0.0d0), amat, nstate)
+    call timer_scgw_dgemm%stop()
     dg_iw(:, :, iw) = amat
   end do
 
@@ -788,6 +796,7 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
     gtb_t(:, :)  = gtb(:, :, itau)
     gtbr_t(:, :) = gtbr(:, :, itau)
     do iaux=1, naux
+      call timer_scgw_dgemm%start()
       ! dmat(p,r) = sum_q bmo(p,q,iaux) gtb(q,r,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
                  bmo(1, 1, iaux), nstate, gtb_t, nstate, &
@@ -796,12 +805,15 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
       call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
                  dmat, nstate, gtbr_t, nstate, &
                  0.0_dp, emat, nstate)
+      call timer_scgw_dgemm%stop()
       e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
     end do
     ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) bmo_flat(pq,Q) = -2 e_all @ bmo_flat
+    call timer_scgw_dgemm%start()
     call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
                e_all, naux, bmo_flat, nstate*nstate, &
                0.0_dp, pi_local, naux)
+    call timer_scgw_dgemm%stop()
     pi_tau(:, :, itau) = pi_local(:, :)
   end do
 
@@ -844,26 +856,32 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
   do itau=1, ntauf
     gtf_t(:, :) = gtf(:, :, itau)
     do iaux=1, naux
+      call timer_scgw_dgemm%start()
       ! T(P,p,s) = sum_r bmo(p,r,P) gtf(r,s,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
                  bmo(1, 1, iaux), nstate, gtf_t, nstate, &
                  0.0_dp, tmat, nstate)
+      call timer_scgw_dgemm%stop()
       t_flat(iaux, :) = RESHAPE(tmat, [nstate*nstate])
     end do
 
     ! U(Q,p,s) = sum_P Wc_tF(P,Q,itau) T(P,p,s) = Wc_tF(:,:,itau)**T @ T_flat
     wc_t(:, :) = wc_tf(:, :, itau)
+    call timer_scgw_dgemm%start()
     call DGEMM('T', 'N', naux, nstate*nstate, naux, 1.0_dp, &
                wc_t, naux, t_flat, naux, &
                0.0_dp, u_flat, naux)
+    call timer_scgw_dgemm%stop()
 
     ! Sc_t(p,q,itau) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
     sc_local(:, :) = 0.0_dp
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
+      call timer_scgw_dgemm%start()
       call DGEMM('N', 'N', nstate, nstate, nstate, -1.0_dp, &
                  umat, nstate, bmo(1, 1, iaux), nstate, &
                  1.0_dp, sc_local, nstate)
+      call timer_scgw_dgemm%stop()
     end do
     sc_t(:, :, itau) = sc_local(:, :)
   end do
@@ -904,7 +922,9 @@ subroutine sir_eval_u(funcs, xpts, umat)
   integer(C_INT) :: status
   !=====
 
+  call timer_scgw_sparseir%start()
   status = spir_funcs_batch_eval(funcs, IR_ORDER_COLUMN_MAJOR, INT(SIZE(xpts), C_INT), xpts, umat)
+  call timer_scgw_sparseir%stop()
   call sparseir_check(status, 'spir_funcs_batch_eval')
 
 end subroutine sir_eval_u
@@ -920,7 +940,9 @@ subroutine sir_fit_dd(sampling, values, coeffs)
   !=====
 
   dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
+  call timer_scgw_sparseir%start()
   status = spir_sampling_fit_dd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
+  call timer_scgw_sparseir%stop()
   call sparseir_check(status, 'spir_sampling_fit_dd')
 
 end subroutine sir_fit_dd
@@ -936,7 +958,9 @@ subroutine sir_fit_zd(sampling, values, coeffs)
   !=====
 
   dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
+  call timer_scgw_sparseir%start()
   status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
+  call timer_scgw_sparseir%stop()
   call sparseir_check(status, 'spir_sampling_fit_zd')
 
 end subroutine sir_fit_zd
@@ -952,7 +976,9 @@ subroutine sir_eval_dz(sampling, coeffs, values)
   !=====
 
   dims(:) = [INT(SIZE(coeffs, 1), C_INT), INT(SIZE(coeffs, 2), C_INT), INT(SIZE(coeffs, 3), C_INT)]
+  call timer_scgw_sparseir%start()
   status = spir_sampling_eval_dz(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, coeffs, values)
+  call timer_scgw_sparseir%stop()
   call sparseir_check(status, 'spir_sampling_eval_dz')
 
 end subroutine sir_eval_dz
