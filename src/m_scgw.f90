@@ -21,7 +21,7 @@
 ! G_HF,p(tau) = -(1-f_p) e^{-(eps_p-mu) tau},   f = Fermi function
 ! G_HF,p(iw_n)= 1 / (iw_n + mu - eps_p)
 ! RI integrals: (pq|rs) = sum_P B[P,p,q] B[P,r,s]  (Coulomb metric absorbed
-!               in B; B is exactly eri_3center_mo from m_eri_ao_mo)
+!               in B; B is exactly eri_3center_mo_t(p,q,P,:) from m_eri_ao_mo)
 ! Pi_PQ(tau)  = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
 !               (spin-summed RPA bubble; G(-tau) = -G(beta-tau) supplies
 !               the sign)
@@ -47,7 +47,7 @@ module m_scgw
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
   use m_hamiltonian_tools, only: h_ao_to_mo
-  use m_eri_ao_mo, only: eri_3center_mo, calculate_eri_3center_mo, destroy_eri_3center_mo
+  use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
   use m_sparse_ir_tools
 
   implicit none
@@ -158,10 +158,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   call timer_scgw_setup%start()
 
   !
-  ! 2. density-fitted MO integrals B[P,p,q] (exactly eri_3center_mo)
+  ! 2. density-fitted MO integrals B[P,p,q] (exactly eri_3center_mo_t(p,q,P,:),
+  !    stored with the auxiliary index LAST for contiguous (nstate,nstate)
+  !    submatrices -- see the eri_3center_mo_t declaration in m_eri_ao_mo)
   !
-  call calculate_eri_3center_mo(c_matrix, 1, nstate, 1, nstate, only_one_spin=.TRUE.)
-  naux = SIZE(eri_3center_mo, DIM=1)
+  call calculate_eri_3center_mo_t(c_matrix, 1, nstate, 1, nstate, only_one_spin=.TRUE.)
+  naux = SIZE(eri_3center_mo_t, DIM=3)
   write(stdout, '(1x,a,i6)') 'RI: naux = ', naux
 
   !
@@ -286,7 +288,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   cf(:, :, :) = 0.0_dp
   dgam(:, :)  = 0.0_dp
 
-  call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma_hf0, veff_gamma)
+  call scgw_veff_mo(naux, nstate, eri_3center_mo_t(:, :, :, 1), gamma_hf0, veff_gamma)
   e_hf = nuc_nuc + scgw_trace_matmul(h_mo, gamma_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma_hf0)
   write(stdout, '(1x,a,f16.8,/)') 'Reference RHF total energy (Ha): ', e_hf
   e_old = e_hf
@@ -331,7 +333,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! static (Hartree + exchange) update, exact in the correlated density
     !
-    call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
+    call scgw_veff_mo(naux, nstate, eri_3center_mo_t(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
     df(:, :) = (1.0_dp-scgw_mixing)*df(:, :) + scgw_mixing*veff_dgamma(:, :)
 
     !
@@ -355,7 +357,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! polarizability Pi(tau_B), transform to bosonic i*nu
     !
-    call scgw_polarizability_tau(naux, nstate, ntaub, eri_3center_mo(:, :, :, 1), gtb, gtbr, pi_tau)
+    call scgw_polarizability_tau(naux, nstate, ntaub, eri_3center_mo_t(:, :, :, 1), gtb, gtbr, pi_tau)
     call sir_fit_dd(samp_taub, ntaub, lb, naux, pi_tau, pi_coeffs)
     call sir_eval_dz(samp_matsub, lb, nwb, naux, pi_coeffs, pi_iv_cmplx)
 
@@ -386,7 +388,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     !
     ! self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
     !
-    call scgw_selfenergy_tau(naux, nstate, ntauf, eri_3center_mo(:, :, :, 1), gtf, wc_tf, sc_t)
+    call scgw_selfenergy_tau(naux, nstate, ntauf, eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, sc_t)
     call sir_fit_dd(samp_tauf, ntauf, lf, nstate, sc_t, cs)
     call sir_eval_dz(samp_matsuf, lf, nwf, nstate, cs, sc_iw_new)
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
@@ -404,7 +406,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
       ec = ec - par(il)*scgw_trace_matmul(cs(il, :, :), cg(il, :, :))
     end do
 
-    call scgw_veff_mo(naux, nstate, eri_3center_mo(:, :, :, 1), gamma, veff_gamma)
+    call scgw_veff_mo(naux, nstate, eri_3center_mo_t(:, :, :, 1), gamma, veff_gamma)
     e_tot = nuc_nuc + scgw_trace_matmul(h_mo, gamma) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma) + ec
 
     decay = MAXVAL(ABS(cf(lf, :, :))) / MAX(MAXVAL(ABS(cf(1, :, :))), 1.0e-300_dp)
@@ -434,7 +436,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   !
   ! cleanup
   !
-  call destroy_eri_3center_mo()
+  call destroy_eri_3center_mo_t()
 
   call spir_funcs_release(funcs_uf)
   call spir_funcs_release(funcs_ub)
@@ -618,7 +620,7 @@ end subroutine scgw_g_hf_tau
 !=========================================================================
 subroutine scgw_veff_mo(naux, nstate, bmo, dm, veff)
   integer, intent(in)   :: naux, nstate
-  real(dp), intent(in)  :: bmo(naux, nstate, nstate)
+  real(dp), intent(in)  :: bmo(nstate, nstate, naux)
   real(dp), intent(in)  :: dm(nstate, nstate)
   real(dp), intent(out) :: veff(nstate, nstate)
   !=====
@@ -627,19 +629,19 @@ subroutine scgw_veff_mo(naux, nstate, bmo, dm, veff)
   !=====
 
   do iaux=1, naux
-    vaux(iaux) = SUM( bmo(iaux, :, :) * dm(:, :) )
+    vaux(iaux) = SUM( bmo(:, :, iaux) * dm(:, :) )
   end do
 
   do qstate=1, nstate
     do pstate=1, nstate
-      veff(pstate, qstate) = DOT_PRODUCT(bmo(:, pstate, qstate), vaux(:))
+      veff(pstate, qstate) = DOT_PRODUCT(bmo(pstate, qstate, :), vaux(:))
     end do
   end do
 
   kmat(:, :) = 0.0_dp
   do iaux=1, naux
-    tmp(:, :)  = MATMUL(bmo(iaux, :, :), dm(:, :))
-    kmat(:, :) = kmat(:, :) + MATMUL(tmp, bmo(iaux, :, :))
+    tmp(:, :)  = MATMUL(bmo(:, :, iaux), dm(:, :))
+    kmat(:, :) = kmat(:, :) + MATMUL(tmp, bmo(:, :, iaux))
   end do
 
   veff(:, :) = veff(:, :) - 0.5_dp*kmat(:, :)
@@ -688,34 +690,35 @@ end subroutine scgw_tau_from_coeffs
 !=========================================================================
 subroutine scgw_polarizability_tau(naux, nstate, ntaub, bmo, gtb, gtbr, pi_tau)
   integer, intent(in)   :: naux, nstate, ntaub
-  real(dp), intent(in)  :: bmo(naux, nstate, nstate)
+  real(dp), intent(in)  :: bmo(nstate, nstate, naux)
   real(dp), intent(in)  :: gtb(ntaub, nstate, nstate), gtbr(ntaub, nstate, nstate)
   real(dp), intent(out) :: pi_tau(ntaub, naux, naux)
   !=====
-  ! bmo(iaux,:,:), gtb(itau,:,:), gtbr(itau,:,:) and pi_tau(itau,:,:) are all
-  ! strided sections of arrays whose FIRST (fastest-varying) extent is the
-  ! batch index (naux or ntaub): fixing that index does not yield a
-  ! unit-row-stride submatrix, so unlike a genuine leading-dimension
-  ! submatrix they cannot be passed to DGEMM directly (BLAS only supports a
-  ! stride between columns via LDA, never a stride within a column). Hence
-  ! the small contiguous copies below.
-  real(dp) :: bmo_p(nstate, nstate), gtb_t(nstate, nstate), gtbr_t(nstate, nstate)
+  ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
+  ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
+  ! directly, with no copy. gtb(itau,:,:) and gtbr(itau,:,:), however, are
+  ! sections of arrays whose FASTEST-varying extent is the batch index
+  ! (ntaub): fixing that index does not yield a unit-row-stride submatrix,
+  ! so unlike a genuine leading-dimension submatrix they cannot be passed to
+  ! DGEMM directly (BLAS only supports a stride between columns via LDA,
+  ! never a stride within a column) -- hence the small contiguous copies
+  ! below for those two.
+  real(dp) :: gtb_t(nstate, nstate), gtbr_t(nstate, nstate)
   real(dp) :: dmat(nstate, nstate), emat(nstate, nstate)
-  real(dp) :: e_all(naux, nstate*nstate), bmo_flat(naux, nstate*nstate)
+  real(dp) :: e_all(naux, nstate*nstate), bmo_flat(nstate*nstate, naux)
   real(dp) :: pi_local(naux, naux)
   integer  :: itau, iaux
   !=====
 
-  bmo_flat(:, :) = RESHAPE(bmo, [naux, nstate*nstate])
+  bmo_flat(:, :) = RESHAPE(bmo, [nstate*nstate, naux])
 
   do itau=1, ntaub
     gtb_t(:, :)  = gtb(itau, :, :)
     gtbr_t(:, :) = gtbr(itau, :, :)
     do iaux=1, naux
-      bmo_p(:, :) = bmo(iaux, :, :)
-      ! dmat(p,r) = sum_q bmo(iaux,p,q) gtb(itau,q,r)
+      ! dmat(p,r) = sum_q bmo(p,q,iaux) gtb(itau,q,r)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
-                 bmo_p, nstate, gtb_t, nstate, &
+                 bmo(1, 1, iaux), nstate, gtb_t, nstate, &
                  0.0_dp, dmat, nstate)
       ! emat(r,s) = sum_p dmat(p,r) gtbr(itau,s,p) = dmat**T @ gtbr(itau,:,:)**T
       call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
@@ -723,9 +726,9 @@ subroutine scgw_polarizability_tau(naux, nstate, ntaub, bmo, gtb, gtbr, pi_tau)
                  0.0_dp, emat, nstate)
       e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
     end do
-    ! pi_tau(itau,P,Q) = -2 sum_k e_all(P,k) bmo_flat(Q,k) = -2 e_all @ bmo_flat**T
-    call DGEMM('N', 'T', naux, naux, nstate*nstate, -2.0_dp, &
-               e_all, naux, bmo_flat, naux, &
+    ! pi_tau(itau,P,Q) = -2 sum_pq e_all(P,pq) bmo_flat(pq,Q) = -2 e_all @ bmo_flat
+    call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
+               e_all, naux, bmo_flat, nstate*nstate, &
                0.0_dp, pi_local, naux)
     pi_tau(itau, :, :) = pi_local(:, :)
   end do
@@ -738,17 +741,19 @@ end subroutine scgw_polarizability_tau
 !=========================================================================
 subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
   integer, intent(in)   :: naux, nstate, ntauf
-  real(dp), intent(in)  :: bmo(naux, nstate, nstate)
+  real(dp), intent(in)  :: bmo(nstate, nstate, naux)
   real(dp), intent(in)  :: gtf(ntauf, nstate, nstate)
   real(dp), intent(in)  :: wc_tf(ntauf, naux, naux)
   real(dp), intent(out) :: sc_t(ntauf, nstate, nstate)
   !=====
-  ! bmo(iaux,:,:), gtf(itau,:,:), wc_tf(itau,:,:) and sc_t(itau,:,:) are all
-  ! sections of arrays whose fastest-varying extent is the batch index
-  ! (naux/ntauf): a fixed-index slice is not a unit-row-stride BLAS
+  ! bmo(:,:,iaux) is a genuinely contiguous (nstate,nstate) submatrix (naux
+  ! is bmo's slowest-varying/outermost extent), so it is passed to DGEMM
+  ! directly, with no copy. gtf(itau,:,:), wc_tf(itau,:,:) and sc_t(itau,:,:)
+  ! are sections of arrays whose FASTEST-varying extent is the batch index
+  ! (ntauf): a fixed-index slice of those is not a unit-row-stride BLAS
   ! submatrix, so it is copied into a small contiguous local array first
   ! (see scgw_polarizability_tau for the same pattern).
-  real(dp) :: bmo_p(nstate, nstate), gtf_t(nstate, nstate), wc_t(naux, naux)
+  real(dp) :: gtf_t(nstate, nstate), wc_t(naux, naux)
   real(dp) :: tmat(nstate, nstate), umat(nstate, nstate), sc_local(nstate, nstate)
   real(dp) :: t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate)
   integer  :: itau, iaux
@@ -757,10 +762,9 @@ subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
   do itau=1, ntauf
     gtf_t(:, :) = gtf(itau, :, :)
     do iaux=1, naux
-      bmo_p(:, :) = bmo(iaux, :, :)
-      ! T(P,p,s) = sum_r bmo(P,p,r) gtf(itau,r,s)
+      ! T(P,p,s) = sum_r bmo(p,r,P) gtf(itau,r,s)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
-                 bmo_p, nstate, gtf_t, nstate, &
+                 bmo(1, 1, iaux), nstate, gtf_t, nstate, &
                  0.0_dp, tmat, nstate)
       t_flat(iaux, :) = RESHAPE(tmat, [nstate*nstate])
     end do
@@ -771,13 +775,12 @@ subroutine scgw_selfenergy_tau(naux, nstate, ntauf, bmo, gtf, wc_tf, sc_t)
                wc_t, naux, t_flat, naux, &
                0.0_dp, u_flat, naux)
 
-    ! Sc_t(itau,p,q) = -sum_{Q,s} U(Q,p,s) bmo(Q,s,q)
+    ! Sc_t(itau,p,q) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
     sc_local(:, :) = 0.0_dp
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
-      bmo_p(:, :) = bmo(iaux, :, :)
       call DGEMM('N', 'N', nstate, nstate, nstate, -1.0_dp, &
-                 umat, nstate, bmo_p, nstate, &
+                 umat, nstate, bmo(1, 1, iaux), nstate, &
                  1.0_dp, sc_local, nstate)
     end do
     sc_t(itau, :, :) = sc_local(:, :)
