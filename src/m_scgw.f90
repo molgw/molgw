@@ -812,7 +812,17 @@ subroutine scgw_tau_from_coeffs(umat, coeffs, values)
   lsize = SIZE(umat, DIM=2)
   n2    = SIZE(coeffs, DIM=1)
 
-  values(:, :, :) = RESHAPE( MATMUL( RESHAPE(coeffs, [n2*n2, lsize]), TRANSPOSE(umat) ), [n2, n2, npts] )
+  call timer_scgw_tau_from_coeffs%start()
+  ! values_flat(n2*n2,npts) = coeffs_flat(n2*n2,lsize) @ umat(npts,lsize)**T
+  ! (coeffs and values are passed whole: contiguous (n2,n2,npts)-shaped
+  ! arrays reinterpreted in place as their (n2*n2,npts) matrix view, with no
+  ! copy, the same convention already used for bmo in scgw_polarizability_tau)
+  call timer_scgw_dgemm%start()
+  call DGEMM('N', 'T', n2*n2, npts, lsize, 1.0_dp, &
+             coeffs, n2*n2, umat, npts, &
+             0.0_dp, values, n2*n2)
+  call timer_scgw_dgemm%stop()
+  call timer_scgw_tau_from_coeffs%stop()
 
 end subroutine scgw_tau_from_coeffs
 

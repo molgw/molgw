@@ -146,6 +146,7 @@ module m_timing
   type(timer), target :: timer_scgw_dgemm
   type(timer), target :: timer_scgw_inverse
   type(timer), target :: timer_scgw_veff
+  type(timer), target :: timer_scgw_tau_from_coeffs
 
   ! CI
   type(timer), target :: timer_full_ci
@@ -317,6 +318,7 @@ subroutine init_timers()
   call timer_scgw_dgemm%init('DGEMM/ZGEMM calls (all phases)')
   call timer_scgw_inverse%init('Matrix inversion (all phases)')
   call timer_scgw_veff%init('Effective potential veff (all phases)')
+  call timer_scgw_tau_from_coeffs%init('IR reconstruction (tau_from_coeffs)')
 
   ! CI
   call timer_full_ci%init('Full CI for few electrons')
@@ -579,6 +581,7 @@ subroutine output_timers()
   call timer_scgw_dgemm%print(2)
   call timer_scgw_inverse%print(2)
   call timer_scgw_veff%print(2)
+  call timer_scgw_tau_from_coeffs%print(2)
 
   ! CI
   call timer_full_ci%print(1)
