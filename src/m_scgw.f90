@@ -261,6 +261,11 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   samp_matsub = spir_matsu_sampling_new(basis_b, .FALSE._C_BOOL, nwb, nbidx, status)
   call sparseir_check(status, 'spir_matsu_sampling_new (bosonic)')
 
+  write(stdout, '(1x,a,i4)') 'Number of fermionic times:       ', ntauf
+  write(stdout, '(1x,a,i4)') 'Number of bosonic times:         ', ntaub
+  write(stdout, '(1x,a,i4)') 'Number of fermionic frequencies: ', nwf
+  write(stdout, '(1x,a,i4)') 'Number of bosonic frequencies:   ', nwb
+
   ! basis functions u_l evaluated on the various tau grids.
   ! NOTE: spir_funcs_batch_eval, unlike the spir_sampling_* fit/eval family,
   ! returns COLUMN_MAJOR output as (point, func) and NOT (func, point): the
@@ -427,8 +432,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     end do
     call poorman%sum(wc_iv_cmplx)
 
+    call timer_tmp2%start()
     call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
+    call timer_tmp2%stop()
+    call timer_tmp3%start()
     call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
+    call timer_tmp3%stop()
 
     call timer_scgw_screened_w%stop()
     call timer_scgw_selfenergy%start()
@@ -1074,19 +1083,63 @@ end subroutine sir_fit_dd
 
 
 !=========================================================================
+! Attempt to "poorman"-parallelize this
 subroutine sir_fit_zd(sampling, values, coeffs)
   type(C_PTR), intent(in)              :: sampling
   complex(dp), intent(in), contiguous  :: values(:, :, :)
   real(dp), intent(out), contiguous    :: coeffs(:, :, :)
   !=====
   integer(C_INT) :: dims(3), status
+  integer        :: n2, npts, lsize
+  integer        :: nq_base, nq_rem, nq_chunk, q_lo, q_hi
+  complex(dp), allocatable :: values_chunk(:, :, :)
+  real(dp), allocatable    :: coeffs_chunk(:, :, :)
   !=====
 
-  dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
-  call timer_scgw_sparseir%start()
-  status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
-  call timer_scgw_sparseir%stop()
-  call sparseir_check(status, 'spir_sampling_fit_zd')
+  if( poorman%nproc == 1 ) then
+    ! serial fast path: skip the chunk copy-in/copy-out machinery below
+    dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
+    call timer_scgw_sparseir%start()
+    status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
+    call timer_scgw_sparseir%stop()
+    call sparseir_check(status, 'spir_sampling_fit_zd')
+
+  else
+
+    n2    = SIZE(values, 1)
+    npts  = SIZE(values, 3)
+    lsize = SIZE(coeffs, 3)
+
+    nq_base = n2 / poorman%nproc
+    nq_rem  = MODULO(n2, poorman%nproc)
+    if( poorman%rank < nq_rem ) then
+      nq_chunk = nq_base + 1
+      q_lo     = poorman%rank*nq_chunk + 1
+    else
+      nq_chunk = nq_base
+      q_lo     = nq_rem*(nq_base+1) + (poorman%rank-nq_rem)*nq_base + 1
+    end if
+    q_hi = q_lo + nq_chunk - 1
+
+    coeffs(:, :, :) = 0.0_dp
+
+    if( nq_chunk > 0 ) then
+      allocate(values_chunk(n2, nq_chunk, npts), coeffs_chunk(n2, nq_chunk, lsize))
+      values_chunk(:, :, :) = values(:, q_lo:q_hi, :)
+
+      dims(:) = [INT(n2, C_INT), INT(nq_chunk, C_INT), INT(npts, C_INT)]
+      call timer_scgw_sparseir%start()
+      status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, &
+                                     values_chunk, coeffs_chunk)
+      call timer_scgw_sparseir%stop()
+      call sparseir_check(status, 'spir_sampling_fit_zd')
+
+      coeffs(:, q_lo:q_hi, :) = coeffs_chunk(:, :, :)
+      deallocate(values_chunk, coeffs_chunk)
+    end if
+
+    call poorman%sum(coeffs)
+  end if
 
 end subroutine sir_fit_zd
 
