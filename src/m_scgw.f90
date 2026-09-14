@@ -126,7 +126,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: ghf_tauf(:, :), ghf_taub(:, :), ghf_taubr(:, :)
   real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :), pi_iv(:, :)
   complex(dp), allocatable :: pi_iv_cmplx(:, :, :), wc_iv_cmplx(:, :, :)
-  real(dp), allocatable    :: wc_iv(:, :), wc_coeffs(:, :, :), wc_tf(:, :, :)
+  real(dp), allocatable    :: wc_iv(:, :, :), wc_coeffs(:, :, :), wc_tf(:, :, :)
   real(dp), allocatable    :: sc_t(:, :, :), cs(:, :, :), cg(:, :, :)
   real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
   real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
@@ -297,7 +297,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   allocate(df(nstate, nstate), p_matrix_mo(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
   allocate(dgam(nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
-  allocate(pi_iv(naux, naux), wc_iv(naux, naux))
+  allocate(pi_iv(naux, naux))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
   ! The large (n2, n2, npts)-shaped working arrays are memory-tracked with
@@ -314,6 +314,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW Pi(tau_B)', pi_tau, naux, naux, ntaub)
   call clean_allocate('scGW Pi IR coefficients', pi_coeffs, naux, naux, lb)
   call clean_allocate('scGW Pi(inu)', pi_iv_cmplx, naux, naux, nwb)
+  call clean_allocate('scGW Wc(inu) real part', wc_iv, naux, naux, nwb)
   call clean_allocate('scGW Wc(inu)', wc_iv_cmplx, naux, naux, nwb)
   call clean_allocate('scGW Wc IR coefficients', wc_coeffs, naux, naux, lb)
   call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)
@@ -425,16 +426,17 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
       call timer_tmp0%start()
       call invert(amat_aux, ainv_aux)
       call timer_tmp0%stop()
-      !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
+      !wc_iv(:, :, iwb) = MATMUL(ainv_aux, pi_iv(:, :))
       call timer_tmp1%start()
       ! Transpose the first matrix, since it is symmetric anyway
-      call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
+      call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv(:, :, iwb), naux)
       call timer_tmp1%stop()
 
-      wc_iv_cmplx(:, :, iwb) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
     call timer_tmp9%start()
-    call poorman%sum(wc_iv_cmplx)
+    ! do the reduction on the real part first
+    call poorman%sum(wc_iv)
+    wc_iv_cmplx(:, :, :) = wc_iv(:, :, :)
     call timer_tmp9%stop()
 
     call timer_tmp2%start()
@@ -514,6 +516,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_deallocate('scGW Pi(tau_B)', pi_tau)
   call clean_deallocate('scGW Pi IR coefficients', pi_coeffs)
   call clean_deallocate('scGW Pi(inu)', pi_iv_cmplx)
+  call clean_deallocate('scGW Wc(inu) real part', wc_iv)
   call clean_deallocate('scGW Wc(inu)', wc_iv_cmplx)
   call clean_deallocate('scGW Wc IR coefficients', wc_coeffs)
   call clean_deallocate('scGW Wc(tau_F)', wc_tf)
