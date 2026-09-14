@@ -9,11 +9,10 @@
 ! sparse sampling (sparse-ir library, see m_sparse_ir_tools) for all
 ! imaginary-time / Matsubara storage and transforms.
 !
-! This is a direct Fortran translation of the validated Python prototype
-! scgw_dg_v1.py. Restrictions of this first implementation:
+! Restrictions of this first implementation:
 !   * restricted closed-shell reference only (nspin=1)
 !   * HF starting point only (scf='HF')
-!   * no MPI, no OpenMP: serial, single core
+!   * MPI poorman
 !
 ! Conventions (spatial orbitals, restricted / closed shell)
 ! -----------------------------------------------------------------------
@@ -68,18 +67,13 @@ module m_scgw
   implicit none
   private
 
-  public :: calculate_scgw
 
 #if defined(HAVE_SPARSE_IR)
-  !=========================================================================
-  ! scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol,
-  ! scgw_s_tol are input variables (see input_variables.yaml); their defaults
-  ! mirror scgw_dg_v1.py. Only the chemical-potential bisection tolerance
-  ! below is an internal numerical detail, not exposed as an input variable.
-  !=========================================================================
-  real(dp), parameter :: scgw_mu_xtol   = 1.0e-11_dp ! chemical-potential bisection tolerance
+  integer, parameter :: MAXBISSECTIONS  = 100       ! max number of bissections to enforce the number of electrons
+  real(dp), parameter :: scgw_mu_xtol   = 1.0e-7_dp ! chemical-potential bisection tolerance
 #endif
 
+  public :: calculate_scgw
 
 contains
 
@@ -122,8 +116,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   real(dp), allocatable    :: uf_beta_mat(:, :)
   real(dp)                :: beta_pt(1)
   real(dp), allocatable    :: par(:)
-  real(dp)                :: tt(3), btt(3)
-  integer                 :: idx_par
   !
   ! self-consistency loop working arrays: all (n2,n2,npts) -- see the
   ! module header for why.
@@ -174,7 +166,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   do istate=1, nstate
     if( occupation(istate, 1) > completely_empty ) nocc = istate
   end do
-  nelec = SUM(occupation(:, 1))
+  nelec = SUM(occupation(:, :))
 
   allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
   h_ao_core(:, :) = hamiltonian_kinetic(:, :) + hamiltonian_nucleus(:, :)
@@ -286,20 +278,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   deallocate(uf_beta_mat)
 
   ! parity p_l of u_l under tau -> beta - tau (needed for the GM energy)
-  tt(:)  = scgw_beta * [0.17_dp, 0.29_dp, 0.41_dp]
-  btt(:) = scgw_beta - tt(:)
   allocate(par(lf))
-  block
-    real(dp), allocatable :: num_l(:, :), den_l(:, :)
-    allocate(num_l(3, lf), den_l(3, lf))
-    call sir_eval_u(funcs_uf, btt, num_l)
-    call sir_eval_u(funcs_uf, tt, den_l)
-    do il=1, lf
-      idx_par = MAXLOC(ABS(den_l(:, il)), DIM=1)
-      par(il) = ANINT(num_l(idx_par, il)/den_l(idx_par, il))
-    end do
-    deallocate(num_l, den_l)
-  end block
+  call scgw_compute_parity(funcs_uf, par)
 
   write(stdout, '(1x,a,f8.1,4x,a,i0,4x,a,i0)') 'IR: Lambda = ', scgw_beta*wmax, 'L_F = ', lf, 'L_B = ', lb
 
@@ -314,7 +294,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   allocate(pi_iv(naux, naux), wc_iv(naux, naux))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
-  ! The large (n2,n2,npts)-shaped working arrays are memory-tracked with
+  ! The large (n2, n2, npts)-shaped working arrays are memory-tracked with
   ! clean_allocate/clean_deallocate: unlike the small nstate x nstate or
   ! naux x naux matrices above, their footprint scales with the IR-basis
   ! size and the number of tau/Matsubara sampling points, and can become
@@ -364,7 +344,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     f_lo = scgw_nelec_residual(mu_lo, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
     f_hi = scgw_nelec_residual(mu_hi, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
     if( f_lo * f_hi > 0.0_dp ) call die('calculate_scgw: chemical potential search interval does not bracket a root')
-    do ibisect=1, 100
+    do ibisect=1, MAXBISSECTIONS
       mu = 0.5_dp * (mu_lo + mu_hi)
       f_mid = scgw_nelec_residual(mu, eps, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
       if( f_lo * f_mid <= 0.0_dp ) then
@@ -468,7 +448,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
     call sir_fit_dd(samp_tauf, gtf, cg)
     ec = 0.0_dp
     do il=1, lf
-      ec = ec - par(il)*scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
+      ec = ec - par(il) * scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
     end do
 
     call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma, veff_gamma)
@@ -741,8 +721,8 @@ end function scgw_nelec_residual
 !=========================================================================
 ! J[dm] - 1/2 K[dm] in the MO basis from RI integrals B (dm spin-summed)
 !=========================================================================
-subroutine scgw_veff_mo(bmo, dm, veff)
-  real(dp), intent(in), contiguous :: bmo(:, :, :)
+subroutine scgw_veff_mo(eri3moP, dm, veff)
+  real(dp), intent(in), contiguous :: eri3moP(:, :, :)
   real(dp), intent(in)  :: dm(:, :)
   real(dp), intent(out) :: veff(:, :)
   !=====
@@ -753,25 +733,25 @@ subroutine scgw_veff_mo(bmo, dm, veff)
 
   call timer_scgw_veff%start()
 
-  nstate = SIZE(bmo, 1)
-  naux   = SIZE(bmo, 3)
+  nstate = SIZE(eri3moP, 1)
+  naux   = SIZE(eri3moP, 3)
 
   allocate(vaux(naux), kmat(nstate, nstate), tmp(nstate, nstate))
 
   do iaux=1, naux
-    vaux(iaux) = SUM( bmo(:, :, iaux) * dm(:, :) )
+    vaux(iaux) = SUM( eri3moP(:, :, iaux) * dm(:, :) )
   end do
 
   do qstate=1, nstate
     do pstate=1, nstate
-      veff(pstate, qstate) = DOT_PRODUCT(bmo(pstate, qstate, :), vaux(:))
+      veff(pstate, qstate) = DOT_PRODUCT(eri3moP(pstate, qstate, :), vaux(:))
     end do
   end do
 
   kmat(:, :) = 0.0_dp
   do iaux=1, naux
-    tmp(:, :)  = MATMUL(bmo(:, :, iaux), dm(:, :))
-    kmat(:, :) = kmat(:, :) + MATMUL(tmp, bmo(:, :, iaux))
+    tmp(:, :)  = MATMUL(eri3moP(:, :, iaux), dm(:, :))
+    kmat(:, :) = kmat(:, :) + MATMUL(tmp, eri3moP(:, :, iaux))
   end do
 
   veff(:, :) = veff(:, :) - 0.5_dp*kmat(:, :)
@@ -816,7 +796,7 @@ subroutine scgw_tau_from_coeffs(umat, coeffs, values)
   ! values_flat(n2*n2,npts) = coeffs_flat(n2*n2,lsize) @ umat(npts,lsize)**T
   ! (coeffs and values are passed whole: contiguous (n2,n2,npts)-shaped
   ! arrays reinterpreted in place as their (n2*n2,npts) matrix view, with no
-  ! copy, the same convention already used for bmo in scgw_polarizability_tau)
+  ! copy, the same convention already used for eri3moP in scgw_polarizability_tau)
   call timer_scgw_dgemm%start()
   call DGEMM('N', 'T', n2*n2, npts, lsize, 1.0_dp, &
              coeffs, n2*n2, umat, npts, &
@@ -831,10 +811,10 @@ end subroutine scgw_tau_from_coeffs
 ! Pi_PQ(tau) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
 ! (spin-summed RPA bubble)
 !=========================================================================
-subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
+subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, pi_tau)
   real(dp), intent(in)  :: gtb(:, :, :)
   real(dp), intent(out) :: pi_tau(:, :, :)
-  real(dp), intent(in)  :: bmo(:, :, :)
+  real(dp), intent(in)  :: eri3moP(:, :, :)
   real(dp), intent(in)  :: gtbr(:, :, :)
   !=====
   integer               :: naux, nstate, ntaub
@@ -860,9 +840,9 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
     if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
     do iaux=1, naux
       call timer_scgw_dgemm%start()
-      ! dmat(p,r) = sum_q bmo(p,q,iaux) gtb(q,r,itau)
+      ! dmat(p,r) = sum_q eri3moP(p,q,iaux) gtb(q,r,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
-                 bmo(:, :, iaux), nstate, gtb(:, :, itau), nstate, &
+                 eri3moP(:, :, iaux), nstate, gtb(:, :, itau), nstate, &
                  0.0_dp, dmat, nstate)
       ! emat(r,s) = sum_p dmat(p,r) gtbr(s,p,itau) = dmat**T @ gtbr(:,:,itau)**T
       call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
@@ -871,10 +851,10 @@ subroutine scgw_polarizability_tau(bmo, gtb, gtbr, pi_tau)
       call timer_scgw_dgemm%stop()
       e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
     end do
-    ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) bmo(pq,Q) = -2 e_all @ bmo
+    ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) eri3moP(pq,Q) = -2 e_all @ eri3moP
     call timer_scgw_dgemm%start()
     call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
-               e_all, naux, bmo(:, :, :), nstate*nstate, &
+               e_all, naux, eri3moP(:, :, :), nstate*nstate, &
                0.0_dp, pi_tau(:, :, itau), naux)
     call timer_scgw_dgemm%stop()
   end do
@@ -887,8 +867,8 @@ end subroutine scgw_polarizability_tau
 !=========================================================================
 ! Sigma_c(tau_F) = - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq
 !=========================================================================
-subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
-  real(dp), intent(in)  :: bmo(:, :, :)
+subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, sc_t)
+  real(dp), intent(in)  :: eri3moP(:, :, :)
   real(dp), intent(in)  :: gtf(:, :, :)
   real(dp), intent(in)  :: wc_tf(:, :, :)
   real(dp), intent(out) :: sc_t(:, :, :)
@@ -916,9 +896,9 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
     if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
     do iaux=1, naux
       call timer_scgw_dgemm%start()
-      ! T(P,p,s) = sum_r bmo(p,r,P) gtf(r,s,itau)
+      ! T(P,p,s) = sum_r eri3moP(p,r,P) gtf(r,s,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
-                 bmo(:, :, iaux), nstate, gtf(:, :, itau), nstate, &
+                 eri3moP(:, :, iaux), nstate, gtf(:, :, itau), nstate, &
                  0.0_dp, tmat, nstate)
       call timer_scgw_dgemm%stop()
       t_flat(iaux, :) = RESHAPE(tmat, [nstate*nstate])
@@ -931,14 +911,14 @@ subroutine scgw_selfenergy_tau(bmo, gtf, wc_tf, sc_t)
                0.0_dp, u_flat, naux)
     call timer_scgw_dgemm%stop()
 
-    ! Sc_t(p,q,itau) = -sum_{Q,s} U(Q,p,s) bmo(s,q,Q)
+    ! Sc_t(p,q,itau) = -sum_{Q,s} U(Q,p,s) eri3moP(s,q,Q)
     ! (sc_t(:,:,itau) is already zero from the whole-array init above, ready
     ! for this beta=1.0 accumulation over iaux)
     do iaux=1, naux
       umat(:, :) = RESHAPE(u_flat(iaux, :), [nstate, nstate])
       call timer_scgw_dgemm%start()
       call DGEMM('N', 'N', nstate, nstate, nstate, -1.0_dp, &
-                 umat, nstate, bmo(:, :, iaux), nstate, &
+                 umat, nstate, eri3moP(:, :, iaux), nstate, &
                  1.0_dp, sc_t(:, :, itau), nstate)
       call timer_scgw_dgemm%stop()
     end do
@@ -988,6 +968,51 @@ subroutine sir_eval_u(funcs, xpts, umat)
   call sparseir_check(status, 'spir_funcs_batch_eval')
 
 end subroutine sir_eval_u
+
+
+!=========================================================================
+! Parity p_l of the fermionic IR basis functions u_l under tau -> beta-tau,
+! needed by the Galitskii-Migdal energy formula (Ec = -sum_l p_l Tr[S_l G_l]).
+! The kernel symmetry K(beta-tau,omega) = K(tau,-omega) guarantees u_l has a
+! definite, alternating parity, but rather than assume a library-internal
+! l-indexing convention (e.g. par(l) = (-1)**(l-1)), measure it directly:
+! evaluate u_l at 3 probe points tau and their mirrors beta-tau, and take the
+! rounded ratio at whichever of the 3 points has the largest |u_l(tau)| (this
+! avoids dividing by a near-zero value at a node of a highly oscillatory
+! high-l function).
+!=========================================================================
+subroutine scgw_compute_parity(funcs, par)
+  type(C_PTR), intent(in) :: funcs
+  real(dp), intent(out)   :: par(:)
+  !=====
+  integer                 :: lf, il, idx_par
+  real(dp)                :: tt(3), btt(3)
+  real(dp), allocatable   :: num_l(:, :), den_l(:, :)
+  !=====
+
+  lf = SIZE(par)
+
+  tt(:)  = scgw_beta * [0.17_dp, 0.29_dp, 0.41_dp]
+  btt(:) = scgw_beta - tt(:)
+
+  allocate(num_l(3, lf), den_l(3, lf))
+  call sir_eval_u(funcs, btt, num_l)
+  call sir_eval_u(funcs, tt, den_l)
+  do il=1, lf
+    idx_par = MAXLOC(ABS(den_l(:, il)), DIM=1)
+    par(il) = ANINT(num_l(idx_par, il)/den_l(idx_par, il))
+
+    ! It looks like parity is always par(l) = (-1)**(l-1)
+    ! but Claude does not trust this and prefer to check it manually
+    ! Let me check that Claude is right:
+    if( ABS( par(il) - (-1)**(il-1) ) > 1.0e-10_dp ) then
+      call die('scgw_compute_parity: parity is not as expected')
+    end if
+  end do
+  deallocate(num_l, den_l)
+
+
+end subroutine scgw_compute_parity
 
 
 !=========================================================================
