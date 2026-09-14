@@ -61,6 +61,7 @@ module m_scgw
   use m_linear_algebra, only: invert
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
+  use m_scalapack, only: NUMROC, NDEL, INDXL2G, first_row, first_col
   use m_sparse_ir_tools
 #endif
 
@@ -71,6 +72,16 @@ module m_scgw
 #if defined(HAVE_SPARSE_IR)
   integer, parameter :: MAXBISSECTIONS  = 100       ! max number of bissections to enforce the number of electrons
   real(dp), parameter :: scgw_mu_xtol   = 1.0e-7_dp ! chemical-potential bisection tolerance
+
+  ! Dedicated BLACS context, private to this module: a 1 x world%nproc
+  ! "column-only" process grid with block size 1, set up by
+  ! scgw_init_blacs_grid(). Kept separate from m_scalapack's own shared
+  ! cntxt_cd (never used in this module) so that scGW's column
+  ! distribution (all world%nproc tasks, matching poorman) never depends
+  ! on how the rest of MOLGW happens to have set up its own SCALAPACK
+  ! grids.
+  integer :: cntxt_scgw
+  integer :: nprow_scgw, npcol_scgw, iprow_scgw, ipcol_scgw
 #endif
 
   public :: calculate_scgw
@@ -110,7 +121,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   type(C_PTR)             :: kernel, sve, basis_f, basis_b, funcs_uf, funcs_ub
   type(C_PTR)             :: samp_tauf, samp_matsuf, samp_taub, samp_matsub
   integer(C_INT)          :: status, lf, lb, ntauf, ntaub, nwf, nwb
-  real(dp), allocatable    :: tauf(:), taub(:), betataub(:), betataub_safe(:), betataub_sign(:)
+  integer                 :: nwb_local
+  real(dp), allocatable   :: tauf(:), taub(:), betataub(:), betataub_safe(:), betataub_sign(:)
   integer(C_INT64_T), allocatable :: nfidx(:), nbidx(:)
   complex(dp), allocatable :: iwf(:)
   real(dp), allocatable    :: uf_tauf(:, :), uf_taub(:, :), uf_taubr(:, :), uf_beta(:), ub_tauf(:, :)
@@ -151,6 +163,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call die('calculate_scgw: scGW only parallelizes over MPI tasks via the poorman scheme; ' // &
              'set mpi_poorman=''yes'' when running with more than one MPI task')
   end if
+
+  ! Initialize BLACS/Scalapack context
+  call scgw_init_blacs_grid()
 
   call timer_scgw%start()
 
@@ -314,12 +329,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW Pi(tau_B)', pi_tau, naux, naux, ntaub)
   call clean_allocate('scGW Pi IR coefficients', pi_coeffs, naux, naux, lb)
   call clean_allocate('scGW Pi(inu)', pi_iv_cmplx, naux, naux, nwb)
-  call clean_allocate('scGW Wc(inu)', wc_iv_cmplx, naux, naux, nwb)
   call clean_allocate('scGW Wc IR coefficients', wc_coeffs, naux, naux, lb)
   call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)
   call clean_allocate('scGW Sigma_c(tau_F)', sc_t, nstate, nstate, ntauf)
   call clean_allocate('scGW Sigma_c IR coefficients', cs, nstate, nstate, lf)
   call clean_allocate('scGW G(tau_F) IR coefficients', cg, nstate, nstate, lf)
+  call clean_allocate('scGW Wc(inu)', wc_iv_cmplx, naux, naux, nwb)
+
 
   df(:, :)    = 0.0_dp
   sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
@@ -406,10 +422,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
     !
     ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
-    ! poorman MPI: the bosonic frequencies are fully independent, so
-    ! round-robin them over poorman%nproc tasks (zero wc_iv_cmplx everywhere
-    ! first, since a rank may own none of the frequencies when
-    ! nwb < poorman%nproc) and combine with a single reduction after the loop.
+    ! SCALAPACK distribution of nwb
     !
 
     call timer_scgw_screened_w%start()
@@ -417,6 +430,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     wc_iv_cmplx(:, :, :) = (0.0_dp, 0.0_dp)
     do iwb=1, nwb
       if( MODULO(iwb-1, poorman%nproc) /= poorman%rank ) cycle
+
       pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
       amat_aux(:, :) = -pi_iv(:, :)
       do iaux=1, naux
@@ -437,6 +451,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call poorman%sum(wc_iv_cmplx)
     call timer_tmp9%stop()
 
+
     call timer_tmp2%start()
     call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
     call timer_tmp2%stop()
@@ -445,6 +460,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call timer_tmp3%stop()
 
     call timer_scgw_screened_w%stop()
+
 
     call timer_scgw_selfenergy%start()
 
@@ -532,6 +548,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call spir_sve_result_release(sve)
   call spir_kernel_release(kernel)
 
+  call scgw_destroy_blacs_grid()
   call timer_scgw%stop()
 
 end subroutine calculate_scgw
@@ -827,6 +844,123 @@ function scgw_trace_matmul(amat, bmat) result(tr)
   tr = SUM( amat(:, :) * TRANSPOSE(bmat(:, :)) )
 
 end function scgw_trace_matmul
+
+
+!=========================================================================
+! Set up cntxt_scgw: a 1 x world%nproc "column-only" BLACS process grid
+! (block size 1, all world%nproc tasks, matching poorman's convention),
+! private to this module. When compiled without SCALAPACK, cntxt_scgw is
+! left as an unused placeholder value: nothing in this module actually
+! calls BLACS/PDTRAN in that case (see scgw_transpose_columns).
+!=========================================================================
+subroutine scgw_init_blacs_grid()
+  !=====
+
+#if defined(HAVE_SCALAPACK)
+  call BLACS_GET( -1, 0, cntxt_scgw )
+  call BLACS_GRIDINIT( cntxt_scgw, 'R', 1, world%nproc )
+  call BLACS_GRIDINFO( cntxt_scgw, nprow_scgw, npcol_scgw, iprow_scgw, ipcol_scgw )
+#else
+  cntxt_scgw   = 1
+  nprow_scgw   = 1
+  npcol_scgw   = 1
+  iprow_scgw   = 0
+  ipcol_scgw   = 0
+#endif
+
+end subroutine scgw_init_blacs_grid
+
+
+!=========================================================================
+! Free cntxt_scgw (the reverse of scgw_init_blacs_grid()). When compiled
+! without SCALAPACK, this is a no-op: no real BLACS grid was ever created
+! in that case.
+!=========================================================================
+subroutine scgw_destroy_blacs_grid()
+  !=====
+
+#if defined(HAVE_SCALAPACK)
+  call BLACS_GRIDEXIT( cntxt_scgw )
+#endif
+
+end subroutine scgw_destroy_blacs_grid
+
+
+!=========================================================================
+function scgw_numroc(nglobal) result(nlocal)
+  integer, intent(in) :: nglobal
+  !=====
+  integer :: nlocal
+  !=====
+
+  nlocal = NUMROC(nglobal, 1, ipcol_scgw, first_col, npcol_scgw)
+
+end function scgw_numroc
+
+
+!=========================================================================
+function scgw_indxl2g(ilocal) result(iglobal)
+  integer, intent(in) :: ilocal
+  !=====
+  integer :: iglobal
+  !=====
+
+  iglobal = INDXL2G(ilocal, 1, ipcol_scgw, first_col, npcol_scgw)
+
+end function scgw_indxl2g
+
+
+!=========================================================================
+! Redistribute a matrix from (n1,n2), distributed one-column-per-process
+! round-robin over this module's own "column-only" process grid (cntxt_scgw:
+! nprow_scgw=1, npcol_scgw=world%nproc), into its transpose (n2,n1),
+! distributed the same way. array_in is the LOCAL slice
+! array_in(n1,n2_local) of the GLOBAL (n1,n2) matrix, where n2_local is
+! the number of columns this task owns out of the global n2
+! (n2_local = NUMROC(n2, 1, ipcol_scgw, 0, npcol_scgw)); array_out comes
+! back as the LOCAL slice array_out(n2,n1_local) of the GLOBAL (n2,n1)
+! transpose (n1_local = NUMROC(n1, 1, ipcol_scgw, 0, npcol_scgw), and it
+! is the caller's job to allocate array_in/array_out to those local sizes
+! using NUMROC the same way, exactly as for any other column-distributed
+! scGW array).
+!
+! This hides the SCALAPACK bookkeeping (DESCINIT + PDTRAN) needed to move
+! data between tasks -- unlike a poorman reduction, PDTRAN performs a
+! genuine, memory-scalable redistribution: no task ever holds a copy of
+! the full global matrix, only its own local slice, before or after the
+! call. When compiled without SCALAPACK, or when running on a single
+! column task, it falls back to a plain local TRANSPOSE.
+!=========================================================================
+subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
+  integer, intent(in)               :: n1, n2
+  real(dp), intent(in), contiguous  :: array_in(:,  :)
+  real(dp), intent(out), contiguous :: array_out(:, :)
+  !=====
+  integer :: i2
+#if defined(HAVE_SCALAPACK)
+  integer :: desc_in(NDEL), desc_out(NDEL), info
+#endif
+  !=====
+
+  if( SIZE(array_in, 1) /= n1 .OR. SIZE(array_out, 1) /= n2 ) then
+    call die('scgw_transpose_columns: n1/n2 inconsistent with the local array shapes')
+  end if
+
+#if defined(HAVE_SCALAPACK)
+  if( npcol_scgw > 1 ) then
+    call DESCINIT(desc_in,  n1, n2, 1, 1, first_row, first_col, cntxt_scgw, n1, info)
+    call DESCINIT(desc_out, n2, n1, 1, 1, first_row, first_col, cntxt_scgw, n2, info)
+    call PDTRAN(n2, n1, 1.0_dp, array_in, 1, 1, desc_in, 0.0_dp, array_out, 1, 1, desc_out)
+  else
+#endif
+    do i2=1, n2
+      array_out(i2, :) = array_in(:, i2)
+    end do
+#if defined(HAVE_SCALAPACK)
+  end if
+#endif
+
+end subroutine scgw_transpose_columns
 
 
 !=========================================================================

@@ -31,3 +31,5 @@ Add them to the test suite.  Check that the MOLGW implementation gives the same 
 - [x] distribute the `itau` loop in `scgw_selfenergy_tau` over `poorman` MPI tasks the same way (one `poorman%sum(sc_t)` after the loop). Check that the 3 scgw tests pass at NP=1, NP=2 and NP=4, ask for my permission to commit
 - [x] distribute the `iwb` loop (screened interaction Wc = (1-Pi)^-1 Pi) in `calculate_scgw` over `poorman` MPI tasks (one `poorman%sum(wc_iv_cmplx)` after the loop). Check that the 3 scgw tests pass at NP=1, NP=2 and NP=4, ask for my permission to commit
 - [x] distribute the `iw` loop in `scgw_solve_dyson_at_mu` over `poorman` MPI tasks (one `poorman%sum(dg_iw)` after the loop). Check that the 3 scgw tests pass at NP=1, NP=2 and NP=4, ask for my permission to commit
+- [x] in m_scgw.f90, prepare a helper routine to hide SCALAPACK data transposition.
+The purpose is to be to redistribute arrays like (n1, nwb) that are distributed on columns into (nwb, n1) that are also distributed on columns.
