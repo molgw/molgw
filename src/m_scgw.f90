@@ -403,7 +403,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call sir_eval_dz(samp_matsub, pi_coeffs, pi_iv_cmplx)
 
     call timer_scgw_polarizability%stop()
-    call timer_scgw_screened_w%start()
 
     !
     ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
@@ -412,6 +411,9 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     ! first, since a rank may own none of the frequencies when
     ! nwb < poorman%nproc) and combine with a single reduction after the loop.
     !
+
+    call timer_scgw_screened_w%start()
+
     wc_iv_cmplx(:, :, :) = (0.0_dp, 0.0_dp)
     do iwb=1, nwb
       if( MODULO(iwb-1, poorman%nproc) /= poorman%rank ) cycle
@@ -420,17 +422,20 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
       do iaux=1, naux
         amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
       end do
-      call timer_scgw_inverse%start()
+      call timer_tmp0%start()
       call invert(amat_aux, ainv_aux)
-      call timer_scgw_inverse%stop()
+      call timer_tmp0%stop()
       !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
-      call timer_scgw_dgemm%start()
-      call DGEMM('N', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
-      call timer_scgw_dgemm%stop()
+      call timer_tmp1%start()
+      ! Transpose the first matrix, since it is symmetric anyway
+      call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
+      call timer_tmp1%stop()
 
       wc_iv_cmplx(:, :, iwb) = CMPLX(wc_iv(:, :), 0.0_dp, dp)
     end do
+    call timer_tmp9%start()
     call poorman%sum(wc_iv_cmplx)
+    call timer_tmp9%stop()
 
     call timer_tmp2%start()
     call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
@@ -440,6 +445,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call timer_tmp3%stop()
 
     call timer_scgw_screened_w%stop()
+
     call timer_scgw_selfenergy%start()
 
     !
