@@ -33,3 +33,5 @@ Add them to the test suite.  Check that the MOLGW implementation gives the same 
 - [x] distribute the `iw` loop in `scgw_solve_dyson_at_mu` over `poorman` MPI tasks (one `poorman%sum(dg_iw)` after the loop). Check that the 3 scgw tests pass at NP=1, NP=2 and NP=4, ask for my permission to commit
 - [x] in m_scgw.f90, prepare a helper routine to hide SCALAPACK data transposition.
 The purpose is to be to redistribute arrays like (n1, nwb) that are distributed on columns into (nwb, n1) that are also distributed on columns.
+- [x] extract from calculate_scgw routine the part enclosed by timer timer_scgw_screened_w. Make it an independant subroutine.
+- [ ] use scalapack transposition to distribute workload and memory inside the new routine scgw_screened_w_tau. Input and output are NOT meant to be distributed, just the intermediate quantities, like wc_coeffs wc_iv_cmplx

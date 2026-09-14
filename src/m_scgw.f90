@@ -121,7 +121,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   type(C_PTR)             :: kernel, sve, basis_f, basis_b, funcs_uf, funcs_ub
   type(C_PTR)             :: samp_tauf, samp_matsuf, samp_taub, samp_matsub
   integer(C_INT)          :: status, lf, lb, ntauf, ntaub, nwf, nwb
-  integer                 :: nwb_local
   real(dp), allocatable   :: tauf(:), taub(:), betataub(:), betataub_safe(:), betataub_sign(:)
   integer(C_INT64_T), allocatable :: nfidx(:), nbidx(:)
   complex(dp), allocatable :: iwf(:)
@@ -136,13 +135,11 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: cf(:, :, :), dgam(:, :)
   real(dp), allocatable    :: gtf(:, :, :), gtb(:, :, :), gtbr(:, :, :)
   real(dp), allocatable    :: ghf_tauf(:, :), ghf_taub(:, :), ghf_taubr(:, :)
-  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :), pi_iv(:, :)
-  complex(dp), allocatable :: pi_iv_cmplx(:, :, :), wc_iv_cmplx(:, :, :)
-  real(dp), allocatable    :: wc_iv(:, :), wc_coeffs(:, :, :), wc_tf(:, :, :)
+  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :)
+  complex(dp), allocatable :: pi_iv_cmplx(:, :, :)
+  real(dp), allocatable    :: wc_tf(:, :, :)
   real(dp), allocatable    :: sc_t(:, :, :), cs(:, :, :), cg(:, :, :)
-  real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
   real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
-  integer                 :: iaux, iwb
   !=====
 
   write(stdout, '(/,1x,a)') '=================================================='
@@ -312,8 +309,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   allocate(df(nstate, nstate), p_matrix_mo(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
   allocate(dgam(nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
-  allocate(pi_iv(naux, naux), wc_iv(naux, naux))
-  allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
   ! The large (n2, n2, npts)-shaped working arrays are memory-tracked with
   ! clean_allocate/clean_deallocate: unlike the small nstate x nstate or
@@ -329,12 +324,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW Pi(tau_B)', pi_tau, naux, naux, ntaub)
   call clean_allocate('scGW Pi IR coefficients', pi_coeffs, naux, naux, lb)
   call clean_allocate('scGW Pi(inu)', pi_iv_cmplx, naux, naux, nwb)
-  call clean_allocate('scGW Wc IR coefficients', wc_coeffs, naux, naux, lb)
   call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)
   call clean_allocate('scGW Sigma_c(tau_F)', sc_t, nstate, nstate, ntauf)
   call clean_allocate('scGW Sigma_c IR coefficients', cs, nstate, nstate, lf)
   call clean_allocate('scGW G(tau_F) IR coefficients', cg, nstate, nstate, lf)
-  call clean_allocate('scGW Wc(inu)', wc_iv_cmplx, naux, naux, nwb)
 
 
   df(:, :)    = 0.0_dp
@@ -425,41 +418,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     ! SCALAPACK distribution of nwb
     !
 
-    call timer_scgw_screened_w%start()
-
-    wc_iv_cmplx(:, :, :) = (0.0_dp, 0.0_dp)
-    do iwb=1, nwb
-      if( MODULO(iwb-1, poorman%nproc) /= poorman%rank ) cycle
-
-      pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
-      amat_aux(:, :) = -pi_iv(:, :)
-      do iaux=1, naux
-        amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
-      end do
-      call timer_tmp0%start()
-      call invert(amat_aux, ainv_aux)
-      call timer_tmp0%stop()
-      !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
-      call timer_tmp1%start()
-      ! Transpose the first matrix, since it is symmetric anyway
-      call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
-      call timer_tmp1%stop()
-
-      wc_iv_cmplx(:, :, iwb) = wc_iv(:, :)
-    end do
-    call timer_tmp9%start()
-    call poorman%sum(wc_iv_cmplx)
-    call timer_tmp9%stop()
-
-
-    call timer_tmp2%start()
-    call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
-    call timer_tmp2%stop()
-    call timer_tmp3%start()
-    call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
-    call timer_tmp3%stop()
-
-    call timer_scgw_screened_w%stop()
+    call scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
 
 
     call timer_scgw_selfenergy%start()
@@ -530,8 +489,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_deallocate('scGW Pi(tau_B)', pi_tau)
   call clean_deallocate('scGW Pi IR coefficients', pi_coeffs)
   call clean_deallocate('scGW Pi(inu)', pi_iv_cmplx)
-  call clean_deallocate('scGW Wc(inu)', wc_iv_cmplx)
-  call clean_deallocate('scGW Wc IR coefficients', wc_coeffs)
   call clean_deallocate('scGW Wc(tau_F)', wc_tf)
   call clean_deallocate('scGW Sigma_c(tau_F)', sc_t)
   call clean_deallocate('scGW Sigma_c IR coefficients', cs)
@@ -1051,6 +1008,93 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, pi_tau)
   call poorman%sum(pi_tau)
 
 end subroutine scgw_polarizability_tau
+
+
+!=========================================================================
+! Screened interaction Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), back to tau_F
+! Input: pi_iv_cmplx(naux, naux, nwb)
+! Output: wc_tf(naux, naux, ntauf)
+! TODO: SCALAPACK distribution of nwb
+!=========================================================================
+subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
+  complex(dp), intent(in)  :: pi_iv_cmplx(:, :, :)
+  type(C_PTR), intent(in)  :: samp_matsub
+  real(dp), intent(in)     :: ub_tauf(:, :)
+  real(dp), intent(out)    :: wc_tf(:, :, :)
+  !=====
+  integer                  :: naux, naux2, nwb, lb, ntauf
+  complex(dp), allocatable :: wc_iv_cmplx(:, :, :)
+  real(dp), allocatable    :: wc_coeffs(:, :, :)
+  real(dp), allocatable    :: pi_iv(:, :), wc_iv(:, :)
+  real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
+  integer                  :: iaux, iwb
+  integer(C_INT)           :: dims(3), status
+  !=====
+
+  call timer_scgw_screened_w%start()
+
+  naux = SIZE(pi_iv_cmplx, DIM=1)
+  nwb  = SIZE(pi_iv_cmplx, DIM=3)
+  ntauf = SIZE(ub_tauf, DIM=1)
+  lb    = SIZE(ub_tauf, DIM=2)
+  naux2 = naux * naux
+
+  allocate(wc_iv_cmplx(naux, naux, nwb), wc_coeffs(naux, naux, lb))
+  allocate(pi_iv(naux, naux), wc_iv(naux, naux))
+  allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
+
+  wc_iv_cmplx(:, :, :) = (0.0_dp, 0.0_dp)
+  do iwb=1, nwb
+    if( MODULO(iwb-1, poorman%nproc) /= poorman%rank ) cycle
+
+    pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
+    amat_aux(:, :) = -pi_iv(:, :)
+    do iaux=1, naux
+      amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
+    end do
+    call timer_tmp0%start()
+    call invert(amat_aux, ainv_aux)
+    call timer_tmp0%stop()
+    !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
+    call timer_tmp1%start()
+    ! Transpose the first matrix, since it is symmetric anyway
+    call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
+    call timer_tmp1%stop()
+
+    wc_iv_cmplx(:, :, iwb) = wc_iv(:, :)
+  end do
+  call timer_tmp9%start()
+  call poorman%sum(wc_iv_cmplx)
+  call timer_tmp9%stop()
+
+  !call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
+
+  !
+  ! sir_fit_zd content here
+  !
+  call timer_tmp2%start()
+  dims(:) = [INT(naux, C_INT), INT(naux, C_INT), INT(nwb, C_INT)]
+  status = spir_sampling_fit_zd(samp_matsub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, wc_iv_cmplx, wc_coeffs)
+  call sparseir_check(status, 'spir_sampling_fit_zd')
+  call timer_tmp2%stop()
+
+  !call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
+  ! subroutine scgw_tau_from_coeffs(umat, coeffs, values)
+
+  !
+  ! scgw_tau_from_coeffs content here
+  !
+  call timer_tmp3%start()
+  ! wc_tf = wc_coeffs * ub_tauf**T
+  call DGEMM('N', 'T', naux2, ntauf, lb, 1.0_dp, &
+             wc_coeffs, naux2, ub_tauf, ntauf, &
+             0.0_dp, wc_tf, naux2)
+  call sparseir_check(status, 'spir_funcs_batch_eval')
+  call timer_tmp3%stop()
+
+  call timer_scgw_screened_w%stop()
+
+end subroutine scgw_screened_w_tau
 
 
 !=========================================================================
