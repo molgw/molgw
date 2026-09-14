@@ -55,11 +55,11 @@ module m_scgw
   use, intrinsic :: ISO_C_BINDING
   use m_timing
   use m_memory, only: clean_allocate, clean_deallocate
-  use m_mpi, only: world, poorman
-  use m_inputparam, only: nspin, has_auxil_basis, scf, mpi_poorman_, &
+  use m_mpi, only: world, poorman, is_iomaster
+  use m_inputparam, only: nspin, has_auxil_basis, scf, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
   use m_linear_algebra, only: invert
-  use m_hamiltonian_tools, only: h_ao_to_mo
+  use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
   use m_sparse_ir_tools
 #endif
@@ -87,7 +87,8 @@ contains
 ! that MOLGW as a whole never requires libsparse_ir_capi to be installed
 ! unless scGW is actually going to be used.
 !=========================================================================
-subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
+subroutine calculate_scgw(occupation, energy, c_matrix, &
+                          hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
@@ -98,7 +99,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   integer               :: nbf, nstate, naux, nocc
   real(dp), allocatable :: eps(:)
   real(dp), allocatable :: h_ao_core(:, :), h_mo3(:, :, :)
-  real(dp), allocatable :: h_mo(:, :), gamma_hf0(:, :), gamma(:, :)
+  real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
   integer               :: pstate, istate, il, iscf, ibisect
@@ -174,10 +175,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   h_mo(:, :) = h_mo3(:, :, 1)
   deallocate(h_ao_core, h_mo3)
 
-  allocate(gamma_hf0(nstate, nstate))
-  gamma_hf0(:, :) = 0.0_dp
+  allocate(p_matrix_mo_hf0(nstate, nstate))
+  p_matrix_mo_hf0(:, :) = 0.0_dp
   do istate=1, nstate
-    gamma_hf0(istate, istate) = occupation(istate, 1)
+    p_matrix_mo_hf0(istate, istate) = occupation(istate, 1)
   end do
 
   write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (Ha) = ', &
@@ -288,7 +289,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   !
   ! 4. allocate the self-consistency loop working arrays
   !
-  allocate(df(nstate, nstate), gamma(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
+  allocate(df(nstate, nstate), p_matrix_mo(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
   allocate(dgam(nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
   allocate(pi_iv(naux, naux), wc_iv(naux, naux))
@@ -320,8 +321,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   cf(:, :, :) = 0.0_dp
   dgam(:, :)  = 0.0_dp
 
-  call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma_hf0, veff_gamma)
-  e_hf = nuc_nuc + scgw_trace_matmul(h_mo, gamma_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma_hf0)
+  call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo_hf0, veff_gamma)
+  e_hf = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo_hf0)
   write(stdout, '(1x,a,f16.8,/)') 'Reference RHF total energy (Ha): ', e_hf
   e_old = e_hf
   e_tot = e_hf
@@ -357,17 +358,19 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
       if( ABS(mu_hi - mu_lo) < scgw_mu_xtol ) exit
     end do
 
-    gamma(:, :) = 0.0_dp
+    p_matrix_mo(:, :) = 0.0_dp
     do pstate=1, nstate
-      gamma(pstate, pstate) = 2.0_dp*scgw_fermi(eps(pstate)-mu)
+      p_matrix_mo(pstate, pstate) = spin_fact * scgw_fermi(eps(pstate)-mu)
     end do
-    gamma(:, :) = gamma(:, :) + dgam(:, :)
+    p_matrix_mo(:, :) = p_matrix_mo(:, :) + dgam(:, :)
 
     !
     ! static (Hartree + exchange) update, exact in the correlated density
     !
-    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma-gamma_hf0, veff_dgamma)
-    df(:, :) = (1.0_dp-scgw_mixing)*df(:, :) + scgw_mixing*veff_dgamma(:, :)
+    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo - p_matrix_mo_hf0, veff_dgamma)
+
+    ! linear mixing of the Hartree-Fock part
+    df(:, :) = (1.0_dp - scgw_mixing) * df(:, :) + scgw_mixing * veff_dgamma(:, :)
 
     !
     ! G on the tau grids: G = G_HF + dG
@@ -451,8 +454,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
       ec = ec - par(il) * scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
     end do
 
-    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), gamma, veff_gamma)
-    e_tot = nuc_nuc + scgw_trace_matmul(h_mo, gamma) + 0.5_dp*scgw_trace_matmul(veff_gamma, gamma) + ec
+    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo, veff_gamma)
+    e_tot = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
 
     decay = MAXVAL(ABS(cf(:, :, lf))) / MAX(MAXVAL(ABS(cf(:, :, 1))), 1.0e-300_dp)
 
@@ -477,6 +480,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   write(stdout, '(1x,a,f16.8,/)') 'GM correlation     (Ha): ', ec
 
   escgw = e_tot
+
+  if( print_density_matrix_ ) then
+    call scgw_dump_density_matrix(c_matrix, p_matrix_mo)
+  end if
 
   !
   ! cleanup
@@ -513,6 +520,39 @@ subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, ham
   call timer_scgw%stop()
 
 end subroutine calculate_scgw
+
+
+!=========================================================================
+! Write down the DENSITY_MATRIX file that contains the complete p_matrix on the AO basis
+subroutine scgw_dump_density_matrix(c_matrix, p_matrix_mo)
+
+  real(dp), intent(in) :: c_matrix(:, :, :), p_matrix_mo(:, :)
+  !=====
+  integer :: nstate, nbf
+  real(dp), allocatable :: p_matrix_ao(:, :, :)
+  integer :: file_density_matrix, pqspin
+  !=====
+
+  nbf = SIZE(c_matrix, DIM=1)
+  nstate = SIZE(c_matrix, DIM=2)
+
+  if( is_iomaster ) then
+
+    allocate(p_matrix_ao(nbf, nbf, nspin))
+    call p_mo_to_ao(c_matrix, RESHAPE(p_matrix_mo, [nstate, nstate, 1]), p_matrix_ao)
+
+
+    write(stdout, '(1x,a)') 'Write DENSITY_MATRIX file'
+    open(newunit=file_density_matrix, file='DENSITY_MATRIX', form='unformatted', action='write')
+    do pqspin=1, nspin
+      write(file_density_matrix) p_matrix_ao(:, :, pqspin)
+    end do
+    close(file_density_matrix)
+
+    deallocate(p_matrix_ao)
+  end if
+
+end subroutine scgw_dump_density_matrix
 
 
 !=========================================================================
@@ -1078,7 +1118,8 @@ end subroutine sir_eval_dz
 ! dependency whatsoever on sparse-ir-rs; any attempt to actually run scGW
 ! (postscf='SCGW') then fails cleanly through call die() below.
 !=========================================================================
-subroutine calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
+subroutine calculate_scgw(occupation, energy, c_matrix, &
+                          hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
