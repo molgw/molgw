@@ -70,7 +70,8 @@ module m_scgw
 
 
 #if defined(HAVE_SPARSE_IR)
-  integer, parameter :: MAXBISSECTIONS  = 100       ! max number of bissections to enforce the number of electrons
+  logical, parameter  :: scgw_verbosity=.FALSE.
+  integer, parameter  :: MAXBISSECTIONS  = 100       ! max number of bissections to enforce the number of electrons
   real(dp), parameter :: scgw_mu_xtol   = 1.0e-7_dp ! chemical-potential bisection tolerance
 
   ! Dedicated BLACS context, private to this module: a 1 x world%nproc
@@ -955,7 +956,8 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
 
   allocate(dmat(nstate, nstate), emat(nstate, nstate))
   allocate(e_all(naux, nstate*nstate))
-  allocate(pi_tau(naux, naux, ntaub), pi_coeffs(naux, naux, lb))
+  call clean_allocate('pi_tau', pi_tau, naux, naux, ntaub, verbose=scgw_verbosity)
+  call clean_allocate('pi_coeffs', pi_coeffs, naux, naux, lb, verbose=scgw_verbosity)
 
   ! poorman MPI: the tau points are fully independent, so round-robin them
   ! over poorman%nproc tasks (zero pi_tau everywhere first, since a rank may
@@ -991,6 +993,9 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
   call sir_fit_dd(samp_taub, pi_tau, pi_coeffs)
   call sir_eval_dz(samp_matsub, pi_coeffs, pi_iv_cmplx)
 
+  call clean_deallocate('pi_tau', pi_tau, verbose=scgw_verbosity)
+  call clean_deallocate('pi_coeffs', pi_coeffs, verbose=scgw_verbosity)
+
   call timer_scgw_polarizability%stop()
 
 end subroutine scgw_polarizability_tau
@@ -1021,7 +1026,6 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   real(dp), allocatable    :: wc_coeffs_lb_local(:, :)    ! (naux2, lb_local)
   real(dp), allocatable    :: ub_tauf_local(:, :)         ! (ntauf, lb_local)
   integer(C_INT)           :: dims2(2), status
-  logical, parameter       :: verbosity=.FALSE.
   !=====
 
   call timer_scgw_screened_w%start()
@@ -1039,7 +1043,7 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   ! 1. Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), distributed by nwb
   !
   nwb_local = scgw_numroc(nwb)
-  call clean_allocate('wc_iv_nwb_local', wc_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=verbosity)
+  call clean_allocate('wc_iv_nwb_local', wc_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=scgw_verbosity)
   do iwb_local=1, nwb_local
     iwb = scgw_indxl2g(iwb_local)
 
@@ -1063,20 +1067,20 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   !    the (naux,naux) batch"
   !
   naux2_local = scgw_numroc(naux2)
-  call clean_allocate('wc_iv_batch_local', wc_iv_batch_local, nwb, MAX(naux2_local, 1), verbose=verbosity)
+  call clean_allocate('wc_iv_batch_local', wc_iv_batch_local, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
   call scgw_transpose_columns(naux2, nwb, wc_iv_nwb_local, wc_iv_batch_local)
-  call clean_deallocate('wc_iv_nwb_local', wc_iv_nwb_local, verbose=verbosity)
+  call clean_deallocate('wc_iv_nwb_local', wc_iv_nwb_local, verbose=scgw_verbosity)
 
   !
   ! 3. Fit: IR coefficients of Wc(tau_B), distributed by the batch
   !    (each task fits only its own naux2_local columns; 
   !
   call timer_tmp2%start()
-  call clean_allocate('wc_iv_batch_local_z', wc_iv_batch_local_z, nwb, MAX(naux2_local, 1), verbose=verbosity)
+  call clean_allocate('wc_iv_batch_local_z', wc_iv_batch_local_z, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
   wc_iv_batch_local_z(:, :) = wc_iv_batch_local(:, :)
-  call clean_deallocate('wc_iv_batch_local', wc_iv_batch_local, verbose=verbosity)
+  call clean_deallocate('wc_iv_batch_local', wc_iv_batch_local, verbose=scgw_verbosity)
 
-  call clean_allocate('wc_coeffs_batch_local', wc_coeffs_batch_local, lb, MAX(naux2_local, 1), verbose=verbosity)
+  call clean_allocate('wc_coeffs_batch_local', wc_coeffs_batch_local, lb, MAX(naux2_local, 1), verbose=scgw_verbosity)
   if( naux2_local > 0 ) then
     dims2(:) = [INT(nwb, C_INT), INT(naux2_local, C_INT)]
     ! spir_sampling_fit_zd arguments:
@@ -1087,16 +1091,16 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
                                    wc_iv_batch_local_z, wc_coeffs_batch_local)
     call sparseir_check(status, 'spir_sampling_fit_zd (batch-local)')
   end if
-  call clean_deallocate('wc_iv_batch_local_z', wc_iv_batch_local_z, verbose=verbosity)
+  call clean_deallocate('wc_iv_batch_local_z', wc_iv_batch_local_z, verbose=scgw_verbosity)
   call timer_tmp2%stop()
 
   !
   ! 4. Redistribute the IR coefficients from "distributed by batch" to "distributed by lb"
   !
   lb_local = scgw_numroc(lb)
-  call clean_allocate('wc_coeffs_lb_local', wc_coeffs_lb_local, naux2, MAX(lb_local, 1), verbose=verbosity)
+  call clean_allocate('wc_coeffs_lb_local', wc_coeffs_lb_local, naux2, MAX(lb_local, 1), verbose=scgw_verbosity)
   call scgw_transpose_columns(lb, naux2, wc_coeffs_batch_local, wc_coeffs_lb_local)
-  call clean_deallocate('wc_coeffs_batch_local', wc_coeffs_batch_local, verbose=verbosity)
+  call clean_deallocate('wc_coeffs_batch_local', wc_coeffs_batch_local, verbose=scgw_verbosity)
 
   !
   ! 5. Reconstruct wc_tf = sum_l wc_coeffs(:,l) x ub_tauf(:,l): a plain
@@ -1118,7 +1122,7 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
              0.0_dp, wc_tf, naux2)
   call timer_tmp3%stop()
 
-  call clean_deallocate('wc_coeffs_lb_local', wc_coeffs_lb_local, verbose=verbosity)
+  call clean_deallocate('wc_coeffs_lb_local', wc_coeffs_lb_local, verbose=scgw_verbosity)
 
   call timer_tmp9%start()
   call world%sum(wc_tf)
