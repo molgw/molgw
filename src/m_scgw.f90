@@ -114,7 +114,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
-  integer               :: pstate, istate, iscf, ibisect
+  integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
   !
   ! IR bases and sparse sampling grids
@@ -124,7 +124,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   integer(C_INT)          :: status, lf, lb, ntauf, ntauf_local, ntaub, nwf, nwb, nwb_local
   real(dp), allocatable   :: tauf(:), taub(:), betataub(:), betataub_safe(:), betataub_sign(:)
   integer(C_INT64_T), allocatable :: nfidx(:), nbidx(:)
-  complex(dp), allocatable :: iwf(:)
+  complex(dp), allocatable :: iwf(:), iwb(:)
   real(dp), allocatable    :: uf_tauf(:, :), uf_taub(:, :), uf_taubr(:, :), uf_beta(:), ub_tauf(:, :)
   real(dp), allocatable    :: uf_beta_mat(:, :)
   real(dp)                :: beta_pt(1)
@@ -259,9 +259,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   status = spir_basis_get_n_default_matsus(basis_b, .FALSE._C_BOOL, nwb)
   call sparseir_check(status, 'n_default_matsus (bosonic)')
-  allocate(nbidx(nwb))
+  allocate(nbidx(nwb), iwb(nwb))
   status = spir_basis_get_default_matsus(basis_b, .FALSE._C_BOOL, nbidx)
   call sparseir_check(status, 'default_matsus (bosonic)')
+  iwb(:) = CMPLX(0.0_dp, pi*REAL(nbidx(:), dp)/scgw_beta, dp)
 
   samp_tauf   = spir_tau_sampling_new(basis_f, ntauf, tauf, status)
   call sparseir_check(status, 'spir_tau_sampling_new (fermionic)')
@@ -276,6 +277,17 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   write(stdout, '(1x,a,i4)') 'Number of bosonic times:         ', ntaub
   write(stdout, '(1x,a,i4)') 'Number of fermionic frequencies: ', nwf
   write(stdout, '(1x,a,i4)') 'Number of bosonic frequencies:   ', nwb
+
+  write(stdout, '(/,1x,a)') 'Fermionic Matsubara frequencies i*omega_n = i*pi*n/beta (Ha):'
+  do iw=1, nwf
+    write(stdout, '(5x,a,i6,4x,a,f14.6)') 'n = ', nfidx(iw), 'omega_n = ', iwf(iw)%im
+  end do
+
+  write(stdout, '(/,1x,a)') 'Bosonic Matsubara frequencies i*nu_n = i*pi*n/beta (Ha):'
+  do iw=1, nwb
+    write(stdout, '(5x,a,i6,4x,a,f14.6)') 'n = ', nbidx(iw), 'nu_n    = ', iwb(iw)%im
+  end do
+  write(stdout, *)
 
   ! basis functions u_l evaluated on the various tau grids.
   ! NOTE: spir_funcs_batch_eval, unlike the spir_sampling_* fit/eval family,
@@ -298,7 +310,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   allocate(par(lf))
   call scgw_compute_parity(funcs_uf, par)
 
-  write(stdout, '(1x,a,f8.1,4x,a,i0,4x,a,i0)') 'IR: Lambda = ', scgw_beta*wmax, 'L_F = ', lf, 'L_B = ', lb
+  write(stdout, '(1x,a,f8.1,4x,a,i0,4x,a,i0)') 'IR: Lambda = ', scgw_beta * wmax, 'L_F = ', lf, 'L_B = ', lb
 
   call timer_scgw_setup%stop()
 
@@ -1179,7 +1191,7 @@ end subroutine scgw_screened_w_tau
 
 
 !=========================================================================
-! Sigma_c(tau_F) = - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq
+! Sigma_c(tau_F) = - sum_{PQ,rs} (pr|P) G_rs(tau) Wc_PQ(tau) (sq|Q)
 ! transformed to fermionic IR coefficients cs and back to i*w (sc_iw_new).
 ! Also evaluates the Galitskii-Migdal correlation energy
 !   Ec = - sum_l par(l) Tr[cs(:,:,l) cg(:,:,l)]
@@ -1366,12 +1378,11 @@ subroutine sir_fit_zd(sampling, values, coeffs)
   real(dp), allocatable    :: coeffs_chunk(:, :, :)
   !=====
 
+  call timer_scgw_sparseir%start()
   if( poorman%nproc == 1 ) then
     ! serial fast path: skip the chunk copy-in/copy-out machinery below
     dims(:) = [INT(SIZE(values, 1), C_INT), INT(SIZE(values, 2), C_INT), INT(SIZE(values, 3), C_INT)]
-    call timer_scgw_sparseir%start()
     status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, values, coeffs)
-    call timer_scgw_sparseir%stop()
     call sparseir_check(status, 'spir_sampling_fit_zd')
 
   else
@@ -1398,10 +1409,8 @@ subroutine sir_fit_zd(sampling, values, coeffs)
       values_chunk(:, :, :) = values(:, q_lo:q_hi, :)
 
       dims(:) = [INT(n2, C_INT), INT(nq_chunk, C_INT), INT(npts, C_INT)]
-      call timer_scgw_sparseir%start()
       status = spir_sampling_fit_zd(sampling, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, &
                                      values_chunk, coeffs_chunk)
-      call timer_scgw_sparseir%stop()
       call sparseir_check(status, 'spir_sampling_fit_zd')
 
       coeffs(:, q_lo:q_hi, :) = coeffs_chunk(:, :, :)
@@ -1410,6 +1419,7 @@ subroutine sir_fit_zd(sampling, values, coeffs)
 
     call poorman%sum(coeffs)
   end if
+  call timer_scgw_sparseir%stop()
 
 end subroutine sir_fit_zd
 

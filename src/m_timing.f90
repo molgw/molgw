@@ -611,7 +611,7 @@ subroutine output_timers()
   call timer_scgw_energy%print(2)
   call timer_scgw_sparseir%print(3)
   call timer_scgw_veff%print(3)
-  call timer_scgw_tau_from_coeffs%print(3)
+  call timer_scgw_tau_from_coeffs%print(2)
 
   ! CI
   call timer_full_ci%print(1)
