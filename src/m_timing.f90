@@ -147,6 +147,7 @@ module m_timing
   type(timer), target :: timer_scgw_inverse
   type(timer), target :: timer_scgw_veff
   type(timer), target :: timer_scgw_tau_from_coeffs
+  type(timer), target :: timer_scgw_data_transpose
 
   ! CI
   type(timer), target :: timer_full_ci
@@ -314,11 +315,12 @@ subroutine init_timers()
   call timer_scgw_screened_w%init('Screened interaction Wc')
   call timer_scgw_selfenergy%init('Self-energy Sigma_c')
   call timer_scgw_energy%init('Galitskii-Migdal energy')
-  call timer_scgw_sparseir%init('sparse-ir calls (all phases)')
-  call timer_scgw_dgemm%init('DGEMM/ZGEMM calls (all phases)')
-  call timer_scgw_inverse%init('Matrix inversion (all phases)')
-  call timer_scgw_veff%init('Effective potential veff (all phases)')
-  call timer_scgw_tau_from_coeffs%init('IR reconstruction (tau_from_coeffs)')
+  call timer_scgw_sparseir%init('sparse-ir calls')
+  call timer_scgw_dgemm%init('DGEMM/ZGEMM calls')
+  call timer_scgw_inverse%init('Matrix inversion')
+  call timer_scgw_veff%init('Effective potential veff')
+  call timer_scgw_tau_from_coeffs%init('IR reconstruction')
+  call timer_scgw_data_transpose%init('SCALAPACK transposition')
 
   ! CI
   call timer_full_ci%init('Full CI for few electrons')
@@ -577,11 +579,12 @@ subroutine output_timers()
   call timer_scgw_screened_w%print(2)
   call timer_scgw_selfenergy%print(2)
   call timer_scgw_energy%print(2)
-  call timer_scgw_sparseir%print(2)
-  call timer_scgw_dgemm%print(2)
-  call timer_scgw_inverse%print(2)
-  call timer_scgw_veff%print(2)
-  call timer_scgw_tau_from_coeffs%print(2)
+  call timer_scgw_sparseir%print(3)
+  call timer_scgw_dgemm%print(3)
+  call timer_scgw_inverse%print(3)
+  call timer_scgw_veff%print(3)
+  call timer_scgw_tau_from_coeffs%print(3)
+  call timer_scgw_data_transpose%print(3)
 
   ! CI
   call timer_full_ci%print(1)

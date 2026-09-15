@@ -806,9 +806,7 @@ end function scgw_trace_matmul
 !=========================================================================
 ! Set up cntxt_scgw: a 1 x world%nproc "column-only" BLACS process grid
 ! (block size 1, all world%nproc tasks, matching poorman's convention),
-! private to this module. When compiled without SCALAPACK, cntxt_scgw is
-! left as an unused placeholder value: nothing in this module actually
-! calls BLACS/PDTRAN in that case (see scgw_transpose_columns).
+! private to this module.
 !=========================================================================
 subroutine scgw_init_blacs_grid()
   !=====
@@ -874,12 +872,11 @@ end function scgw_indxl2g
 ! distributed the same way. array_in is the LOCAL slice
 ! array_in(n1,n2_local) of the GLOBAL (n1,n2) matrix, where n2_local is
 ! the number of columns this task owns out of the global n2
-! (n2_local = NUMROC(n2, 1, ipcol_scgw, 0, npcol_scgw)); array_out comes
-! back as the LOCAL slice array_out(n2,n1_local) of the GLOBAL (n2,n1)
-! transpose (n1_local = NUMROC(n1, 1, ipcol_scgw, 0, npcol_scgw), and it
-! is the caller's job to allocate array_in/array_out to those local sizes
-! using NUMROC the same way, exactly as for any other column-distributed
-! scGW array).
+! (n2_local = scgw_numroc(n2)); array_out comes back as the LOCAL slice
+! array_out(n2,n1_local) of the GLOBAL (n2,n1) transpose
+! (n1_local = scgw_numroc(n1)), and it is the caller's job to allocate
+! array_in/array_out to those local sizes using scgw_numroc the same way,
+! exactly as for any other column-distributed scGW array).
 !
 ! This hides the SCALAPACK bookkeeping (DESCINIT + PDTRAN) needed to move
 ! data between tasks -- unlike a poorman reduction, PDTRAN performs a
@@ -893,12 +890,12 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
   real(dp), intent(in), contiguous  :: array_in(:,  :)
   real(dp), intent(out), contiguous :: array_out(:, :)
   !=====
-  integer :: i2
 #if defined(HAVE_SCALAPACK)
   integer :: desc_in(NDEL), desc_out(NDEL), info
 #endif
   !=====
 
+  call timer_scgw_data_transpose%start()
   if( SIZE(array_in, 1) /= n1 .OR. SIZE(array_out, 1) /= n2 ) then
     call die('scgw_transpose_columns: n1/n2 inconsistent with the local array shapes')
   end if
@@ -910,12 +907,11 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
     call PDTRAN(n2, n1, 1.0_dp, array_in, 1, 1, desc_in, 0.0_dp, array_out, 1, 1, desc_out)
   else
 #endif
-    do i2=1, n2
-      array_out(i2, :) = array_in(:, i2)
-    end do
+    array_out(:, :) = TRANSPOSE(array_in(:, :))
 #if defined(HAVE_SCALAPACK)
   end if
 #endif
+  call timer_scgw_data_transpose%stop()
 
 end subroutine scgw_transpose_columns
 
@@ -1011,10 +1007,11 @@ end subroutine scgw_polarizability_tau
 
 
 !=========================================================================
-! Screened interaction Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), back to tau_F
-! Input: pi_iv_cmplx(naux, naux, nwb)
-! Output: wc_tf(naux, naux, ntauf)
-! TODO: SCALAPACK distribution of nwb
+! Screened interaction Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), back to tau_F.
+! Input: pi_iv_cmplx(naux, naux, nwb). Output: wc_tf(naux, naux, ntauf).
+! Both are full/replicated on every task, exactly as before. The
+! intermediate quantities (Wc(inu) itself and its IR coefficients),
+! however, are never materialized in full anywhere
 !=========================================================================
 subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   complex(dp), intent(in)  :: pi_iv_cmplx(:, :, :)
@@ -1023,29 +1020,38 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   real(dp), intent(out)    :: wc_tf(:, :, :)
   !=====
   integer                  :: naux, naux2, nwb, lb, ntauf
-  complex(dp), allocatable :: wc_iv_cmplx(:, :, :)
-  real(dp), allocatable    :: wc_coeffs(:, :, :)
+  integer                  :: nwb_local, naux2_local, lb_local
+  integer                  :: iaux, iwb, iwb_local, j, jglobal
   real(dp), allocatable    :: pi_iv(:, :), wc_iv(:, :)
   real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
-  integer                  :: iaux, iwb
-  integer(C_INT)           :: dims(3), status
+  real(dp), allocatable    :: wc_iv_nwb_local(:, :)       ! (naux2, nwb_local)
+  real(dp), allocatable    :: wc_iv_batch_local(:, :)     ! (nwb, naux2_local)
+  complex(dp), allocatable :: wc_iv_batch_local_z(:, :)   ! complex view for the fit call
+  real(dp), allocatable    :: wc_coeffs_batch_local(:, :) ! (lb, naux2_local)
+  real(dp), allocatable    :: wc_coeffs_lb_local(:, :)    ! (naux2, lb_local)
+  real(dp), allocatable    :: ub_tauf_local(:, :)         ! (ntauf, lb_local)
+  integer(C_INT)           :: dims2(2), status
+  logical, parameter       :: verbosity=.FALSE.
   !=====
 
   call timer_scgw_screened_w%start()
 
-  naux = SIZE(pi_iv_cmplx, DIM=1)
-  nwb  = SIZE(pi_iv_cmplx, DIM=3)
+  naux  = SIZE(pi_iv_cmplx, DIM=1)
+  nwb   = SIZE(pi_iv_cmplx, DIM=3)
   ntauf = SIZE(ub_tauf, DIM=1)
   lb    = SIZE(ub_tauf, DIM=2)
   naux2 = naux * naux
 
-  allocate(wc_iv_cmplx(naux, naux, nwb), wc_coeffs(naux, naux, lb))
   allocate(pi_iv(naux, naux), wc_iv(naux, naux))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
-  wc_iv_cmplx(:, :, :) = (0.0_dp, 0.0_dp)
-  do iwb=1, nwb
-    if( MODULO(iwb-1, poorman%nproc) /= poorman%rank ) cycle
+  !
+  ! 1. Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), distributed by nwb
+  !
+  nwb_local = scgw_numroc(nwb)
+  call clean_allocate('wc_iv_nwb_local', wc_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=verbosity)
+  do iwb_local=1, nwb_local
+    iwb = scgw_indxl2g(iwb_local)
 
     pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
     amat_aux(:, :) = -pi_iv(:, :)
@@ -1055,42 +1061,80 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
     call timer_tmp0%start()
     call invert(amat_aux, ainv_aux)
     call timer_tmp0%stop()
-    !wc_iv(:, :) = MATMUL(ainv_aux, pi_iv(:, :))
     call timer_tmp1%start()
     ! Transpose the first matrix, since it is symmetric anyway
-    call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, 0.0d0, wc_iv, naux)
+    call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, &
+               0.0d0, wc_iv_nwb_local(:, iwb_local), naux)
     call timer_tmp1%stop()
-
-    wc_iv_cmplx(:, :, iwb) = wc_iv(:, :)
   end do
-  call timer_tmp9%start()
-  call poorman%sum(wc_iv_cmplx)
-  call timer_tmp9%stop()
-
-  !call sir_fit_zd(samp_matsub, wc_iv_cmplx, wc_coeffs)
 
   !
-  ! sir_fit_zd content here
+  ! 2. Redistribute Wc(inu) from "distributed by nwb" to "distributed by
+  !    the (naux,naux) batch"
+  !
+  naux2_local = scgw_numroc(naux2)
+  call clean_allocate('wc_iv_batch_local', wc_iv_batch_local, nwb, MAX(naux2_local, 1), verbose=verbosity)
+  call scgw_transpose_columns(naux2, nwb, wc_iv_nwb_local, wc_iv_batch_local)
+  call clean_deallocate('wc_iv_nwb_local', wc_iv_nwb_local, verbose=verbosity)
+
+  !
+  ! 3. Fit: IR coefficients of Wc(tau_B), distributed by the batch
+  !    (each task fits only its own naux2_local columns; 
   !
   call timer_tmp2%start()
-  dims(:) = [INT(naux, C_INT), INT(naux, C_INT), INT(nwb, C_INT)]
-  status = spir_sampling_fit_zd(samp_matsub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 3_C_INT, dims, 2_C_INT, wc_iv_cmplx, wc_coeffs)
-  call sparseir_check(status, 'spir_sampling_fit_zd')
+  call clean_allocate('wc_iv_batch_local_z', wc_iv_batch_local_z, nwb, MAX(naux2_local, 1), verbose=verbosity)
+  wc_iv_batch_local_z(:, :) = wc_iv_batch_local(:, :)
+  call clean_deallocate('wc_iv_batch_local', wc_iv_batch_local, verbose=verbosity)
+
+  call clean_allocate('wc_coeffs_batch_local', wc_coeffs_batch_local, lb, MAX(naux2_local, 1), verbose=verbosity)
+  if( naux2_local > 0 ) then
+    dims2(:) = [INT(nwb, C_INT), INT(naux2_local, C_INT)]
+    ! spir_sampling_fit_zd arguments:
+    ! IR_ORDER_COLUMN_MAJOR, 2_C_INT, [nwb, naux2_local] 
+    !    describes the input data layout: fortran order, 2 dimensions, nwb x naux2_local
+    ! target_dim=0_C_INT tells spir to transform the 1st dimension (here contains the nwb frequencies)
+    status = spir_sampling_fit_zd(samp_matsub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 2_C_INT, dims2, 0_C_INT, &
+                                   wc_iv_batch_local_z, wc_coeffs_batch_local)
+    call sparseir_check(status, 'spir_sampling_fit_zd (batch-local)')
+  end if
+  call clean_deallocate('wc_iv_batch_local_z', wc_iv_batch_local_z, verbose=verbosity)
   call timer_tmp2%stop()
 
-  !call scgw_tau_from_coeffs(ub_tauf, wc_coeffs, wc_tf)
-  ! subroutine scgw_tau_from_coeffs(umat, coeffs, values)
+  !
+  ! 4. Redistribute the IR coefficients from "distributed by batch" to
+  !    "distributed by lb": every task ends up with the FULL naux*naux
+  !    batch for its own share of the lb IR coefficients.
+  !
+  lb_local = scgw_numroc(lb)
+  call clean_allocate('wc_coeffs_lb_local', wc_coeffs_lb_local, naux2, MAX(lb_local, 1), verbose=verbosity)
+  call scgw_transpose_columns(lb, naux2, wc_coeffs_batch_local, wc_coeffs_lb_local)
+  call clean_deallocate('wc_coeffs_batch_local', wc_coeffs_batch_local, verbose=verbosity)
 
   !
-  ! scgw_tau_from_coeffs content here
+  ! 5. Reconstruct wc_tf = sum_l wc_coeffs(:,l) x ub_tauf(:,l): a plain
+  !    linear sum over lb, so every task computes only its own partial sum
+  !    over its lb_local share (gathering the matching, cyclically
+  !    scattered columns of ub_tauf first) and a single poorman%sum gives
+  !    the exact, fully replicated total.
   !
   call timer_tmp3%start()
-  ! wc_tf = wc_coeffs * ub_tauf**T
-  call DGEMM('N', 'T', naux2, ntauf, lb, 1.0_dp, &
-             wc_coeffs, naux2, ub_tauf, ntauf, &
+  allocate(ub_tauf_local(ntauf, MAX(lb_local, 1)))
+  do j=1, lb_local
+    jglobal = scgw_indxl2g(j)
+    ub_tauf_local(:, j) = ub_tauf(:, jglobal)
+  end do
+
+  ! wc_tf (this task's partial sum) = wc_coeffs_lb_local * ub_tauf_local**T
+  call DGEMM('N', 'T', naux2, ntauf, lb_local, 1.0_dp, &
+             wc_coeffs_lb_local, naux2, ub_tauf_local, ntauf, &
              0.0_dp, wc_tf, naux2)
-  call sparseir_check(status, 'spir_funcs_batch_eval')
   call timer_tmp3%stop()
+
+  call clean_deallocate('wc_coeffs_lb_local', wc_coeffs_lb_local, verbose=verbosity)
+
+  call timer_tmp9%start()
+  call world%sum(wc_tf)
+  call timer_tmp9%stop()
 
   call timer_scgw_screened_w%stop()
 
