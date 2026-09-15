@@ -57,7 +57,7 @@ module m_scgw
   use m_memory, only: clean_allocate, clean_deallocate
   use m_mpi, only: world, poorman, is_iomaster
   use m_inputparam, only: nspin, has_auxil_basis, scf, mpi_poorman_, print_density_matrix_, spin_fact, &
-                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, scgw_s_tol
+                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol
   use m_linear_algebra, only: invert
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
@@ -434,7 +434,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
       'scGW it=', iscf, 'E=', e_tot, 'Ec=', ec, 'mu=', mu, '|dSigma|=', ds, 'IR-decay=', decay
 
-    if( ABS(e_tot - e_old) < scgw_e_tol .AND. ds < scgw_s_tol ) then
+    if( ABS(e_tot - e_old) < scgw_e_tol ) then
       converged = .TRUE.
       write(stdout, '(1x,a,/)') 'scGW cycle converged.'
       exit
@@ -910,9 +910,6 @@ subroutine scgw_tau_from_coeffs(umat, coeffs, values)
 
   call timer_scgw_tau_from_coeffs%start()
   ! values_flat(n2*n2,npts) = coeffs_flat(n2*n2,lsize) @ umat(npts,lsize)**T
-  ! (coeffs and values are passed whole: contiguous (n2,n2,npts)-shaped
-  ! arrays reinterpreted in place as their (n2*n2,npts) matrix view, with no
-  ! copy, the same convention already used for eri3moP in scgw_polarizability_tau)
   call DGEMM('N', 'T', n2*n2, npts, lsize, 1.0_dp, &
              coeffs, n2*n2, umat, npts, &
              0.0_dp, values, n2*n2)
@@ -922,25 +919,7 @@ end subroutine scgw_tau_from_coeffs
 
 
 !=========================================================================
-! Pi_PQ(tau) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
-! (spin-summed RPA bubble), transformed all the way to Pi(inu). Every
-! intermediate (pi_tau and its IR coefficients, and Pi(inu) itself before
-! its final redistribution) is memory-distributed over cntxt_scgw, mirroring
-! scgw_screened_w_tau's own structure -- no array here is ever full-sized on
-! any one rank:
-!   1. the physics DGEMM loop is itself distributed by ntaub (cntxt_scgw's
-!      cyclic, block-size-1 distribution: no poorman reduction needed, every
-!      tau point is computed by exactly one rank)
-!   2. transpose to "distributed by the (naux,naux) batch"
-!   3/4. spir_sampling_fit_dd then spir_sampling_eval_dz are called directly
-!      (raw C API, injected here rather than via the sir_fit_dd/sir_eval_dz
-!      wrappers) on that batch-local slice -- eval_dz still has to produce
-!      complex output (the C API has no real-valued Matsubara evaluation,
-!      see plan_scgw.md item 41), but only for naux2_local columns, and its
-!      real part is taken immediately, so no complex array is ever more than
-!      a short-lived, batch-sized temporary
-!   5. transpose back to "distributed by nwb" -- the shape scgw_screened_w_tau
-!      (and this routine's own caller) expects pi_iv in.
+! Pi_PQ(tau) = -2 sum_{pqrs} (pq|P) G_qr(tau) G_sp(beta-tau) (rs|Q)
 !=========================================================================
 subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv)
   real(dp), intent(in)     :: eri3moP(:, :, :)
@@ -1078,12 +1057,8 @@ end subroutine scgw_polarizability_tau
 
 !=========================================================================
 ! Screened interaction Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), back to tau_F.
-! Input: pi_iv(naux, naux, nwb_local), memory-distributed by nwb over
-! cntxt_scgw (see scgw_polarizability_tau)
-! Output: wc_tf(naux, naux, ntauf_local), memory-distributed by ntauf the
-! same way (both distributions use cntxt_scgw's own cyclic scheme, so the
-! two never need to agree on which points are "local" -- each stays
-! distributed by its own axis throughout).
+! Input: pi_iv(naux, naux, nwb_local), memory-distributed by nwb
+! Output: wc_tf(naux, naux, ntauf_local), memory-distributed by ntauf
 !=========================================================================
 subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
   real(dp), intent(in)     :: pi_iv(:, :, :) ! naux x naux x nwb_local
@@ -1172,12 +1147,7 @@ subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
   call timer_scgw_wc_sparseir%stop()
 
   !
-  ! 4. Reconstruct Wc(tau_F), still distributed by the batch (each task
-  !    reconstructs only its own naux2_local columns): wc_coeffs_batch_local
-  !    already carries the FULL lb axis for those columns (from the fit in
-  !    step 3), so this is a plain local matrix product against the small,
-  !    fully-replicated ub_tauf(ntauf,lb) -- no redistribution by lb and no
-  !    cross-rank reduction is needed at all.
+  ! 4. Reconstruct Wc(tau_F), still distributed by the batch 
   !
   call timer_scgw_wc_linalg%start()
   call clean_allocate('wc_tf_batch_local', wc_tf_batch_local, ntauf, MAX(naux2_local, 1), verbose=scgw_verbosity)
@@ -1213,8 +1183,6 @@ end subroutine scgw_screened_w_tau
 ! transformed to fermionic IR coefficients cs and back to i*w (sc_iw_new).
 ! Also evaluates the Galitskii-Migdal correlation energy
 !   Ec = - sum_l par(l) Tr[cs(:,:,l) cg(:,:,l)]
-! since it only needs cs and gtf's own IR coefficients cg, both of which
-! are purely internal (never needed outside this routine): sc_t, cs and cg.
 !=========================================================================
 subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec)
   real(dp), intent(in)     :: eri3moP(:, :, :)
@@ -1304,28 +1272,6 @@ end subroutine scgw_selfenergy_tau
 
 !=========================================================================
 ! Thin wrappers around the m_sparse_ir_tools C-API bindings.
-!
-! The spir_sampling_* fit/eval family (used by sir_fit_dd, sir_fit_zd,
-! sir_eval_dz below) manipulate 3-index arrays (n2, n2, l|tau|iw), always
-! stored with the sampling/IR-coefficient axis LAST (target_dim=ndim-1),
-! matching this module's (n2,n2,npts) convention directly -- the library
-! documents target_dim=0 and target_dim=ndim-1 as equally supported
-! (avoiding large temporary allocations either way), and this was verified
-! against a delta-coefficient probe.
-!
-! spir_funcs_batch_eval (used by sir_eval_u) is DIFFERENT: verified against
-! a repeated-point probe, its COLUMN_MAJOR output is (point, func), i.e. the
-! sampling-point axis comes first and the basis-function index second, and
-! this is NOT reconfigurable via target_dim (that parameter does not apply
-! to this function) -- hence umat keeps the (point,func) layout wherever it
-! appears (sir_eval_u itself, and as the first argument of
-! scgw_tau_from_coeffs).
-!
-! All array dummies are declared CONTIGUOUS: they are handed straight to
-! BIND(C) interfaces (spir_funcs_batch_eval, spir_sampling_*) that expect
-! plain contiguous storage, and every actual argument at every call site is
-! either a whole allocatable array or a section with a fixed trailing
-! index -- both always simply contiguous in Fortran.
 !=========================================================================
 subroutine sir_eval_u(funcs, xpts, umat)
   type(C_PTR), intent(in)           :: funcs

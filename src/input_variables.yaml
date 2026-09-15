@@ -1346,17 +1346,6 @@ scgw_mixing:
     Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW)
     calculation.
 
-scgw_s_tol:
-  family: post
-  datatype: real
-  mandatory: 'no'
-  experimental: 'yes'
-  default: 1.0e-6
-  comment: Sets the self-energy convergence criterion (maximum absolute change of Sigma_c
-    on the Matsubara grid) of the self-consistent GW (scGW) cycle. Should be kept at least
-    about 10 times larger than scgw_ir_eps, since the self-energy residual bottoms out at
-    the IR/sparse-sampling accuracy.
-
 scgw_wmax_fact:
   family: post
   datatype: real

@@ -12,7 +12,6 @@
  postscf='SCGW'
  mpi_poorman='yes'
  scgw_e_tol=1.0e-8
- scgw_s_tol=1.0e-5
 
  natom=1
 /
