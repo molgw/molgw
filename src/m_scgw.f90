@@ -632,6 +632,8 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
   allocate(g0(nstate), mmat(nstate, nstate), g0m(nstate, nstate))
   allocate(amat(nstate, nstate), ainv(nstate, nstate), rhs(nstate, nstate))
 
+  call timer_scgw_dyson_linalg%start()
+
   ! poorman MPI: the Matsubara frequencies are fully independent, so
   ! round-robin them over poorman%nproc tasks (zero dg_iw everywhere first,
   ! since a rank may own none of the frequencies when nwf < poorman%nproc)
@@ -656,21 +658,20 @@ subroutine scgw_solve_dyson_at_mu(mu_try, eps, iwf, df, sc_iw, dg_iw)
     do ip=1, nstate
       amat(ip, ip) = amat(ip, ip) + (1.0_dp, 0.0_dp)
     end do
-    call timer_scgw_inverse%start()
     call invert(amat, ainv)
-    call timer_scgw_inverse%stop()
     do iq=1, nstate
       rhs(:, iq) = g0m(:, iq)*g0(iq)
     end do
     !dg_iw(:, :, iw) = MATMUL(ainv, rhs)
-    call timer_scgw_dgemm%start()
     call ZGEMM('N', 'N', nstate, nstate, nstate, (1.0d0, 0.0d0), &
                ainv, nstate, rhs, nstate, (0.0d0, 0.0d0), amat, nstate)
-    call timer_scgw_dgemm%stop()
     dg_iw(:, :, iw) = amat
   end do
+  call timer_scgw_dyson_linalg%stop()
 
+  call timer_scgw_dyson_reduction%start()
   call poorman%sum(dg_iw)
+  call timer_scgw_dyson_reduction%stop()
 
 end subroutine scgw_solve_dyson_at_mu
 
@@ -868,7 +869,6 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
 #endif
   !=====
 
-  call timer_scgw_data_transpose%start()
   if( SIZE(array_in, 1) /= n1 .OR. SIZE(array_out, 1) /= n2 ) then
     call die('scgw_transpose_columns: n1/n2 inconsistent with the local array shapes')
   end if
@@ -884,7 +884,6 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
 #if defined(HAVE_SCALAPACK)
   end if
 #endif
-  call timer_scgw_data_transpose%stop()
 
 end subroutine scgw_transpose_columns
 
@@ -952,7 +951,7 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
   type(C_PTR), intent(in)  :: samp_matsub
   real(dp), intent(out)    :: pi_iv(:, :, :) ! naux x naux x nwb_local (local share, cntxt_scgw)
   !=====
-  integer                  :: naux, naux2, nstate, ntaub, lb, nwb
+  integer                  :: naux, naux2, nstate, nstate2, ntaub, lb, nwb
   integer                  :: ntaub_local, naux2_local, nwb_local
   integer                  :: itau, itau_local, iaux
   integer(C_INT)           :: status, dims2(2)
@@ -972,6 +971,7 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
   naux   = SIZE(eri3moP, 3)
   naux2  = naux * naux
   ntaub  = SIZE(gtb, 3)
+  nstate2 = nstate * nstate
 
   status = spir_basis_get_size(basis_b, lb)
   call sparseir_check(status, 'spir_basis_get_size (bosonic)')
@@ -983,17 +983,17 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
   nwb_local   = scgw_numroc(nwb)
 
   allocate(dmat(nstate, nstate), emat(nstate, nstate))
-  allocate(e_all(naux, nstate*nstate))
+  allocate(e_all(naux, nstate2))
 
   !
   ! 1. Pi(tau_B) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs,
   !    distributed by ntaub
   !
+  call timer_scgw_pol_dgemm%start()
   call clean_allocate('pi_tau_ntaub_local', pi_tau_ntaub_local, naux2, MAX(ntaub_local, 1), verbose=scgw_verbosity)
   do itau_local=1, ntaub_local
     itau = scgw_indxl2g(itau_local)
     do iaux=1, naux
-      call timer_scgw_dgemm%start()
       ! dmat(p,r) = sum_q eri3moP(p,q,iaux) gtb(q,r,itau)
       call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
                  eri3moP(:, :, iaux), nstate, gtb(:, :, itau), nstate, &
@@ -1002,36 +1002,36 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
       call DGEMM('T', 'T', nstate, nstate, nstate, 1.0_dp, &
                  dmat, nstate, gtbr(:, :, itau), nstate, &
                  0.0_dp, emat, nstate)
-      call timer_scgw_dgemm%stop()
-      e_all(iaux, :) = RESHAPE(emat, [nstate*nstate])
+      e_all(iaux, :) = RESHAPE(emat, [nstate2])
     end do
     ! pi_tau(P,Q,itau) = -2 sum_pq e_all(P,pq) eri3moP(pq,Q) = -2 e_all @ eri3moP
-    call timer_scgw_dgemm%start()
-    call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
-               e_all, naux, eri3moP(:, :, :), nstate*nstate, &
+    call DGEMM('N', 'N', naux, naux, nstate2, -2.0_dp, &
+               e_all, naux, eri3moP(:, :, :), nstate2, &
                0.0_dp, pi_tau_ntaub_local(:, itau_local), naux)
-    call timer_scgw_dgemm%stop()
   end do
+  call timer_scgw_pol_dgemm%stop()
 
   !
   ! 2. Redistribute from "distributed by ntaub" to "distributed by the
   !    (naux,naux) batch"
   !
   call clean_allocate('pi_tau_batch_local', pi_tau_batch_local, ntaub, MAX(naux2_local, 1), verbose=scgw_verbosity)
+  call timer_scgw_pol_transpose%start()
   call scgw_transpose_columns(naux2, ntaub, pi_tau_ntaub_local, pi_tau_batch_local)
+  call timer_scgw_pol_transpose%stop()
   call clean_deallocate('pi_tau_ntaub_local', pi_tau_ntaub_local, verbose=scgw_verbosity)
 
   !
   ! 3. Fit: IR coefficients of pi_tau, distributed by the batch (each task
   !    fits only its own naux2_local columns)
   !
+  call timer_scgw_pol_sparseir%start()
+
   call clean_allocate('pi_coeffs_batch_local', pi_coeffs_batch_local, lb, MAX(naux2_local, 1), verbose=scgw_verbosity)
   if( naux2_local > 0 ) then
     dims2(:) = [INT(ntaub, C_INT), INT(naux2_local, C_INT)]
-    call timer_scgw_sparseir%start()
     status = spir_sampling_fit_dd(samp_taub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 2_C_INT, dims2, 0_C_INT, &
                                    pi_tau_batch_local, pi_coeffs_batch_local)
-    call timer_scgw_sparseir%stop()
     call sparseir_check(status, 'spir_sampling_fit_dd (batch-local)')
   end if
   call clean_deallocate('pi_tau_batch_local', pi_tau_batch_local, verbose=scgw_verbosity)
@@ -1046,10 +1046,8 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
   call clean_allocate('pi_iv_batch_local_z', pi_iv_batch_local_z, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
   if( naux2_local > 0 ) then
     dims2(:) = [INT(lb, C_INT), INT(naux2_local, C_INT)]
-    call timer_scgw_sparseir%start()
     status = spir_sampling_eval_dz(samp_matsub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 2_C_INT, dims2, 0_C_INT, &
                                     pi_coeffs_batch_local, pi_iv_batch_local_z)
-    call timer_scgw_sparseir%stop()
     call sparseir_check(status, 'spir_sampling_eval_dz (batch-local)')
   end if
   call clean_deallocate('pi_coeffs_batch_local', pi_coeffs_batch_local, verbose=scgw_verbosity)
@@ -1058,12 +1056,15 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
   pi_iv_batch_local(:, :) = pi_iv_batch_local_z(:, :)%re
   call clean_deallocate('pi_iv_batch_local_z', pi_iv_batch_local_z, verbose=scgw_verbosity)
 
+  call timer_scgw_pol_sparseir%stop()
   !
   ! 5. Redistribute from "distributed by the batch" back to "distributed by
   !    nwb" -- the shape pi_iv is expected in by every caller.
   !
   call clean_allocate('pi_iv_nwb_local', pi_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=scgw_verbosity)
+  call timer_scgw_pol_transpose%start()
   call scgw_transpose_columns(nwb, naux2, pi_iv_batch_local, pi_iv_nwb_local)
+  call timer_scgw_pol_transpose%stop()
   call clean_deallocate('pi_iv_batch_local', pi_iv_batch_local, verbose=scgw_verbosity)
 
   pi_iv(:, :, :) = RESHAPE(pi_iv_nwb_local, SHAPE(pi_iv))
@@ -1123,20 +1124,18 @@ subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
   nwb_local = scgw_numroc(nwb)
   call clean_allocate('wc_iv_nwb_local', wc_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=scgw_verbosity)
 
+  call timer_scgw_wc_linalg%start()
   do iwb_local=1, nwb_local
     amat_aux(:, :) = -pi_iv(:, :, iwb_local)
     do iaux=1, naux
       amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
     end do
-    call timer_tmp0%start()
     call invert(amat_aux, ainv_aux)
-    call timer_tmp0%stop()
-    call timer_tmp1%start()
     ! Transpose the first matrix, since it is symmetric anyway
     call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv(:, :, iwb_local), naux, &
                0.0d0, wc_iv_nwb_local(:, iwb_local), naux)
-    call timer_tmp1%stop()
   end do
+  call timer_scgw_wc_linalg%stop()
 
   !
   ! 2. Redistribute Wc(inu) from "distributed by nwb" to "distributed by
@@ -1144,14 +1143,16 @@ subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
   !
   naux2_local = scgw_numroc(naux2)
   call clean_allocate('wc_iv_batch_local', wc_iv_batch_local, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
+  call timer_scgw_wc_transpose%start()
   call scgw_transpose_columns(naux2, nwb, wc_iv_nwb_local, wc_iv_batch_local)
+  call timer_scgw_wc_transpose%stop()
   call clean_deallocate('wc_iv_nwb_local', wc_iv_nwb_local, verbose=scgw_verbosity)
 
   !
   ! 3. Fit: IR coefficients of Wc(tau_B), distributed by the batch
   !    (each task fits only its own naux2_local columns; 
   !
-  call timer_tmp2%start()
+  call timer_scgw_wc_sparseir%start()
   call clean_allocate('wc_iv_batch_local_z', wc_iv_batch_local_z, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
   wc_iv_batch_local_z(:, :) = wc_iv_batch_local(:, :)
   call clean_deallocate('wc_iv_batch_local', wc_iv_batch_local, verbose=scgw_verbosity)
@@ -1168,20 +1169,23 @@ subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
     call sparseir_check(status, 'spir_sampling_fit_zd (batch-local)')
   end if
   call clean_deallocate('wc_iv_batch_local_z', wc_iv_batch_local_z, verbose=scgw_verbosity)
-  call timer_tmp2%stop()
+  call timer_scgw_wc_sparseir%stop()
 
   !
   ! 4. Redistribute the IR coefficients from "distributed by batch" to "distributed by lb"
   !
   lb_local = scgw_numroc(lb)
   call clean_allocate('wc_coeffs_lb_local', wc_coeffs_lb_local, naux2, MAX(lb_local, 1), verbose=scgw_verbosity)
+  call timer_scgw_wc_transpose%start()
   call scgw_transpose_columns(lb, naux2, wc_coeffs_batch_local, wc_coeffs_lb_local)
+  call timer_scgw_wc_transpose%stop()
   call clean_deallocate('wc_coeffs_batch_local', wc_coeffs_batch_local, verbose=scgw_verbosity)
 
   !
   ! 5. Reconstruct wc_tf = sum_l wc_coeffs(:,l) x ub_tauf(:,l)
   !
-  call timer_tmp3%start()
+  call timer_scgw_wc_linalg%start()
+
   allocate(ub_tauf_local(ntauf, MAX(lb_local, 1)))
   do j=1, lb_local
     jglobal = scgw_indxl2g(j)
@@ -1192,13 +1196,14 @@ subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
   call DGEMM('N', 'T', naux2, ntauf, lb_local, 1.0_dp, &
              wc_coeffs_lb_local, naux2, ub_tauf_local, ntauf, &
              0.0_dp, wc_tf, naux2)
-  call timer_tmp3%stop()
+
+  call timer_scgw_wc_linalg%stop()
 
   call clean_deallocate('wc_coeffs_lb_local', wc_coeffs_lb_local, verbose=scgw_verbosity)
 
-  call timer_tmp9%start()
+  call timer_scgw_wc_allreduce%start()
   call world%sum(wc_tf)
-  call timer_tmp9%stop()
+  call timer_scgw_wc_allreduce%stop()
 
   call timer_scgw_screened_w%stop()
 
@@ -1246,6 +1251,7 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
   ! over poorman%nproc tasks (zero sc_t everywhere first, since a rank may
   ! own none of the tau points when ntauf < poorman%nproc) and combine with
   ! a single reduction after the loop.
+  sc_t(:, :, :) = 0.0_dp
 
   do itau=1, ntauf
     if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
