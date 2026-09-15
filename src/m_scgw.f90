@@ -136,7 +136,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: cf(:, :, :), dgam(:, :)
   real(dp), allocatable    :: gtf(:, :, :), gtb(:, :, :), gtbr(:, :, :)
   real(dp), allocatable    :: ghf_tauf(:, :), ghf_taub(:, :), ghf_taubr(:, :)
-  complex(dp), allocatable :: pi_iv_cmplx(:, :, :)
+  real(dp), allocatable    :: pi_iv(:, :, :)
   real(dp), allocatable    :: wc_tf(:, :, :)
   real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
   !=====
@@ -320,8 +320,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW G(tau_F)', gtf, nstate, nstate, ntauf)
   call clean_allocate('scGW G(tau_B)', gtb, nstate, nstate, ntaub)
   call clean_allocate('scGW G(beta-tau_B)', gtbr, nstate, nstate, ntaub)
-  call clean_allocate('scGW Pi(inu)', pi_iv_cmplx, naux, naux, nwb)
-  call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)
+  call clean_allocate('scGW Pi(inu)', pi_iv, naux, naux, MAX(scgw_numroc(nwb), 1))  ! distributed
+  call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)                        ! not distributed
 
 
   df(:, :)    = 0.0_dp
@@ -400,14 +400,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     !
     ! Polarizability Pi(tau_B), transform to bosonic i*nu
     !
-    call scgw_polarizability_tau(eri_3center_mo_t(:, :, :, 1), gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv_cmplx)
+    call scgw_polarizability_tau(eri_3center_mo_t(:, :, :, 1), gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv)
 
     !
     ! Screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
     ! SCALAPACK distribution of nwb (inside)
     !
 
-    call scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
+    call scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
 
 
     !
@@ -464,7 +464,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_deallocate('scGW G(tau_F)', gtf)
   call clean_deallocate('scGW G(tau_B)', gtb)
   call clean_deallocate('scGW G(beta-tau_B)', gtbr)
-  call clean_deallocate('scGW Pi(inu)', pi_iv_cmplx)
+  call clean_deallocate('scGW Pi(inu)', pi_iv)
   call clean_deallocate('scGW Wc(tau_F)', wc_tf)
 
   call spir_funcs_release(funcs_uf)
@@ -924,49 +924,74 @@ end subroutine scgw_tau_from_coeffs
 
 !=========================================================================
 ! Pi_PQ(tau) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
-! (spin-summed RPA bubble), transformed all the way to Pi(inu). pi_tau and
-! its IR coefficients pi_coeffs are purely internal: the caller only ever
-! sees pi_iv_cmplx, exactly as for scgw_screened_w_tau.
+! (spin-summed RPA bubble), transformed all the way to Pi(inu). Every
+! intermediate (pi_tau and its IR coefficients, and Pi(inu) itself before
+! its final redistribution) is memory-distributed over cntxt_scgw, mirroring
+! scgw_screened_w_tau's own structure -- no array here is ever full-sized on
+! any one rank:
+!   1. the physics DGEMM loop is itself distributed by ntaub (cntxt_scgw's
+!      cyclic, block-size-1 distribution: no poorman reduction needed, every
+!      tau point is computed by exactly one rank)
+!   2. transpose to "distributed by the (naux,naux) batch"
+!   3/4. spir_sampling_fit_dd then spir_sampling_eval_dz are called directly
+!      (raw C API, injected here rather than via the sir_fit_dd/sir_eval_dz
+!      wrappers) on that batch-local slice -- eval_dz still has to produce
+!      complex output (the C API has no real-valued Matsubara evaluation,
+!      see plan_scgw.md item 41), but only for naux2_local columns, and its
+!      real part is taken immediately, so no complex array is ever more than
+!      a short-lived, batch-sized temporary
+!   5. transpose back to "distributed by nwb" -- the shape scgw_screened_w_tau
+!      (and this routine's own caller) expects pi_iv in.
 !=========================================================================
-subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv_cmplx)
+subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv)
   real(dp), intent(in)     :: eri3moP(:, :, :)
   real(dp), intent(in)     :: gtb(:, :, :)
   real(dp), intent(in)     :: gtbr(:, :, :)
   type(C_PTR), intent(in)  :: basis_b
   type(C_PTR), intent(in)  :: samp_taub
   type(C_PTR), intent(in)  :: samp_matsub
-  complex(dp), intent(out) :: pi_iv_cmplx(:, :, :)
+  real(dp), intent(out)    :: pi_iv(:, :, :) ! naux x naux x nwb_local (local share, cntxt_scgw)
   !=====
-  integer                  :: naux, nstate, ntaub, lb
-  integer(C_INT)           :: status
+  integer                  :: naux, naux2, nstate, ntaub, lb, nwb
+  integer                  :: ntaub_local, naux2_local, nwb_local
+  integer                  :: itau, itau_local, iaux
+  integer(C_INT)           :: status, dims2(2)
   real(dp), allocatable    :: dmat(:, :), emat(:, :)
   real(dp), allocatable    :: e_all(:, :)
-  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :)
-  integer                  :: itau, iaux
+  real(dp), allocatable    :: pi_tau_ntaub_local(:, :)    ! (naux2, ntaub_local)
+  real(dp), allocatable    :: pi_tau_batch_local(:, :)    ! (ntaub, naux2_local)
+  real(dp), allocatable    :: pi_coeffs_batch_local(:, :) ! (lb, naux2_local)
+  complex(dp), allocatable :: pi_iv_batch_local_z(:, :)   ! (nwb, naux2_local), complex view for eval_dz
+  real(dp), allocatable    :: pi_iv_batch_local(:, :)     ! (nwb, naux2_local)
+  real(dp), allocatable    :: pi_iv_nwb_local(:, :)       ! (naux2, nwb_local)
   !=====
 
   call timer_scgw_polarizability%start()
 
   nstate = SIZE(gtb, 1)
   naux   = SIZE(eri3moP, 3)
+  naux2  = naux * naux
   ntaub  = SIZE(gtb, 3)
 
   status = spir_basis_get_size(basis_b, lb)
   call sparseir_check(status, 'spir_basis_get_size (bosonic)')
+  status = spir_sampling_get_npoints(samp_matsub, nwb)
+  call sparseir_check(status, 'spir_sampling_get_npoints (bosonic)')
+
+  ntaub_local = scgw_numroc(ntaub)
+  naux2_local = scgw_numroc(naux2)
+  nwb_local   = scgw_numroc(nwb)
 
   allocate(dmat(nstate, nstate), emat(nstate, nstate))
   allocate(e_all(naux, nstate*nstate))
-  call clean_allocate('pi_tau', pi_tau, naux, naux, ntaub, verbose=scgw_verbosity)
-  call clean_allocate('pi_coeffs', pi_coeffs, naux, naux, lb, verbose=scgw_verbosity)
 
-  ! poorman MPI: the tau points are fully independent, so round-robin them
-  ! over poorman%nproc tasks (zero pi_tau everywhere first, since a rank may
-  ! own none of the tau points when ntaub < poorman%nproc) and combine with
-  ! a single reduction after the loop.
-  pi_tau(:, :, :) = 0.0_dp
-
-  do itau=1, ntaub
-    if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle
+  !
+  ! 1. Pi(tau_B) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs,
+  !    distributed by ntaub
+  !
+  call clean_allocate('pi_tau_ntaub_local', pi_tau_ntaub_local, naux2, MAX(ntaub_local, 1), verbose=scgw_verbosity)
+  do itau_local=1, ntaub_local
+    itau = scgw_indxl2g(itau_local)
     do iaux=1, naux
       call timer_scgw_dgemm%start()
       ! dmat(p,r) = sum_q eri3moP(p,q,iaux) gtb(q,r,itau)
@@ -984,17 +1009,66 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_
     call timer_scgw_dgemm%start()
     call DGEMM('N', 'N', naux, naux, nstate*nstate, -2.0_dp, &
                e_all, naux, eri3moP(:, :, :), nstate*nstate, &
-               0.0_dp, pi_tau(:, :, itau), naux)
+               0.0_dp, pi_tau_ntaub_local(:, itau_local), naux)
     call timer_scgw_dgemm%stop()
   end do
 
-  call poorman%sum(pi_tau)
+  !
+  ! 2. Redistribute from "distributed by ntaub" to "distributed by the
+  !    (naux,naux) batch"
+  !
+  call clean_allocate('pi_tau_batch_local', pi_tau_batch_local, ntaub, MAX(naux2_local, 1), verbose=scgw_verbosity)
+  call scgw_transpose_columns(naux2, ntaub, pi_tau_ntaub_local, pi_tau_batch_local)
+  call clean_deallocate('pi_tau_ntaub_local', pi_tau_ntaub_local, verbose=scgw_verbosity)
 
-  call sir_fit_dd(samp_taub, pi_tau, pi_coeffs)
-  call sir_eval_dz(samp_matsub, pi_coeffs, pi_iv_cmplx)
+  !
+  ! 3. Fit: IR coefficients of pi_tau, distributed by the batch (each task
+  !    fits only its own naux2_local columns)
+  !
+  call clean_allocate('pi_coeffs_batch_local', pi_coeffs_batch_local, lb, MAX(naux2_local, 1), verbose=scgw_verbosity)
+  if( naux2_local > 0 ) then
+    dims2(:) = [INT(ntaub, C_INT), INT(naux2_local, C_INT)]
+    call timer_scgw_sparseir%start()
+    status = spir_sampling_fit_dd(samp_taub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 2_C_INT, dims2, 0_C_INT, &
+                                   pi_tau_batch_local, pi_coeffs_batch_local)
+    call timer_scgw_sparseir%stop()
+    call sparseir_check(status, 'spir_sampling_fit_dd (batch-local)')
+  end if
+  call clean_deallocate('pi_tau_batch_local', pi_tau_batch_local, verbose=scgw_verbosity)
 
-  call clean_deallocate('pi_tau', pi_tau, verbose=scgw_verbosity)
-  call clean_deallocate('pi_coeffs', pi_coeffs, verbose=scgw_verbosity)
+  !
+  ! 4. Eval: Pi(i*nu), still distributed by the batch (each task evaluates
+  !    only its own naux2_local columns, at every nwb point) -- the eval_dz
+  !    output must be complex (Matsubara evaluation, see plan_scgw.md item
+  !    41), so pi_iv_batch_local_z is a short-lived, batch-sized temporary:
+  !    its real part is taken right away into pi_iv_batch_local.
+  !
+  call clean_allocate('pi_iv_batch_local_z', pi_iv_batch_local_z, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
+  if( naux2_local > 0 ) then
+    dims2(:) = [INT(lb, C_INT), INT(naux2_local, C_INT)]
+    call timer_scgw_sparseir%start()
+    status = spir_sampling_eval_dz(samp_matsub, C_NULL_PTR, IR_ORDER_COLUMN_MAJOR, 2_C_INT, dims2, 0_C_INT, &
+                                    pi_coeffs_batch_local, pi_iv_batch_local_z)
+    call timer_scgw_sparseir%stop()
+    call sparseir_check(status, 'spir_sampling_eval_dz (batch-local)')
+  end if
+  call clean_deallocate('pi_coeffs_batch_local', pi_coeffs_batch_local, verbose=scgw_verbosity)
+
+  call clean_allocate('pi_iv_batch_local', pi_iv_batch_local, nwb, MAX(naux2_local, 1), verbose=scgw_verbosity)
+  pi_iv_batch_local(:, :) = pi_iv_batch_local_z(:, :)%re
+  call clean_deallocate('pi_iv_batch_local_z', pi_iv_batch_local_z, verbose=scgw_verbosity)
+
+  !
+  ! 5. Redistribute from "distributed by the batch" back to "distributed by
+  !    nwb" -- the shape pi_iv is expected in by every caller.
+  !
+  call clean_allocate('pi_iv_nwb_local', pi_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=scgw_verbosity)
+  call scgw_transpose_columns(nwb, naux2, pi_iv_batch_local, pi_iv_nwb_local)
+  call clean_deallocate('pi_iv_batch_local', pi_iv_batch_local, verbose=scgw_verbosity)
+
+  pi_iv(:, :, :) = RESHAPE(pi_iv_nwb_local, SHAPE(pi_iv))
+
+  call clean_deallocate('pi_iv_nwb_local', pi_iv_nwb_local, verbose=scgw_verbosity)
 
   call timer_scgw_polarizability%stop()
 
@@ -1003,21 +1077,23 @@ end subroutine scgw_polarizability_tau
 
 !=========================================================================
 ! Screened interaction Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), back to tau_F.
-! Input: pi_iv_cmplx(naux, naux, nwb). Output: wc_tf(naux, naux, ntauf).
-! Both are full/replicated on every task, exactly as before. The
-! intermediate quantities (Wc(inu) itself and its IR coefficients),
-! however, are never materialized in full anywhere
+! Input: pi_iv(naux, naux, nwb_local), memory-distributed by nwb over
+! cntxt_scgw (see scgw_polarizability_tau) -- indexed by LOCAL index only,
+! never a global one. Output: wc_tf(naux, naux, ntauf), full/replicated on
+! every task, exactly as before. The intermediate quantities (Wc(inu)
+! itself and its IR coefficients), however, are never materialized in full
+! anywhere.
 !=========================================================================
-subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
-  complex(dp), intent(in)  :: pi_iv_cmplx(:, :, :) ! naux x naux x nwb
+subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
+  real(dp), intent(in)     :: pi_iv(:, :, :) ! naux x naux x nwb_local
   type(C_PTR), intent(in)  :: samp_matsub
   real(dp), intent(in)     :: ub_tauf(:, :)        ! ntauf x lb
   real(dp), intent(out)    :: wc_tf(:, :, :)       ! naux x naux x ntauf
   !=====
   integer                  :: naux, naux2, nwb, lb, ntauf
   integer                  :: nwb_local, naux2_local, lb_local
-  integer                  :: iaux, iwb, iwb_local, j, jglobal
-  real(dp), allocatable    :: pi_iv(:, :), wc_iv(:, :)
+  integer                  :: iaux, iwb_local, j, jglobal
+  real(dp), allocatable    :: wc_iv(:, :)
   real(dp), allocatable    :: amat_aux(:, :), ainv_aux(:, :)
   real(dp), allocatable    :: wc_iv_nwb_local(:, :)       ! (naux2, nwb_local)
   real(dp), allocatable    :: wc_iv_batch_local(:, :)     ! (nwb, naux2_local)
@@ -1030,13 +1106,15 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
 
   call timer_scgw_screened_w%start()
 
-  naux  = SIZE(pi_iv_cmplx, DIM=1)
-  nwb   = SIZE(pi_iv_cmplx, DIM=3)
+  naux  = SIZE(pi_iv, DIM=1)
   ntauf = SIZE(ub_tauf, DIM=1)
   lb    = SIZE(ub_tauf, DIM=2)
   naux2 = naux * naux
 
-  allocate(pi_iv(naux, naux), wc_iv(naux, naux))
+  status = spir_sampling_get_npoints(samp_matsub, nwb)
+  call sparseir_check(status, 'spir_sampling_get_npoints (bosonic)')
+
+  allocate(wc_iv(naux, naux))
   allocate(amat_aux(naux, naux), ainv_aux(naux, naux))
 
   !
@@ -1044,11 +1122,9 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   !
   nwb_local = scgw_numroc(nwb)
   call clean_allocate('wc_iv_nwb_local', wc_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=scgw_verbosity)
-  do iwb_local=1, nwb_local
-    iwb = scgw_indxl2g(iwb_local)
 
-    pi_iv(:, :) = pi_iv_cmplx(:, :, iwb)%re
-    amat_aux(:, :) = -pi_iv(:, :)
+  do iwb_local=1, nwb_local
+    amat_aux(:, :) = -pi_iv(:, :, iwb_local)
     do iaux=1, naux
       amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
     end do
@@ -1057,7 +1133,7 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
     call timer_tmp0%stop()
     call timer_tmp1%start()
     ! Transpose the first matrix, since it is symmetric anyway
-    call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv, naux, &
+    call DGEMM('T', 'N', naux, naux, naux, 1.0d0, ainv_aux, naux, pi_iv(:, :, iwb_local), naux, &
                0.0d0, wc_iv_nwb_local(:, iwb_local), naux)
     call timer_tmp1%stop()
   end do
@@ -1103,11 +1179,7 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   call clean_deallocate('wc_coeffs_batch_local', wc_coeffs_batch_local, verbose=scgw_verbosity)
 
   !
-  ! 5. Reconstruct wc_tf = sum_l wc_coeffs(:,l) x ub_tauf(:,l): a plain
-  !    linear sum over lb, so every task computes only its own partial sum
-  !    over its lb_local share (gathering the matching, cyclically
-  !    scattered columns of ub_tauf first) and a single poorman%sum gives
-  !    the exact, fully replicated total.
+  ! 5. Reconstruct wc_tf = sum_l wc_coeffs(:,l) x ub_tauf(:,l)
   !
   call timer_tmp3%start()
   allocate(ub_tauf_local(ntauf, MAX(lb_local, 1)))
@@ -1174,7 +1246,6 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
   ! over poorman%nproc tasks (zero sc_t everywhere first, since a rank may
   ! own none of the tau points when ntauf < poorman%nproc) and combine with
   ! a single reduction after the loop.
-  sc_t(:, :, :) = 0.0_dp
 
   do itau=1, ntauf
     if( MODULO(itau-1, poorman%nproc) /= poorman%rank ) cycle

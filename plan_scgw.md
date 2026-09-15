@@ -38,8 +38,8 @@ The purpose is to be to redistribute arrays like (n1, nwb) that are distributed 
 - [x] move calls to timer_scgw_polarizability%start/stop, sir_fit_dd and sir_eval_dz inside scgw_polarizability_tau. Make pi_tau and pi_coeffs internal arrays of scgw_polarizability_tau.
 - [x] move calls to timer_scgw_selfenergy, sir_fit_dd, sir_eval_dz inside scgw_selfenergy_tau. Make sc_t and cs internal arrays of scgw_selfenergy_tau.
 - [x] make ec calculation (Galitski-Migdal correlation energy) internal in scgw_selfenergy_tau. cs is to be made internal too.
-- [x] NOT FEASIBLE: investigate to get rid of pi_iv_cmplx and replace it with a real array only, since only the real part of pi_iv_cmplx is then used in scgw_screened_w_tau. Can we introduce a real-to-real version sir_eval_dd in scgw_polarizability_tau.
-  Investigated with a probe call to `spir_sampling_eval_dd` on the bosonic Matsubara sampling object (`samp_matsub`): it fails with status -5 (`SPIR_NOT_SUPPORTED`). Traced to the sparse-ir-rs source
-  (`sparse-ir-capi/src/types.rs`, `InplaceFitter::evaluate_nd_dd_to` for `SamplingType`): the real-to-real evaluation path is only implemented for `TauFermionic`/`TauBosonic` sampling objects; every
-  `Matsubara*` variant unconditionally returns `false` ("Matsubara doesn't support dd (real -> real)"), independent of dims/order/anything else in the call. Only `eval_dz`/`eval_zz` exist for Matsubara
-  evaluation in this library version, so `pi_iv_cmplx` must stay complex-valued; the `%re` extraction in `scgw_screened_w_tau` remains the correct way to discard the (numerically negligible) imaginary part.
+- [x] inject the code of sir_fit_dd and sir_eval_dz in scgw_polarizability_tau to make it tunable.
+- [x] purpose is to memory distribute pi_iv_cmplx over the last index nwb using the internal SCALAPACK cntxt cntxt_sgw.
+In scgw_polarizability_tau, do not introduce full sized arrays. pi_tau, pi_coeffs should be local copies. Do scalapack transpositions as in scgw_screened_w_tau to distribute over naux2 index when calling spir_sampling_fit_dd and spir_sampling_eval_dz.
+Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv_real everywhere in the module.
+
