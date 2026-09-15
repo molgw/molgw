@@ -35,3 +35,7 @@ Add them to the test suite.  Check that the MOLGW implementation gives the same 
 The purpose is to be to redistribute arrays like (n1, nwb) that are distributed on columns into (nwb, n1) that are also distributed on columns.
 - [x] extract from calculate_scgw routine the part enclosed by timer timer_scgw_screened_w. Make it an independant subroutine.
 - [x] use scalapack transposition to distribute workload and memory inside the new routine scgw_screened_w_tau. Input and output are NOT meant to be distributed, just the intermediate quantities, like wc_coeffs wc_iv_cmplx
+- [x] move calls to timer_scgw_polarizability%start/stop, sir_fit_dd and sir_eval_dz inside scgw_polarizability_tau. Make pi_tau and pi_coeffs internal arrays of scgw_polarizability_tau.
+- [x] move calls to timer_scgw_selfenergy, sir_fit_dd, sir_eval_dz inside scgw_selfenergy_tau. Make sc_t and cs internal arrays of scgw_selfenergy_tau.
+- [x] make ec calculation (Galitski-Migdal correlation energy) internal in scgw_selfenergy_tau. cs is to be made internal too.
+

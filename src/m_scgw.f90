@@ -113,7 +113,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
-  integer               :: pstate, istate, il, iscf, ibisect
+  integer               :: pstate, istate, iscf, ibisect
   logical               :: converged
   !
   ! IR bases and sparse sampling grids
@@ -135,10 +135,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: cf(:, :, :), dgam(:, :)
   real(dp), allocatable    :: gtf(:, :, :), gtb(:, :, :), gtbr(:, :, :)
   real(dp), allocatable    :: ghf_tauf(:, :), ghf_taub(:, :), ghf_taubr(:, :)
-  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :)
   complex(dp), allocatable :: pi_iv_cmplx(:, :, :)
   real(dp), allocatable    :: wc_tf(:, :, :)
-  real(dp), allocatable    :: sc_t(:, :, :), cs(:, :, :), cg(:, :, :)
   real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
   !=====
 
@@ -321,13 +319,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW G(tau_F)', gtf, nstate, nstate, ntauf)
   call clean_allocate('scGW G(tau_B)', gtb, nstate, nstate, ntaub)
   call clean_allocate('scGW G(beta-tau_B)', gtbr, nstate, nstate, ntaub)
-  call clean_allocate('scGW Pi(tau_B)', pi_tau, naux, naux, ntaub)
-  call clean_allocate('scGW Pi IR coefficients', pi_coeffs, naux, naux, lb)
   call clean_allocate('scGW Pi(inu)', pi_iv_cmplx, naux, naux, nwb)
   call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, ntauf)
-  call clean_allocate('scGW Sigma_c(tau_F)', sc_t, nstate, nstate, ntauf)
-  call clean_allocate('scGW Sigma_c IR coefficients', cs, nstate, nstate, lf)
-  call clean_allocate('scGW G(tau_F) IR coefficients', cg, nstate, nstate, lf)
 
 
   df(:, :)    = 0.0_dp
@@ -402,47 +395,31 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     end do
 
     call timer_scgw_dyson%stop()
-    call timer_scgw_polarizability%start()
 
     !
-    ! polarizability Pi(tau_B), transform to bosonic i*nu
+    ! Polarizability Pi(tau_B), transform to bosonic i*nu
     !
-    call scgw_polarizability_tau(eri_3center_mo_t(:, :, :, 1), gtb, gtbr, pi_tau)
-    call sir_fit_dd(samp_taub, pi_tau, pi_coeffs)
-    call sir_eval_dz(samp_matsub, pi_coeffs, pi_iv_cmplx)
-
-    call timer_scgw_polarizability%stop()
+    call scgw_polarizability_tau(eri_3center_mo_t(:, :, :, 1), gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv_cmplx)
 
     !
-    ! screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
-    ! SCALAPACK distribution of nwb
+    ! Screened interaction Wc(inu) = (1-Pi)^{-1} Pi, back to tau
+    ! SCALAPACK distribution of nwb (inside)
     !
 
     call scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
 
 
-    call timer_scgw_selfenergy%start()
+    !
+    ! Self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
+    !
+    call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec)
 
-    !
-    ! self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
-    !
-    call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, sc_t)
-    call sir_fit_dd(samp_tauf, sc_t, cs)
-    call sir_eval_dz(samp_matsuf, cs, sc_iw_new)
+    ! Change in sigma(iw) 
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
-    sc_iw(:, :, :) = (1.0_dp-scgw_mixing)*sc_iw(:, :, :) + scgw_mixing*sc_iw_new(:, :, :)
+    ! Mixing of sigma(iw)
+    sc_iw(:, :, :) = (1.0_dp - scgw_mixing) * sc_iw(:, :, :) + scgw_mixing * sc_iw_new(:, :, :)
 
-    call timer_scgw_selfenergy%stop()
     call timer_scgw_energy%start()
-
-    !
-    ! Galitskii-Migdal energy
-    !
-    call sir_fit_dd(samp_tauf, gtf, cg)
-    ec = 0.0_dp
-    do il=1, lf
-      ec = ec - par(il) * scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
-    end do
 
     call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo, veff_gamma)
     e_tot = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
@@ -454,7 +431,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
       'scGW it=', iscf, 'E=', e_tot, 'Ec=', ec, 'mu=', mu, '|dSigma|=', ds, 'IR-decay=', decay
 
-    if( ABS(e_tot-e_old) < scgw_e_tol .AND. ds < scgw_s_tol ) then
+    if( ABS(e_tot - e_old) < scgw_e_tol .AND. ds < scgw_s_tol ) then
       converged = .TRUE.
       write(stdout, '(1x,a,/)') 'scGW cycle converged.'
       exit
@@ -486,13 +463,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_deallocate('scGW G(tau_F)', gtf)
   call clean_deallocate('scGW G(tau_B)', gtb)
   call clean_deallocate('scGW G(beta-tau_B)', gtbr)
-  call clean_deallocate('scGW Pi(tau_B)', pi_tau)
-  call clean_deallocate('scGW Pi IR coefficients', pi_coeffs)
   call clean_deallocate('scGW Pi(inu)', pi_iv_cmplx)
   call clean_deallocate('scGW Wc(tau_F)', wc_tf)
-  call clean_deallocate('scGW Sigma_c(tau_F)', sc_t)
-  call clean_deallocate('scGW Sigma_c IR coefficients', cs)
-  call clean_deallocate('scGW G(tau_F) IR coefficients', cg)
 
   call spir_funcs_release(funcs_uf)
   call spir_funcs_release(funcs_ub)
@@ -951,26 +923,39 @@ end subroutine scgw_tau_from_coeffs
 
 !=========================================================================
 ! Pi_PQ(tau) = -2 sum_{pqrs} B_Ppq G_qr(tau) G_sp(beta-tau) B_Qrs
-! (spin-summed RPA bubble)
+! (spin-summed RPA bubble), transformed all the way to Pi(inu). pi_tau and
+! its IR coefficients pi_coeffs are purely internal: the caller only ever
+! sees pi_iv_cmplx, exactly as for scgw_screened_w_tau.
 !=========================================================================
-subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, pi_tau)
-  real(dp), intent(in)  :: gtb(:, :, :)
-  real(dp), intent(out) :: pi_tau(:, :, :)
-  real(dp), intent(in)  :: eri3moP(:, :, :)
-  real(dp), intent(in)  :: gtbr(:, :, :)
+subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, basis_b, samp_taub, samp_matsub, pi_iv_cmplx)
+  real(dp), intent(in)     :: eri3moP(:, :, :)
+  real(dp), intent(in)     :: gtb(:, :, :)
+  real(dp), intent(in)     :: gtbr(:, :, :)
+  type(C_PTR), intent(in)  :: basis_b
+  type(C_PTR), intent(in)  :: samp_taub
+  type(C_PTR), intent(in)  :: samp_matsub
+  complex(dp), intent(out) :: pi_iv_cmplx(:, :, :)
   !=====
-  integer               :: naux, nstate, ntaub
-  real(dp), allocatable :: dmat(:, :), emat(:, :)
-  real(dp), allocatable :: e_all(:, :)
-  integer               :: itau, iaux
+  integer                  :: naux, nstate, ntaub, lb
+  integer(C_INT)           :: status
+  real(dp), allocatable    :: dmat(:, :), emat(:, :)
+  real(dp), allocatable    :: e_all(:, :)
+  real(dp), allocatable    :: pi_tau(:, :, :), pi_coeffs(:, :, :)
+  integer                  :: itau, iaux
   !=====
 
+  call timer_scgw_polarizability%start()
+
   nstate = SIZE(gtb, 1)
-  naux   = SIZE(pi_tau, 1)
+  naux   = SIZE(eri3moP, 3)
   ntaub  = SIZE(gtb, 3)
+
+  status = spir_basis_get_size(basis_b, lb)
+  call sparseir_check(status, 'spir_basis_get_size (bosonic)')
 
   allocate(dmat(nstate, nstate), emat(nstate, nstate))
   allocate(e_all(naux, nstate*nstate))
+  allocate(pi_tau(naux, naux, ntaub), pi_coeffs(naux, naux, lb))
 
   ! poorman MPI: the tau points are fully independent, so round-robin them
   ! over poorman%nproc tasks (zero pi_tau everywhere first, since a rank may
@@ -1003,6 +988,11 @@ subroutine scgw_polarizability_tau(eri3moP, gtb, gtbr, pi_tau)
 
   call poorman%sum(pi_tau)
 
+  call sir_fit_dd(samp_taub, pi_tau, pi_coeffs)
+  call sir_eval_dz(samp_matsub, pi_coeffs, pi_iv_cmplx)
+
+  call timer_scgw_polarizability%stop()
+
 end subroutine scgw_polarizability_tau
 
 
@@ -1014,10 +1004,10 @@ end subroutine scgw_polarizability_tau
 ! however, are never materialized in full anywhere
 !=========================================================================
 subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
-  complex(dp), intent(in)  :: pi_iv_cmplx(:, :, :)
+  complex(dp), intent(in)  :: pi_iv_cmplx(:, :, :) ! naux x naux x nwb
   type(C_PTR), intent(in)  :: samp_matsub
-  real(dp), intent(in)     :: ub_tauf(:, :)
-  real(dp), intent(out)    :: wc_tf(:, :, :)
+  real(dp), intent(in)     :: ub_tauf(:, :)        ! ntauf x lb
+  real(dp), intent(out)    :: wc_tf(:, :, :)       ! naux x naux x ntauf
   !=====
   integer                  :: naux, naux2, nwb, lb, ntauf
   integer                  :: nwb_local, naux2_local, lb_local
@@ -1101,9 +1091,7 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
   call timer_tmp2%stop()
 
   !
-  ! 4. Redistribute the IR coefficients from "distributed by batch" to
-  !    "distributed by lb": every task ends up with the FULL naux*naux
-  !    batch for its own share of the lb IR coefficients.
+  ! 4. Redistribute the IR coefficients from "distributed by batch" to "distributed by lb"
   !
   lb_local = scgw_numroc(lb)
   call clean_allocate('wc_coeffs_lb_local', wc_coeffs_lb_local, naux2, MAX(lb_local, 1), verbose=verbosity)
@@ -1124,7 +1112,7 @@ subroutine scgw_screened_w_tau(pi_iv_cmplx, samp_matsub, ub_tauf, wc_tf)
     ub_tauf_local(:, j) = ub_tauf(:, jglobal)
   end do
 
-  ! wc_tf (this task's partial sum) = wc_coeffs_lb_local * ub_tauf_local**T
+  ! wc_tf = wc_coeffs_lb_local * ub_tauf_local**T
   call DGEMM('N', 'T', naux2, ntauf, lb_local, 1.0_dp, &
              wc_coeffs_lb_local, naux2, ub_tauf_local, ntauf, &
              0.0_dp, wc_tf, naux2)
@@ -1143,25 +1131,40 @@ end subroutine scgw_screened_w_tau
 
 !=========================================================================
 ! Sigma_c(tau_F) = - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq
+! transformed to fermionic IR coefficients cs and back to i*w (sc_iw_new).
+! Also evaluates the Galitskii-Migdal correlation energy
+!   Ec = - sum_l par(l) Tr[cs(:,:,l) cg(:,:,l)]
+! since it only needs cs and gtf's own IR coefficients cg, both of which
+! are purely internal (never needed outside this routine): sc_t, cs and cg.
 !=========================================================================
-subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, sc_t)
-  real(dp), intent(in)  :: eri3moP(:, :, :)
-  real(dp), intent(in)  :: gtf(:, :, :)
-  real(dp), intent(in)  :: wc_tf(:, :, :)
-  real(dp), intent(out) :: sc_t(:, :, :)
+subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec)
+  real(dp), intent(in)     :: eri3moP(:, :, :)
+  real(dp), intent(in)     :: gtf(:, :, :)
+  real(dp), intent(in)     :: wc_tf(:, :, :)
+  type(C_PTR), intent(in)  :: samp_tauf
+  type(C_PTR), intent(in)  :: samp_matsuf
+  real(dp), intent(in)     :: par(:)
+  complex(dp), intent(out) :: sc_iw_new(:, :, :)
+  real(dp), intent(out)    :: ec
   !=====
-  integer               :: naux, nstate, ntauf
-  real(dp), allocatable :: tmat(:, :), umat(:, :)
-  real(dp), allocatable :: t_flat(:, :), u_flat(:, :)
-  integer               :: itau, iaux
+  integer                  :: naux, nstate, ntauf, lf
+  real(dp), allocatable    :: tmat(:, :), umat(:, :)
+  real(dp), allocatable    :: t_flat(:, :), u_flat(:, :)
+  real(dp), allocatable    :: sc_t(:, :, :), cs(:, :, :), cg(:, :, :)
+  integer                  :: itau, iaux, il
   !=====
+
+  call timer_scgw_selfenergy%start()
 
   nstate = SIZE(gtf, 1)
   naux   = SIZE(wc_tf, 1)
   ntauf  = SIZE(gtf, 3)
+  lf     = SIZE(par)
 
   allocate(tmat(nstate, nstate), umat(nstate, nstate))
   allocate(t_flat(naux, nstate*nstate), u_flat(naux, nstate*nstate))
+  allocate(sc_t(nstate, nstate, ntauf))
+  allocate(cs(nstate, nstate, lf), cg(nstate, nstate, lf))
 
   ! poorman MPI: the tau points are fully independent, so round-robin them
   ! over poorman%nproc tasks (zero sc_t everywhere first, since a rank may
@@ -1202,6 +1205,20 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, sc_t)
   end do
 
   call poorman%sum(sc_t)
+
+  call sir_fit_dd(samp_tauf, sc_t, cs)
+  call sir_eval_dz(samp_matsuf, cs, sc_iw_new)
+
+  !
+  ! Galitskii-Migdal energy
+  !
+  call sir_fit_dd(samp_tauf, gtf, cg)
+  ec = 0.0_dp
+  do il=1, lf
+    ec = ec - par(il) * scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
+  end do
+
+  call timer_scgw_selfenergy%stop()
 
 end subroutine scgw_selfenergy_tau
 
