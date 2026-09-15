@@ -42,4 +42,5 @@ The purpose is to be to redistribute arrays like (n1, nwb) that are distributed 
 - [x] purpose is to memory distribute pi_iv_cmplx over the last index nwb using the internal SCALAPACK cntxt cntxt_sgw.
 In scgw_polarizability_tau, do not introduce full sized arrays. pi_tau, pi_coeffs should be local copies. Do scalapack transpositions as in scgw_screened_w_tau to distribute over naux2 index when calling spir_sampling_fit_dd and spir_sampling_eval_dz.
 Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv_real everywhere in the module.
+- [x] last large array is wc_tf. Use ntauf_local instead of ntauf for the last index. Modify scgw_screened_w_tau and scgw_selfenergy_tau routines accordingly
 

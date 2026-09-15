@@ -147,12 +147,13 @@ module m_timing
   type(timer), target :: timer_scgw_wc_linalg
   type(timer), target :: timer_scgw_wc_transpose
   type(timer), target :: timer_scgw_wc_sparseir
-  type(timer), target :: timer_scgw_wc_allreduce
   type(timer), target :: timer_scgw_selfenergy
+  type(timer), target :: timer_scgw_self_linalg
+  type(timer), target :: timer_scgw_self_reduction
+  type(timer), target :: timer_scgw_self_sparseir
   type(timer), target :: timer_scgw_energy
   ! scGW: cross-cutting operation totals, accumulated over every scGW phase above
   type(timer), target :: timer_scgw_sparseir
-  type(timer), target :: timer_scgw_dgemm
   type(timer), target :: timer_scgw_veff
   type(timer), target :: timer_scgw_tau_from_coeffs
 
@@ -330,12 +331,13 @@ subroutine init_timers()
   call timer_scgw_wc_linalg%init('Matmuls and inversion')
   call timer_scgw_wc_transpose%init('SCALAPACK transposition')
   call timer_scgw_wc_sparseir%init('SPARSE-IR calls')
-  call timer_scgw_wc_allreduce%init('Final reduction')
 
   call timer_scgw_selfenergy%init('Self-energy Sigma_c')
-  call timer_scgw_energy%init('Galitskii-Migdal energy')
+  call timer_scgw_self_linalg%init('Matmuls')
+  call timer_scgw_self_reduction%init('MPI reduction')
+  call timer_scgw_self_sparseir%init('SPARSE-IR calls')
+  call timer_scgw_energy%init('Total energy')
   call timer_scgw_sparseir%init('sparse-ir calls')
-  call timer_scgw_dgemm%init('DGEMM/ZGEMM calls')
   call timer_scgw_veff%init('Effective potential veff')
   call timer_scgw_tau_from_coeffs%init('IR reconstruction')
 
@@ -602,11 +604,12 @@ subroutine output_timers()
   call timer_scgw_wc_linalg%print(3)
   call timer_scgw_wc_transpose%print(3)
   call timer_scgw_wc_sparseir%print(3)
-  call timer_scgw_wc_allreduce%print(3)
   call timer_scgw_selfenergy%print(2)
+  call timer_scgw_self_linalg%print(3)
+  call timer_scgw_self_reduction%print(3)
+  call timer_scgw_self_sparseir%print(3)
   call timer_scgw_energy%print(2)
   call timer_scgw_sparseir%print(3)
-  call timer_scgw_dgemm%print(3)
   call timer_scgw_veff%print(3)
   call timer_scgw_tau_from_coeffs%print(3)
 
