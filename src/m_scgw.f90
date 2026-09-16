@@ -1241,6 +1241,9 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
     end do
 
     ! U(Q,p,s) = sum_P Wc_tF(P,Q,itau) T(P,p,s) = Wc_tF(:,:,itau)**T @ T_flat
+    ! This is the largest DGEMM of all
+    ! Scaling: naux**2 * nstate**2
+    ! Consider: low-rank approximation with a diago of wc_tf?
     call DGEMM('T', 'N', naux, nstate*nstate, naux, 1.0_dp, &
                wc_tf(:, :, itau_local), naux, t_flat, naux, &
                0.0_dp, u_flat, naux)

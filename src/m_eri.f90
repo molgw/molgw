@@ -24,8 +24,6 @@ module m_eri
 
   implicit none
 
-  real(dp), parameter, public :: TOO_LOW_EIGENVAL=1.0e-6_dp
-
   !
   ! max length of a record in the ERI file
   integer, parameter, private :: line_length = 1000
