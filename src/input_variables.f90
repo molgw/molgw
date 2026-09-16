@@ -151,6 +151,7 @@
     scgw_beta,       &
     scgw_e_tol,       &
     scgw_ir_eps,       &
+    scgw_diis_history,       &
     scgw_maxiter,       &
     scgw_mixing,       &
     scgw_wmax_fact,       &
@@ -412,6 +413,7 @@
  scgw_beta = 100.0_dp 
  scgw_e_tol = 1e-08_dp 
  scgw_ir_eps = 1e-07_dp 
+ scgw_diis_history = 3
  scgw_maxiter = 60
  scgw_mixing = 0.7_dp 
  scgw_wmax_fact = 3.0_dp 

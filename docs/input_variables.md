@@ -143,6 +143,7 @@
 [scgw_beta](#scgw_beta)
 [scgw_e_tol](#scgw_e_tol)
 [scgw_ir_eps](#scgw_ir_eps)
+[scgw_diis_history](#scgw_diis_history)
 [scgw_maxiter](#scgw_maxiter)
 [scgw_mixing](#scgw_mixing)
 [scgw_wmax_fact](#scgw_wmax_fact)
@@ -3696,6 +3697,24 @@ Shifts the energy of the projectile to tune its occupation. A positive value wou
 **Description:**
 
 Sets the inverse temperature beta (in Ha^-1) of the finite-temperature Green's function used in the self-consistent GW (scGW) calculation. A larger value gets closer to the T=0 limit, but requires beta times the HOMO-LUMO gap to remain much larger than 1 for the intermediate representation (IR) sparse sampling to stay well-conditioned.
+
+
+---
+### scgw_diis_history
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** integer
+
+**Default:** 3
+
+**Description:**
+
+Sets the number of previous iterations kept in the DIIS (Pulay) extrapolation of the correlation self-energy Sigma_c and of the static potential dF in the self-consistent GW (scGW) calculation. scgw_mixing is used as the damping factor of the DIIS step. A value of 1 (or lower) switches back to plain linear mixing.
 
 
 ---

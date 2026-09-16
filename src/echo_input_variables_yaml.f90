@@ -217,6 +217,7 @@
  write(unit_yaml, '(4x,a,14x,a)') 'scf_diago_flavor:', TRIM(scf_diago_flavor) 
  write(unit_yaml, '(4x,a,14x,es16.8)') 'scf_energy_shift:', scf_energy_shift 
  write(unit_yaml, '(4x,a,21x,es16.8)') 'scgw_beta:', scgw_beta 
+ write(unit_yaml, '(4x,a,13x,i8)') 'scgw_diis_history:', scgw_diis_history 
  write(unit_yaml, '(4x,a,20x,es16.8)') 'scgw_e_tol:', scgw_e_tol 
  write(unit_yaml, '(4x,a,19x,es16.8)') 'scgw_ir_eps:', scgw_ir_eps 
  write(unit_yaml, '(4x,a,18x,i8)') 'scgw_maxiter:', scgw_maxiter 

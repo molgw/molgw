@@ -1338,6 +1338,17 @@ scgw_ir_eps:
     the imaginary-time and Matsubara Green's functions in the self-consistent GW (scGW)
     calculation.
 
+scgw_diis_history:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 3
+  comment: Sets the number of previous iterations kept in the DIIS (Pulay) extrapolation of the
+    correlation self-energy Sigma_c and of the static potential dF in the self-consistent GW (scGW)
+    calculation. scgw_mixing is used as the damping factor of the DIIS step. A value of 1 (or lower)
+    switches back to plain linear mixing.
+
 scgw_maxiter:
   family: post
   datatype: integer

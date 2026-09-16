@@ -64,7 +64,7 @@ module m_scgw
   use m_mpi, only: world, poorman, is_iomaster
   use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, &
-                           ieta, nomega_sigma, step_sigma
+                           ieta, nomega_sigma, step_sigma, scgw_diis_history
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
   use m_numerical_tools, only: pade
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
@@ -91,6 +91,19 @@ module m_scgw
   ! grids.
   integer :: cntxt_scgw
   integer :: nprow_scgw, npcol_scgw, iprow_scgw, ipcol_scgw
+
+  ! DIIS (Pulay) history for the scGW fixed-point iteration x -> F(x), with
+  ! x = (dF, Sigma_c(iw)). Every stored input x_i comes with its residual
+  ! r_i = F(x_i) - x_i. Circular buffer of nhist_max slots; nstored counts
+  ! how many iterations were pushed since the last (re)start.
+  type scgw_diis_t
+    integer                  :: nhist_max = 0
+    integer                  :: nstored   = 0
+    real(dp), allocatable    :: df_in(:, :, :)      ! nstate x nstate x nhist_max
+    real(dp), allocatable    :: df_res(:, :, :)     ! nstate x nstate x nhist_max
+    complex(dp), allocatable :: sc_in(:, :, :, :)   ! nstate x nstate x nwf x nhist_max
+    complex(dp), allocatable :: sc_res(:, :, :, :)  ! nstate x nstate x nwf x nhist_max
+  end type scgw_diis_t
 #endif
 
   public :: calculate_scgw
@@ -148,6 +161,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: pi_iv(:, :, :)
   real(dp), allocatable    :: wc_tf(:, :, :)
   real(dp)                :: mu, mu_lo, mu_hi, f_lo, f_hi, f_mid
+  type(scgw_diis_t)       :: diis
   !=====
 
   write(stdout, '(/,1x,a)') '=================================================='
@@ -362,6 +376,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   df(:, :)    = 0.0_dp
   sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
+  call scgw_diis_init(diis, scgw_diis_history, nstate, nwf)
   cf(:, :, :) = 0.0_dp
   dgam(:, :)  = 0.0_dp
   ! static part of M: Sigma_x - Vxc plus the mixed Hartree-Fock update dF
@@ -415,10 +430,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     !
     call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo - p_matrix_mo_hf0, veff_dgamma)
 
-    ! linear mixing of the Hartree-Fock part
-    df(:, :) = (1.0_dp - scgw_mixing) * df(:, :) + scgw_mixing * veff_dgamma(:, :)
-    dstat(:, :) = df(:, :) + sx_m_vxc(:, :)
-
     !
     ! G on the tau grids: G = G_HF + dG
     !
@@ -455,8 +466,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
     ! Change in sigma(iw) 
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
-    ! Mixing of sigma(iw)
-    sc_iw(:, :, :) = (1.0_dp - scgw_mixing) * sc_iw(:, :, :) + scgw_mixing * sc_iw_new(:, :, :)
+    ! Joint update of the static part dF and of sigma(iw): both outputs
+    ! (veff_dgamma, sc_iw_new) depend only on the input (df, sc_iw) of this
+    ! iteration, so they are mixed together (DIIS, or linear mixing if
+    ! scgw_diis_history <= 1)
+    call scgw_diis_mix(diis, df, veff_dgamma, sc_iw, sc_iw_new)
+    dstat(:, :) = df(:, :) + sx_m_vxc(:, :)
 
     call timer_scgw_energy%start()
 
@@ -485,9 +500,17 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   write(stdout, '(1x,a,f16.8)')   'Reference energy   (Ha): ', e_hf
   write(stdout, '(1x,a,f16.8,/)') 'GM correlation     (Ha): ', ec
 
+  !
+  ! Post-processing uses quantities that are mutually consistent with the
+  ! last Green's function G_n: gamma_n (p_matrix_mo), Sigma_c[G_n]
+  ! (sc_iw_new, conv) and the static part F[gamma_n] - H_ref
+  ! (veff_dgamma + sx_m_vxc) -- NOT the mixed/extrapolated next input
+  ! (df, sc_iw), which may differ noticeably from them under DIIS
+  !
+  dstat(:, :) = veff_dgamma(:, :) + sx_m_vxc(:, :)
   call scgw_ekt(p_matrix_mo, dstat, energy, conv)
 
-  call scgw_analytic_continuation(sc_iw, iwf, dstat, energy, mu, nocc)
+  call scgw_analytic_continuation(sc_iw_new, iwf, dstat, energy, mu, nocc)
 
   escgw = e_tot
 
@@ -502,6 +525,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   call clean_deallocate('scGW dG(iw)', sc_iw)
   call clean_deallocate('scGW dG(iw) new', sc_iw_new)
+  call scgw_diis_destroy(diis)
   call clean_deallocate('scGW dG IR coefficients', cf)
   call clean_deallocate('scGW G(tau_F)', gtf)
   call clean_deallocate('scGW G(tau_B)', gtb)
@@ -524,6 +548,151 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call timer_scgw%stop()
 
 end subroutine calculate_scgw
+
+
+!=========================================================================
+! DIIS (Pulay) mixing for the scGW fixed-point iteration x -> F(x), with
+! x = (dF, Sigma_c(iw)) and F(x) = (veff[gamma - gamma0], Sigma_c^new(iw)).
+!
+! Given the stored inputs x_i and residuals r_i = F(x_i) - x_i, the
+! coefficients c_i minimize |sum_i c_i r_i|^2 under sum_i c_i = 1, with the
+! real inner product
+!   <r_i|r_j> = sum_pq dF_res,i dF_res,j + sum_pq,w Re[ conjg(S_res,i) S_res,j ]
+! (real coefficients preserve Sigma_c(-iw) = Sigma_c(iw)^*), and the next
+! input is the damped extrapolation
+!   x_new = sum_i c_i ( x_i + scgw_mixing * r_i ).
+! With a single stored vector this is exactly linear mixing. If the DIIS
+! linear system is singular, the step falls back to linear mixing on the
+! newest vector and the history is restarted.
+!=========================================================================
+subroutine scgw_diis_init(diis, nhist_max, nstate, nwf)
+  type(scgw_diis_t), intent(inout) :: diis
+  integer, intent(in)              :: nhist_max, nstate, nwf
+  !=====
+
+  diis%nhist_max = MAX(nhist_max, 1)
+  diis%nstored   = 0
+  if( diis%nhist_max == 1 ) then
+    write(stdout, '(1x,a,f8.4)') 'scGW mixing: linear, scgw_mixing = ', scgw_mixing
+    return
+  end if
+
+  write(stdout, '(1x,a,i3,a,f8.4)') 'scGW mixing: DIIS with history ', diis%nhist_max, &
+                                    ', damping scgw_mixing = ', scgw_mixing
+  call clean_allocate('scGW DIIS dF inputs', diis%df_in, nstate, nstate, diis%nhist_max)
+  call clean_allocate('scGW DIIS dF residuals', diis%df_res, nstate, nstate, diis%nhist_max)
+  call clean_allocate('scGW DIIS Sigma_c inputs', diis%sc_in, nstate, nstate, nwf, diis%nhist_max)
+  call clean_allocate('scGW DIIS Sigma_c residuals', diis%sc_res, nstate, nstate, nwf, diis%nhist_max)
+
+end subroutine scgw_diis_init
+
+
+!=========================================================================
+subroutine scgw_diis_mix(diis, df, df_out, sc_iw, sc_iw_out)
+  type(scgw_diis_t), intent(inout) :: diis
+  real(dp), intent(inout)          :: df(:, :)         ! in: current input, out: next input
+  real(dp), intent(in)             :: df_out(:, :)     ! F(x) for the static part
+  complex(dp), intent(inout)       :: sc_iw(:, :, :)   ! in: current input, out: next input
+  complex(dp), intent(in)          :: sc_iw_out(:, :, :)
+  !=====
+  integer                  :: nhist, islot, ihist, jhist, info, iw
+  integer, allocatable     :: ipiv(:)
+  real(dp), allocatable    :: amat(:, :), coeff(:)
+  real(dp)                 :: bscale
+  !=====
+
+  !
+  ! Plain linear mixing
+  !
+  if( diis%nhist_max <= 1 ) then
+    df(:, :)       = (1.0_dp - scgw_mixing) * df(:, :)    + scgw_mixing * df_out(:, :)
+    sc_iw(:, :, :) = (1.0_dp - scgw_mixing) * sc_iw(:, :, :) + scgw_mixing * sc_iw_out(:, :, :)
+    return
+  end if
+
+  !
+  ! Push the current (input, residual) pair into the circular buffer
+  !
+  islot = MODULO(diis%nstored, diis%nhist_max) + 1
+  diis%df_in(:, :, islot)     = df(:, :)
+  diis%df_res(:, :, islot)    = df_out(:, :) - df(:, :)
+  diis%sc_in(:, :, :, islot)  = sc_iw(:, :, :)
+  diis%sc_res(:, :, :, islot) = sc_iw_out(:, :, :) - sc_iw(:, :, :)
+  diis%nstored = diis%nstored + 1
+  nhist = MIN(diis%nstored, diis%nhist_max)
+
+  !
+  ! DIIS equations: [ B  1 ] [ c      ]   [ 0 ]
+  !                 [ 1  0 ] [ lambda ] = [ 1 ]
+  ! B is rescaled by its largest diagonal element to keep the system
+  ! well balanced against the unit constraint row/column
+  !
+  allocate(amat(nhist+1, nhist+1), coeff(nhist+1), ipiv(nhist+1))
+  amat(:, :) = 0.0_dp
+  do jhist=1, nhist
+    do ihist=1, jhist
+      amat(ihist, jhist) = SUM( diis%df_res(:, :, ihist) * diis%df_res(:, :, jhist) )
+      ! loop over frequencies: only nstate x nstate temporaries
+      do iw=1, SIZE(diis%sc_res, DIM=3)
+        amat(ihist, jhist) = amat(ihist, jhist) &
+                           + SUM( REAL( CONJG(diis%sc_res(:, :, iw, ihist)) * diis%sc_res(:, :, iw, jhist), dp ) )
+      end do
+      amat(jhist, ihist) = amat(ihist, jhist)
+    end do
+  end do
+  bscale = 0.0_dp
+  do ihist=1, nhist
+    bscale = MAX(bscale, amat(ihist, ihist))
+  end do
+  if( bscale > 0.0_dp ) amat(1:nhist, 1:nhist) = amat(1:nhist, 1:nhist) / bscale
+  amat(1:nhist, nhist+1) = 1.0_dp
+  amat(nhist+1, 1:nhist) = 1.0_dp
+  coeff(:)       = 0.0_dp
+  coeff(nhist+1) = 1.0_dp
+
+  call DGESV(nhist+1, 1, amat, nhist+1, ipiv, coeff, nhist+1, info)
+
+  if( info /= 0 .OR. bscale <= 0.0_dp ) then
+    ! Singular DIIS system: linear mixing on the newest vector, restart the history
+    call issue_warning('scgw_diis_mix: singular DIIS system, falling back to linear mixing and restarting the history')
+    ! (islot <= nhist always: it is the slot that was just written)
+    coeff(:)     = 0.0_dp
+    coeff(islot) = 1.0_dp
+    diis%nstored = 0
+  else
+    write(stdout, '(1x,a,*(1x,f10.5))') 'scGW DIIS coefficients:', coeff(1:nhist)
+  end if
+
+  !
+  ! Damped extrapolation: x_new = sum_i c_i ( x_i + mixing * r_i )
+  !
+  df(:, :)       = 0.0_dp
+  sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
+  do ihist=1, nhist
+    if( ABS(coeff(ihist)) < TINY(1.0_dp) ) cycle
+    df(:, :)       = df(:, :) + coeff(ihist) * ( diis%df_in(:, :, ihist) + scgw_mixing * diis%df_res(:, :, ihist) )
+    sc_iw(:, :, :) = sc_iw(:, :, :) &
+                     + coeff(ihist) * ( diis%sc_in(:, :, :, ihist) + scgw_mixing * diis%sc_res(:, :, :, ihist) )
+  end do
+
+  deallocate(amat, coeff, ipiv)
+
+end subroutine scgw_diis_mix
+
+
+!=========================================================================
+subroutine scgw_diis_destroy(diis)
+  type(scgw_diis_t), intent(inout) :: diis
+  !=====
+
+  if( ALLOCATED(diis%df_in) )  call clean_deallocate('scGW DIIS dF inputs', diis%df_in)
+  if( ALLOCATED(diis%df_res) ) call clean_deallocate('scGW DIIS dF residuals', diis%df_res)
+  if( ALLOCATED(diis%sc_in) )  call clean_deallocate('scGW DIIS Sigma_c inputs', diis%sc_in)
+  if( ALLOCATED(diis%sc_res) ) call clean_deallocate('scGW DIIS Sigma_c residuals', diis%sc_res)
+  diis%nhist_max = 0
+  diis%nstored   = 0
+
+end subroutine scgw_diis_destroy
 
 
 !=========================================================================

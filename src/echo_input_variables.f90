@@ -217,6 +217,7 @@
   write(stdout, '(1x,a32,6x,a)') 'scf_diago_flavor', TRIM(scf_diago_flavor) 
   write(stdout, '(1x,a32,2x,es16.8)') 'scf_energy_shift', scf_energy_shift 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_beta', scgw_beta 
+  write(stdout, '(1x,a32,2x,i8)') 'scgw_diis_history', scgw_diis_history 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_e_tol', scgw_e_tol 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_ir_eps', scgw_ir_eps 
   write(stdout, '(1x,a32,2x,i8)') 'scgw_maxiter', scgw_maxiter 

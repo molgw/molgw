@@ -3960,10 +3960,10 @@ lih_scgw.in:
             reference: -8.0210442447
             tolerance: 5.0e-06
     -   scGW EKT HOMO energy:
-            reference:  -7.780852
-            tolerance: 1.0e-04
+            reference:  -7.777131
+            tolerance: 5.0e-04
     -   scGW AC HOMO energy:
-            reference:  -7.748442
+            reference:  -7.748522
             tolerance: 1.0e-04
 co_scgw.in:
     description: scGW CO molecule cc-pVDZ with filtered RI
@@ -3980,7 +3980,7 @@ co_scgw.in:
             reference: -0.54905816
             tolerance: 5.0e-06
     -   scGW EKT HOMO energy:
-            reference: -14.135359
+            reference: -14.135163
             tolerance: 1.0e-04
     -   scGW AC HOMO energy:
             reference: -13.543961

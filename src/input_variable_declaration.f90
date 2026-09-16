@@ -209,6 +209,7 @@
  real(dp), protected :: scgw_beta
  real(dp), protected :: scgw_e_tol
  real(dp), protected :: scgw_ir_eps
+ integer, protected :: scgw_diis_history
  integer, protected :: scgw_maxiter
  real(dp), protected :: scgw_mixing
  real(dp), protected :: scgw_wmax_fact
