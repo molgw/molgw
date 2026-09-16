@@ -3931,6 +3931,23 @@ he_scgw.in:
     -   scGW AC HOMO energy:
             reference: -24.409332
             tolerance: 1.0e-04
+he_scgw@pbe0.in:
+    description: scGW helium atom cc-pVTZ with RI from a PBE0 starting point
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8945750619
+            tolerance: 1.0e-07
+    -   scGW Total Energy:
+            reference: -2.9196933602
+            tolerance: 1.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -24.421674
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -24.402998
+            tolerance: 1.0e-04
 lih_scgw.in:
     description: scGW LiH molecule cc-pVDZ with RI
     keywords: [scGW]

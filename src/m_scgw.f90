@@ -4,14 +4,16 @@
 !
 ! This file contains
 ! the finite-temperature, fully self-consistent GW method (scGW), solved
-! in the fixed restricted-HF molecular-orbital basis, formulated in terms
-! of dG = G - G_HF and using the intermediate representation (IR) with
+! in the fixed restricted molecular-orbital basis of the reference mean
+! field (HF or global hybrid; "G_HF" below denotes that reference G),
+! formulated in terms of dG = G - G_HF and using the intermediate
+! representation (IR) with
 ! sparse sampling (sparse-ir library, see m_sparse_ir_tools) for all
 ! imaginary-time / Matsubara storage and transforms.
 !
 ! Restrictions of this first implementation:
 !   * restricted closed-shell reference only (nspin=1)
-!   * HF starting point only (scf='HF')
+!   * HF or global-hybrid starting point (no range-separated hybrids)
 !   * MPI poorman
 !
 ! Conventions (spatial orbitals, restricted / closed shell)
@@ -28,8 +30,12 @@
 ! Sigma_c(tau)= - sum_{PQ,rs} B_Ppr G_rs(tau) Wc_PQ(tau) B_Qsq  (per spin)
 ! Dyson (solved for dG directly, keeps the exact 1/(iw)^2 tail):
 !   dG(iw) = [1 - G_HF(iw) M(iw)]^{-1} G_HF(iw) M(iw) G_HF(iw),
-!   M(iw)  = dF + Sigma_c(iw),   dF = F[gamma] - F_HF = veff[gamma - gamma_HF]
-! Density:  gamma = -2 G(tau -> beta^-) = diag(2 f(ehf-mu)) - 2 dG(beta)
+!   M(iw)  = (Sigma_x - Vxc) + dF + Sigma_c(iw)
+!   Sigma_x - Vxc = <p| F[gamma0] - H_ref |q>: the static correction from the
+!            reference (generalized KS) Hamiltonian H_ref to the full-exchange
+!            Fock operator F[gamma0] of the reference density gamma0 (exactly
+!            zero for an HF reference); dF = F[gamma] - F[gamma0] = veff[gamma - gamma0]
+! Density:  gamma = -2 G(tau -> beta^-) = diag(2 f(energy-mu)) - 2 dG(beta)
 ! Energy:   E = E_nuc + Tr[h gamma] + 1/2 Tr[gamma veff(gamma)] + Ec_GM
 !   Ec_GM = (1/beta) sum_n Tr[Sigma_c(iw_n) G(iw_n)]
 !         = -sum_l p_l Tr[S_l G_l]   (IR coefficients; p_l = parity of u_l
@@ -56,7 +62,7 @@ module m_scgw
   use m_timing
   use m_memory, only: clean_allocate, clean_deallocate
   use m_mpi, only: world, poorman, is_iomaster
-  use m_inputparam, only: nspin, has_auxil_basis, scf, mpi_poorman_, print_density_matrix_, spin_fact, &
+  use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, &
                            ieta, nomega_sigma, step_sigma
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
@@ -102,19 +108,20 @@ contains
 ! unless scGW is actually going to be used.
 !=========================================================================
 subroutine calculate_scgw(occupation, energy, c_matrix, &
-                          hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
+                          hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, nuc_nuc, escgw)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
+  real(dp), intent(in)  :: hamiltonian_fock(:, :, :)   ! Fock operator with FULL exchange, built from the reference density
   real(dp), intent(in)  :: nuc_nuc
   real(dp), intent(out) :: escgw
   !=====
   ! molecule / reference HF
   integer               :: nbf, nstate, naux, nocc
-  real(dp), allocatable :: ehf(:)
   real(dp), allocatable :: h_ao_core(:, :), h_mo3(:, :, :)
   real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :), conv(:, :)
+  real(dp), allocatable :: sx_m_vxc(:, :), dstat(:, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
   integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
@@ -145,12 +152,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   write(stdout, '(/,1x,a)') '=================================================='
   write(stdout, '(1x,a)')   'Finite-temperature self-consistent GW (scGW)'
-  write(stdout, '(1x,a)')   'IR / sparse-ir formulation, restricted HF reference'
+  write(stdout, '(1x,a)')   'IR / sparse-ir formulation, restricted HF or global-hybrid reference'
   write(stdout, '(1x,a,/)') '=================================================='
 
   if( nspin /= 1 ) call die('calculate_scgw: scGW is only implemented for nspin=1 (restricted, closed-shell)')
   if( .NOT. has_auxil_basis ) call die('calculate_scgw: scGW requires an auxiliary basis (RI approximation)')
-  if( TRIM(scf) /= 'HF' ) call die('calculate_scgw: scGW only implemented for HF starting point')
+  if( calc_type%need_exchange_lr ) then
+    call die('calculate_scgw: scGW is not implemented for range-separated hybrid starting points')
+  end if
   ! scGW parallelizes exclusively via the poorman MPI scheme (round-robin
   ! independent tau/frequency loops + poorman%sum reductions); without
   ! mpi_poorman='yes', poorman%nproc stays 1 for every task (see
@@ -173,9 +182,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   nbf    = SIZE(c_matrix, DIM=1)
   nstate = SIZE(c_matrix, DIM=2)
 
-  allocate(ehf(nstate))
-  ehf(:) = energy(:, 1)
-
   nocc = 0
   do istate=1, nstate
     if( occupation(istate, 1) > completely_empty ) nocc = istate
@@ -186,6 +192,19 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   h_ao_core(:, :) = hamiltonian_kinetic(:, :) + hamiltonian_nucleus(:, :)
   call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
   h_mo(:, :) = h_mo3(:, :, 1)
+
+  !
+  ! Static correction Sigma_x - Vxc = <p| F[gamma0] - H_ref |q> from the reference
+  ! Hamiltonian to the full-exchange Fock operator of the reference density
+  ! (H_ref is diagonal in its own MOs: <p|H_ref|q> = egks_p delta_pq).
+  ! Identically zero for an HF reference.
+  !
+  allocate(sx_m_vxc(nstate, nstate), dstat(nstate, nstate))
+  call h_ao_to_mo(c_matrix, hamiltonian_fock(:, :, 1), h_mo3)
+  sx_m_vxc(:, :) = h_mo3(:, :, 1)
+  do istate=1, nstate
+    sx_m_vxc(istate, istate) = sx_m_vxc(istate, istate) - energy(istate, 1)
+  end do
   deallocate(h_ao_core, h_mo3)
 
   allocate(p_matrix_mo_hf0(nstate, nstate))
@@ -195,7 +214,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   end do
 
   write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (Ha) = ', &
-                                                 ehf(MIN(nocc+1, nstate)) - ehf(MAX(nocc, 1))
+                                                 energy(MIN(nocc+1, nstate), 1) - energy(MAX(nocc, 1), 1)
 
   call timer_scgw_setup%start()
 
@@ -211,7 +230,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   !
   ! 3. IR bases and sparse sampling grids
   !
-  wmax = scgw_wmax_fact * ( MAXVAL(ehf) - MINVAL(ehf) )
+  wmax = scgw_wmax_fact * ( MAXVAL(energy(:, 1)) - MINVAL(energy(:, 1)) )
 
   kernel = spir_logistic_kernel_new(scgw_beta*wmax, status)
   call sparseir_check(status, 'spir_logistic_kernel_new')
@@ -345,10 +364,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
   cf(:, :, :) = 0.0_dp
   dgam(:, :)  = 0.0_dp
+  ! static part of M: Sigma_x - Vxc plus the mixed Hartree-Fock update dF
+  dstat(:, :) = df(:, :) + sx_m_vxc(:, :)
 
   call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo_hf0, veff_gamma)
   e_hf = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo_hf0)
-  write(stdout, '(1x,a,f16.8,/)') 'Reference RHF total energy (Ha): ', e_hf
+  write(stdout, '(1x,a,f16.8,/)') 'Reference energy (HF functional of the reference density) (Ha): ', e_hf
   e_old = e_hf
   e_tot = e_hf
 
@@ -365,14 +386,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     ! (cf, dgam are updated as a side effect of every scgw_nelec_residual()
     ! call)
     !
-    mu_lo = MINVAL(ehf) - 2.0_dp
-    mu_hi = MAXVAL(ehf) + 2.0_dp
-    f_lo = scgw_nelec_residual(mu_lo, ehf, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
-    f_hi = scgw_nelec_residual(mu_hi, ehf, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
+    mu_lo = MINVAL(energy(:, 1)) - 2.0_dp
+    mu_hi = MAXVAL(energy(:, 1)) + 2.0_dp
+    f_lo = scgw_nelec_residual(mu_lo, energy, iwf, dstat, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
+    f_hi = scgw_nelec_residual(mu_hi, energy, iwf, dstat, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
     if( f_lo * f_hi > 0.0_dp ) call die('calculate_scgw: chemical potential search interval does not bracket a root')
     do ibisect=1, MAXBISSECTIONS
       mu = 0.5_dp * (mu_lo + mu_hi)
-      f_mid = scgw_nelec_residual(mu, ehf, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
+      f_mid = scgw_nelec_residual(mu, energy, iwf, dstat, sc_iw, samp_matsuf, uf_beta, nelec, cf, dgam)
       if( f_lo * f_mid <= 0.0_dp ) then
         mu_hi = mu
         f_hi  = f_mid
@@ -385,7 +406,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
     p_matrix_mo(:, :) = 0.0_dp
     do pstate=1, nstate
-      p_matrix_mo(pstate, pstate) = spin_fact * scgw_fermi(ehf(pstate)-mu)
+      p_matrix_mo(pstate, pstate) = spin_fact * scgw_fermi(energy(pstate, 1)-mu)
     end do
     p_matrix_mo(:, :) = p_matrix_mo(:, :) + dgam(:, :)
 
@@ -396,13 +417,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
     ! linear mixing of the Hartree-Fock part
     df(:, :) = (1.0_dp - scgw_mixing) * df(:, :) + scgw_mixing * veff_dgamma(:, :)
+    dstat(:, :) = df(:, :) + sx_m_vxc(:, :)
 
     !
     ! G on the tau grids: G = G_HF + dG
     !
-    call scgw_g_hf_tau(tauf, mu, ehf, ghf_tauf)
-    call scgw_g_hf_tau(taub, mu, ehf, ghf_taub)
-    call scgw_g_hf_tau(betataub, mu, ehf, ghf_taubr)
+    call scgw_g_hf_tau(tauf, mu, energy, ghf_tauf)
+    call scgw_g_hf_tau(taub, mu, energy, ghf_taub)
+    call scgw_g_hf_tau(betataub, mu, energy, ghf_taubr)
     call scgw_tau_from_coeffs(uf_tauf, cf, gtf)
     call scgw_tau_from_coeffs(uf_taub, cf, gtb)
     call scgw_tau_from_coeffs(uf_taubr, cf, gtbr)
@@ -460,12 +482,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   if( .NOT. converged ) call issue_warning('calculate_scgw: scGW cycle did NOT converge within scgw_maxiter iterations')
 
   write(stdout, '(1x,a,f16.8)')   'scGW total energy  (Ha): ', e_tot
-  write(stdout, '(1x,a,f16.8)')   'HF total energy    (Ha): ', e_hf
+  write(stdout, '(1x,a,f16.8)')   'Reference energy   (Ha): ', e_hf
   write(stdout, '(1x,a,f16.8,/)') 'GM correlation     (Ha): ', ec
 
-  call scgw_ekt(p_matrix_mo, df, ehf, conv)
+  call scgw_ekt(p_matrix_mo, dstat, energy, conv)
 
-  call scgw_analytic_continuation(sc_iw, iwf, df, ehf, mu, nocc)
+  call scgw_analytic_continuation(sc_iw, iwf, dstat, energy, mu, nocc)
 
   escgw = e_tot
 
@@ -603,8 +625,8 @@ end subroutine scgw_reduce_tau_fermionic
 ! only ever used as a diagonal correction added to the reconstructed G, not
 ! sliced per tau point for a matrix operation.
 !=========================================================================
-subroutine scgw_g_hf_tau(tau, mu, ehf, gtau)
-  real(dp), intent(in)  :: tau(:), mu, ehf(:)
+subroutine scgw_g_hf_tau(tau, mu, energy, gtau)
+  real(dp), intent(in)  :: tau(:), mu, energy(:, :)
   real(dp), intent(out) :: gtau(:, :)
   !=====
   integer  :: ntau, nstate
@@ -614,12 +636,12 @@ subroutine scgw_g_hf_tau(tau, mu, ehf, gtau)
   !=====
 
   ntau   = SIZE(tau)
-  nstate = SIZE(ehf)
+  nstate = SIZE(energy, DIM=1)
 
   call scgw_reduce_tau_fermionic(tau, tau_r, tau_sign)
 
   do pstate=1, nstate
-    x = ehf(pstate) - mu
+    x = energy(pstate, 1) - mu
     do itau=1, ntau
       gtau(itau, pstate) = tau_sign(itau) * ( -EXP( -x*tau_r(itau) - scgw_logaddexp0(-scgw_beta*x) ) )
     end do
@@ -632,9 +654,9 @@ end subroutine scgw_g_hf_tau
 ! dG(iw) on the sparse fermionic Matsubara frequencies, at chemical
 ! potential mu_try, with the current dF and Sigma_c(iw).
 !=========================================================================
-subroutine scgw_solve_dyson_at_mu(mu_try, ehf, iwf, df, sc_iw, dg_iw)
+subroutine scgw_solve_dyson_at_mu(mu_try, energy, iwf, df, sc_iw, dg_iw)
   real(dp), intent(in)     :: mu_try
-  real(dp), intent(in)     :: ehf(:)
+  real(dp), intent(in)     :: energy(:, :)
   complex(dp), intent(in)  :: iwf(:)
   real(dp), intent(in)     :: df(:, :)
   complex(dp), intent(in)  :: sc_iw(:, :, :)
@@ -646,7 +668,7 @@ subroutine scgw_solve_dyson_at_mu(mu_try, ehf, iwf, df, sc_iw, dg_iw)
   integer     :: iw, ip, iq
   !=====
 
-  nstate = SIZE(ehf)
+  nstate = SIZE(energy, DIM=1)
   nwf    = SIZE(iwf)
 
   allocate(g0(nstate), mmat(nstate, nstate), g0m(nstate, nstate))
@@ -654,19 +676,12 @@ subroutine scgw_solve_dyson_at_mu(mu_try, ehf, iwf, df, sc_iw, dg_iw)
 
   call timer_scgw_dyson_linalg%start()
 
-  ! poorman MPI: the Matsubara frequencies are fully independent, so
-  ! round-robin them over poorman%nproc tasks (zero dg_iw everywhere first,
-  ! since a rank may own none of the frequencies when nwf < poorman%nproc)
-  ! and combine with a single reduction after the loop. Note this routine is
-  ! called repeatedly (~100x per SCF iteration) by the mu-bisection in
-  ! calculate_scgw, so this adds one ALLREDUCE per call, not just once per
-  ! SCF iteration.
   dg_iw(:, :, :) = (0.0_dp, 0.0_dp)
 
   do iw=1, nwf
     if( MODULO(iw-1, poorman%nproc) /= poorman%rank ) cycle
     do ip=1, nstate
-      g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - ehf(ip) )
+      g0(ip) = (1.0_dp, 0.0_dp) / ( iwf(iw) + mu_try - energy(ip, 1) )
     end do
     mmat(:, :) = df(:, :) + sc_iw(:, :, iw)
     do iq=1, nstate
@@ -702,9 +717,9 @@ end subroutine scgw_solve_dyson_at_mu
 ! after a bisection search converges, cf and dgam are consistent with the
 ! returned mu without any extra evaluation.
 !=========================================================================
-function scgw_nelec_residual(mu_try, ehf, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec_target, cf, dgam) result(resid)
+function scgw_nelec_residual(mu_try, energy, iwf, df, sc_iw, samp_matsuf, uf_beta, nelec_target, cf, dgam) result(resid)
   real(dp), intent(in)    :: mu_try
-  real(dp), intent(in)    :: ehf(:)
+  real(dp), intent(in)    :: energy(:, :)
   complex(dp), intent(in) :: iwf(:)
   real(dp), intent(in)    :: df(:, :)
   complex(dp), intent(in) :: sc_iw(:, :, :)
@@ -720,19 +735,19 @@ function scgw_nelec_residual(mu_try, ehf, iwf, df, sc_iw, samp_matsuf, uf_beta, 
   integer                  :: ip, iq
   !=====
 
-  nstate = SIZE(ehf)
+  nstate = SIZE(energy, DIM=1)
   allocate(dg_iw(nstate, nstate, SIZE(iwf)))
 
-  call scgw_solve_dyson_at_mu(mu_try, ehf, iwf, df, sc_iw, dg_iw)
+  call scgw_solve_dyson_at_mu(mu_try, energy, iwf, df, sc_iw, dg_iw)
   call sir_fit_zd(samp_matsuf, dg_iw, cf)
 
   do iq=1, nstate
     do ip=1, nstate
-      dgam(ip, iq) = -2.0_dp * DOT_PRODUCT(uf_beta(:), cf(ip, iq, :))
+      dgam(ip, iq) = - spin_fact * DOT_PRODUCT(uf_beta(:), cf(ip, iq, :))
     end do
   end do
 
-  resid = 2.0_dp*SUM(scgw_fermi(ehf(:)-mu_try))
+  resid = spin_fact * SUM(scgw_fermi(energy(:, 1) - mu_try))
   do ip=1, nstate
     resid = resid + dgam(ip, ip)
   end do
@@ -1307,12 +1322,13 @@ end subroutine scgw_selfenergy_tau
 ! affinity, entirely from imaginary-axis data (no analytic continuation).
 ! The equation of motion of G at tau -> beta^- gives the exact hole matrix
 !   Vh_pq = <c_p^+ [H, c_q]> = -[F gamma_s]_pq + (Sigma_c * G)(beta)_pq
-! with gamma_s = gamma/2 (per spin), F = F_HF + dF the correlated Fock, and
+! with gamma_s = gamma/2 (per spin), F = diag(energy) + df the correlated Fock
+! (df = full static part Sigma_x - Vxc + dF, see calculate_scgw), and
 ! the convolution (Sigma_c * G)(beta) = sum_l par(l) cs(:,:,l) cg(:,:,l)
 ! (the same parity trick as the Galitskii-Migdal energy, already computed
 ! as conv by scgw_selfenergy_tau). The generalized eigenproblem
 ! Vh c = lambda gamma_s c gives lambda_k = IP_k (HF limit: Sigma_c=0,
-! F=diag(ehf) => lambda_p = -eps_p, Koopmans). gamma_s is near-singular
+! F=diag(energy) => lambda_p = -eps_p, Koopmans). gamma_s is near-singular
 ! (empty MOs), so it is canonically orthogonalized first, keeping only the
 ! eigenvectors of gamma_s whose eigenvalue exceeds EKT_OCC_THRESH.
 !
@@ -1322,14 +1338,14 @@ end subroutine scgw_selfenergy_tau
 ! its lowest eigenvalue is the LUMO quasiparticle level (HF limit: Koopmans
 ! virtual orbital energies).
 !=========================================================================
-subroutine scgw_ekt(p_matrix_mo, df, ehf, conv)
+subroutine scgw_ekt(p_matrix_mo, df, energy, conv)
   real(dp), intent(in) :: p_matrix_mo(:, :)
   real(dp), intent(in) :: df(:, :)
-  real(dp), intent(in) :: ehf(:)
+  real(dp), intent(in) :: energy(:, :)
   real(dp), intent(in) :: conv(:, :)
   !=====
   real(dp), parameter   :: EKT_OCC_THRESH = 1.0e-6_dp
-  integer               :: nstate, i, nkeep, istart
+  integer               :: nstate, istate, nkeep, istart, ikeep
   real(dp), allocatable :: gamma_s(:, :), f_full(:, :), metric(:, :)
   real(dp), allocatable :: vmat(:, :), n_k(:), u_mat(:, :)
   real(dp), allocatable :: xmat(:, :), tmp(:, :), v_reduced(:, :), branch_eig(:)
@@ -1341,8 +1357,8 @@ subroutine scgw_ekt(p_matrix_mo, df, ehf, conv)
   allocate(gamma_s(nstate, nstate), f_full(nstate, nstate))
   gamma_s(:, :) = p_matrix_mo(:, :) / spin_fact
   f_full(:, :) = df(:, :)
-  do i=1, nstate
-    f_full(i, i) = f_full(i, i) + ehf(i)
+  do istate=1, nstate
+    f_full(istate, istate) = f_full(istate, istate) + energy(istate, 1)
   end do
 
   !
@@ -1359,8 +1375,8 @@ subroutine scgw_ekt(p_matrix_mo, df, ehf, conv)
   nkeep = COUNT(n_k(:) > EKT_OCC_THRESH)
   istart = nstate - nkeep + 1
   allocate(xmat(nstate, nkeep))
-  do i=1, nkeep
-    xmat(:, i) = u_mat(:, istart+i-1) / SQRT(n_k(istart+i-1))
+  do ikeep=1, nkeep
+    xmat(:, ikeep) = u_mat(:, istart+ikeep-1) / SQRT(n_k(istart+ikeep-1))
   end do
 
   allocate(tmp(nstate, nkeep), v_reduced(nkeep, nkeep), branch_eig(nkeep))
@@ -1374,8 +1390,8 @@ subroutine scgw_ekt(p_matrix_mo, df, ehf, conv)
   ! Particle branch: metric = 1-gamma_s, Vp = symmetrized(F_full @ (1-gamma_s) + conv)
   !
   metric(:, :) = -gamma_s(:, :)
-  do i=1, nstate
-    metric(i, i) = metric(i, i) + 1.0_dp
+  do istate=1, nstate
+    metric(istate, istate) = metric(istate, istate) + 1.0_dp
   end do
   call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, f_full, nstate, metric, nstate, 0.0_dp, vmat, nstate)
   vmat(:, :) = vmat(:, :) + conv(:, :)
@@ -1386,8 +1402,8 @@ subroutine scgw_ekt(p_matrix_mo, df, ehf, conv)
   nkeep = COUNT(n_k(:) > EKT_OCC_THRESH)
   istart = nstate - nkeep + 1
   allocate(xmat(nstate, nkeep))
-  do i=1, nkeep
-    xmat(:, i) = u_mat(:, istart+i-1) / SQRT(n_k(istart+i-1))
+  do ikeep=1, nkeep
+    xmat(:, ikeep) = u_mat(:, istart+ikeep-1) / SQRT(n_k(istart+ikeep-1))
   end do
 
   allocate(tmp(nstate, nkeep), v_reduced(nkeep, nkeep), branch_eig(nkeep))
@@ -1416,10 +1432,11 @@ end subroutine scgw_ekt
 ! machinery as its imaginary-frequency GW flavors -- and evaluated on a real
 ! frequency scan around the mean-field starting guess, where the diagonal
 ! quasiparticle equation
-!   E_p = eps_p + dF_pp + Re Sigma_c,pp(E_p - mu)
+!   E_p = eps_p + df_pp + Re Sigma_c,pp(E_p - mu)
+! (df = full static part Sigma_x - Vxc + dF of the reference mean field)
 ! is solved graphically (the frequency argument of Sigma_c is measured from
 ! mu, exactly as in the Dyson equation
-! G(iw) = [iw + mu - ehf - dF - Sigma_c(iw)]^{-1} of scgw_solve_dyson_at_mu;
+! G(iw) = [iw + mu - energy - df - Sigma_c(iw)]^{-1} of scgw_solve_dyson_at_mu;
 ! the solution with the largest spectral weight Z is kept).
 !
 ! Sigma_c is continued rather than dG because its Matsubara data are smooth
@@ -1430,11 +1447,11 @@ end subroutine scgw_ekt
 ! window (+-nomega_sigma*step_sigma) and the ieta broadening reuse the
 ! standard MOLGW input variables of the GW self-energy.
 !=========================================================================
-subroutine scgw_analytic_continuation(sc_iw, iwf, df, ehf, mu, nocc)
+subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
   complex(dp), intent(in) :: sc_iw(:, :, :)   ! nstate x nstate x nwf
   complex(dp), intent(in) :: iwf(:)
   real(dp), intent(in)    :: df(:, :)
-  real(dp), intent(in)    :: ehf(:)
+  real(dp), intent(in)    :: energy(:, :)
   real(dp), intent(in)    :: mu
   integer, intent(in)     :: nocc
   !=====
@@ -1450,7 +1467,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, ehf, mu, nocc)
   character(len=4)         :: level_name(2)
   !=====
 
-  nstate = SIZE(ehf)
+  nstate = SIZE(energy, DIM=1)
   nwf    = SIZE(iwf)
 
   ! Which levels to treat: HOMO (nocc) and LUMO (nocc+1), when they exist
@@ -1500,11 +1517,11 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, ehf, mu, nocc)
       f_in(jw) = sc_iw(pstate, pstate, iw)
     end do
 
-    ! Starting guess (relative to mu): the correlated mean-field level eps_p + dF_pp
-    e_start = ehf(pstate) + df(pstate, pstate) - mu
+    ! Starting guess (relative to mu): the correlated static level eps_p + df_pp
+    e_start = energy(pstate, 1) + df(pstate, pstate) - mu
 
     !
-    ! QP equation on the scan grid: lhs = E (absolute), rhs = eps_p + dF_pp + Re Sigma_c,pp(E-mu)
+    ! QP equation on the scan grid: lhs = E (absolute), rhs = eps_p + df_pp + Re Sigma_c,pp(E-mu)
     ! ieta sign follows MOLGW's convention: -ieta above mu, +ieta below
     !
     do iomega=-nomega_sigma, nomega_sigma
@@ -1512,7 +1529,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, ehf, mu, nocc)
       sign_eta = -SIGN(1.0_dp, omega(iomega))
       lhs(iomega) = omega(iomega) + mu
       sigma_z     = pade(z_in, f_in, CMPLX(omega(iomega), 0.0_dp, dp) + sign_eta * ieta)
-      rhs(iomega) = ehf(pstate) + df(pstate, pstate) + sigma_z%re
+      rhs(iomega) = energy(pstate, 1) + df(pstate, pstate) + sigma_z%re
     end do
 
     call scgw_find_fixed_point(lhs, rhs, e_qp(ilevel), z_qp(ilevel))
@@ -1526,11 +1543,12 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, ehf, mu, nocc)
     end if
   end do
 
-  write(stdout, '(/,1x,a)') 'level  state      eps_HF (eV)   eps_HF+dF (eV)      E_QP (eV)         Z'
+  write(stdout, '(/,1x,a)') 'level  state     eps_ref (eV)  eps_ref+dF (eV)      E_QP (eV)         Z'
   do ilevel=1, nlevel
     pstate = level_state(ilevel)
     write(stdout, '(1x,a4,3x,i5,3(3x,f12.6),3x,f8.4)') level_name(ilevel), pstate, &
-      ehf(pstate) * Ha_eV, (ehf(pstate) + df(pstate, pstate)) * Ha_eV, e_qp(ilevel) * Ha_eV, z_qp(ilevel)
+      energy(pstate, 1) * Ha_eV, (energy(pstate, 1) + df(pstate, pstate)) * Ha_eV, &
+      e_qp(ilevel) * Ha_eV, z_qp(ilevel)
   end do
   if( nlevel == 2 ) then
     write(stdout, '(3x,a,f12.6,a)') 'scGW AC HOMO energy   (eV): ', e_qp(1) * Ha_eV
@@ -1754,10 +1772,11 @@ end subroutine sir_eval_dz
 ! (postscf='SCGW') then fails cleanly through call die() below.
 !=========================================================================
 subroutine calculate_scgw(occupation, energy, c_matrix, &
-                          hamiltonian_kinetic, hamiltonian_nucleus, nuc_nuc, escgw)
+                          hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, nuc_nuc, escgw)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
+  real(dp), intent(in)  :: hamiltonian_fock(:, :, :)
   real(dp), intent(in)  :: nuc_nuc
   real(dp), intent(out) :: escgw
   !=====

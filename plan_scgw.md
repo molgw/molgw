@@ -50,3 +50,4 @@ Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv
 - [x] remove the self-consistent check on scgw_s_tol, remove this input variable
 - [x] in a new version of the python script scgw_dg_v5.py, there is a section 7 that implements the search of HOMO and LUMO energies with extended Koopman's theorem. Translate this in the m_scgw.f90 with a new routine named scgw_ekt()
 - [x] in a new subroutine inside m_scgw.f90, code an analytic continuation strategy based on sigmac or deltaG (up to you), to evaluate the HOMO and LUMO energies. Output them.
+- [x] current code is restricted to HF mean-field input, generalize it to any global hybrid functional (no range separation). Don't forget the Vxc expectation values in Dyson equation. Remove the hard stop on scf='HF'

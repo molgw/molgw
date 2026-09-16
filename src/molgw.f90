@@ -718,7 +718,7 @@ program molgw
   if( calc_type%is_scgw ) then
 
     en_mbpt = en_gks
-    call calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, &
+    call calculate_scgw(occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, &
                         en_mbpt%nuc_nuc, en_mbpt%total)
 
     write(stdout, '(a,2x,f19.10,/)') ' scGW Total Energy (Ha):', en_mbpt%total
