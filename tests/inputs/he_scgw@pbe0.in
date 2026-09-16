@@ -8,6 +8,7 @@
  basis='cc-pVTZ'
  auxil_basis='cc-pVTZ-RI'
 
+ selfenergy_state_range=1
 
  postscf='SCGW'
  mpi_poorman='yes'
