@@ -64,7 +64,7 @@ module m_scgw
   use m_mpi, only: world, poorman, is_iomaster
   use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, &
-                           ieta, nomega_sigma, step_sigma, scgw_diis_history
+                           ieta, nomega_sigma, step_sigma, scgw_diis_history, print_yaml_, unit_yaml
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
   use m_numerical_tools, only: pade
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
@@ -135,7 +135,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :), conv(:, :)
   real(dp), allocatable :: sx_m_vxc(:, :), dstat(:, :)
-  real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
+  real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay, ekin, enuc
   integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
   !
@@ -149,7 +149,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   complex(dp), allocatable :: iwf(:), iwb(:)
   real(dp), allocatable    :: uf_tauf(:, :), uf_taub(:, :), uf_taubr(:, :), uf_beta(:), ub_tauf(:, :)
   real(dp), allocatable    :: uf_beta_mat(:, :)
-  real(dp)                :: beta_pt(1)
+  real(dp)                 :: beta_pt(1)
   real(dp), allocatable    :: par(:)
   !
   ! self-consistency loop working arrays: all (n2,n2,npts) -- see the
@@ -476,7 +476,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call timer_scgw_energy%start()
 
     call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo, veff_gamma)
-    e_tot = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
+    e_tot = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
 
     decay = MAXVAL(ABS(cf(:, :, lf))) / MAX(MAXVAL(ABS(cf(:, :, 1))), 1.0e-300_dp)
 
@@ -494,11 +494,43 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   end do
 
+  deallocate(h_mo)
+
   if( .NOT. converged ) call issue_warning('calculate_scgw: scGW cycle did NOT converge within scgw_maxiter iterations')
 
-  write(stdout, '(1x,a,f16.8)')   'scGW total energy  (Ha): ', e_tot
-  write(stdout, '(1x,a,f16.8)')   'Reference energy   (Ha): ', e_hf
-  write(stdout, '(1x,a,f16.8,/)') 'GM correlation     (Ha): ', ec
+  write(stdout, '(1x,a,f16.8)')   'HF energy with input density matrix (Ha): ', e_hf
+  write(stdout, '(1x,a,f16.8)')   'HF energy with scGW  density matrix (Ha): ', e_tot - ec
+  write(stdout, '(1x,a,f16.8)')   'GM correlation     (Ha): ', ec
+  write(stdout, '(1x,a,f16.8,/)') 'scGW total energy  (Ha): ', e_tot
+
+  if( print_yaml_ .AND. is_iomaster ) then
+
+    allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
+    h_ao_core(:, :) = hamiltonian_kinetic(:, :)
+    call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
+    h_mo(:, :) = h_mo3(:, :, 1)
+    ekin = scgw_trace_matmul(h_mo, p_matrix_mo)
+    h_ao_core(:, :) = hamiltonian_nucleus(:, :)
+    call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
+    h_mo(:, :) = h_mo3(:, :, 1)
+    enuc = scgw_trace_matmul(h_mo, p_matrix_mo)
+    deallocate(h_ao_core, h_mo3, h_mo)
+
+    if( converged ) then
+      write(unit_yaml, '(/,a)') 'scgw is converged: True'
+    else
+      write(unit_yaml, '(/,a)') 'scgw is converged: False'
+    end if
+    write(unit_yaml, '(/,a)') 'scgw energy:'
+    write(unit_yaml, '(4x,a)')            'unit: Ha'
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'total:               ', e_tot
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'total exx:           ', e_tot - ec
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'nucleus-nucleus:     ', nuc_nuc
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'kinetic:             ', ekin
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'electron-nucleus:    ', enuc
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'hartree+exchange:    ', e_tot - ec  - nuc_nuc - ekin - enuc
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'gm correlation:      ', ec
+  end if
 
   !
   ! Post-processing uses quantities that are mutually consistent with the
@@ -1634,6 +1666,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
   real(dp)                 :: e_qp(2), z_qp(2)
   integer                  :: level_state(2)
   character(len=4)         :: level_name(2)
+  character(len=6)         :: char6
   !=====
 
   nstate = SIZE(energy, DIM=1)
@@ -1725,6 +1758,16 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
     write(stdout, '(3x,a,f12.6,a)') 'scGW AC HOMO-LUMO gap (eV): ', (e_qp(2) - e_qp(1)) * Ha_eV
   else
     write(stdout, *)
+  end if
+
+  if( print_yaml_ .AND. is_iomaster ) then
+    write(unit_yaml, '(/,a)') 'scgw ac energies:'
+    write(unit_yaml, '(4x,a)') 'unit: eV'
+    write(unit_yaml, '(4x,a)') 'spin channel 1:'
+    do ilevel=1, nlevel
+      write(char6, '(i6)') level_state(ilevel)
+      write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp(ilevel) * Ha_eV
+    end do
   end if
 
   deallocate(used, z_in, f_in, omega, lhs, rhs)

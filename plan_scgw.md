@@ -52,3 +52,4 @@ Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv
 - [x] in a new subroutine inside m_scgw.f90, code an analytic continuation strategy based on sigmac or deltaG (up to you), to evaluate the HOMO and LUMO energies. Output them.
 - [x] current code is restricted to HF mean-field input, generalize it to any global hybrid functional (no range separation). Don't forget the Vxc expectation values in Dyson equation. Remove the hard stop on scf='HF'
 - [x] implement DIIS mixing in scgw. Do not reuse the routines in m_scf.f90. Create new internal routines in scgw. Create input variable scgw_diis_history (default=3).
+- [x] in m_scgw.f90, print scGW total energy, and scGW AC HOMO and LUMO into the main yaml output file.
