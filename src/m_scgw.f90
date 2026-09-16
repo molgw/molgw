@@ -58,7 +58,7 @@ module m_scgw
   use m_mpi, only: world, poorman, is_iomaster
   use m_inputparam, only: nspin, has_auxil_basis, scf, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol
-  use m_linear_algebra, only: invert
+  use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
   use m_scalapack, only: NUMROC, NDEL, INDXL2G, first_row, first_col
@@ -112,7 +112,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable :: eps(:)
   real(dp), allocatable :: h_ao_core(:, :), h_mo3(:, :, :)
   real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
-  real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :)
+  real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :), conv(:, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
   integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
@@ -318,6 +318,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   ! 4. allocate the self-consistency loop working arrays
   !
   allocate(df(nstate, nstate), p_matrix_mo(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
+  allocate(conv(nstate, nstate))
   allocate(dgam(nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
 
@@ -427,7 +428,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     !
     ! Self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
     !
-    call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec)
+    call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv)
 
     ! Change in sigma(iw) 
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
@@ -460,6 +461,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   write(stdout, '(1x,a,f16.8)')   'scGW total energy  (Ha): ', e_tot
   write(stdout, '(1x,a,f16.8)')   'HF total energy    (Ha): ', e_hf
   write(stdout, '(1x,a,f16.8,/)') 'GM correlation     (Ha): ', ec
+
+  call scgw_ekt(p_matrix_mo, df, eps, conv, nocc)
 
   escgw = e_tot
 
@@ -1194,9 +1197,12 @@ end subroutine scgw_screened_w_tau
 ! Sigma_c(tau_F) = - sum_{PQ,rs} (pr|P) G_rs(tau) Wc_PQ(tau) (sq|Q)
 ! transformed to fermionic IR coefficients cs and back to i*w (sc_iw_new).
 ! Also evaluates the Galitskii-Migdal correlation energy
-!   Ec = - sum_l par(l) Tr[cs(:,:,l) cg(:,:,l)]
+!   Ec = - sum_l par(l) Tr[cs(:,:,l) cg(:,:,l)] = -Tr[conv]
+! and the (Sigma_c * G)(beta) convolution matrix conv = sum_l par(l) cs(:,:,l)
+! cg(:,:,l) itself (same parity trick, kept un-traced): scgw_ekt() reuses it
+! as-is, so cs and cg stay purely internal to this routine.
 !=========================================================================
-subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec)
+subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv)
   real(dp), intent(in)     :: eri3moP(:, :, :)
   real(dp), intent(in)     :: gtf(:, :, :)
   real(dp), intent(in)     :: wc_tf(:, :, :)
@@ -1205,6 +1211,7 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
   real(dp), intent(in)     :: par(:)
   complex(dp), intent(out) :: sc_iw_new(:, :, :)
   real(dp), intent(out)    :: ec
+  real(dp), intent(out)    :: conv(:, :)
   !=====
   integer                  :: naux, nstate, ntauf, ntauf_local, lf
   real(dp), allocatable    :: tmat(:, :), umat(:, :)
@@ -1273,16 +1280,128 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
   call timer_scgw_self_sparseir%stop()
 
   !
-  ! Galitskii-Migdal energy
+  ! (Sigma_c * G)(beta) = sum_l par(l) cs(:,:,l) @ cg(:,:,l), and the
+  ! Galitskii-Migdal energy Ec = -Tr[conv] (same parity trick)
   !
-  ec = 0.0_dp
+  conv(:, :) = 0.0_dp
   do il=1, lf
-    ec = ec - par(il) * scgw_trace_matmul(cs(:, :, il), cg(:, :, il))
+    call DGEMM('N', 'N', nstate, nstate, nstate, par(il), &
+               cs(:, :, il), nstate, cg(:, :, il), nstate, &
+               1.0_dp, conv, nstate)
+  end do
+  ec = 0.0_dp
+  do il=1, nstate
+    ec = ec - conv(il, il)
   end do
 
   call timer_scgw_selfenergy%stop()
 
 end subroutine scgw_selfenergy_tau
+
+
+!=========================================================================
+! Extended Koopmans' Theorem (EKT) ionization potential and electron
+! affinity, entirely from imaginary-axis data (no analytic continuation).
+! The equation of motion of G at tau -> beta^- gives the exact hole matrix
+!   Vh_pq = <c_p^+ [H, c_q]> = -[F gamma_s]_pq + (Sigma_c * G)(beta)_pq
+! with gamma_s = gamma/2 (per spin), F = F_HF + dF the correlated Fock, and
+! the convolution (Sigma_c * G)(beta) = sum_l par(l) cs(:,:,l) cg(:,:,l)
+! (the same parity trick as the Galitskii-Migdal energy, already computed
+! as conv by scgw_selfenergy_tau). The generalized eigenproblem
+! Vh c = lambda gamma_s c gives lambda_k = IP_k (HF limit: Sigma_c=0,
+! F=diag(eps) => lambda_p = -eps_p, Koopmans). gamma_s is near-singular
+! (empty MOs), so it is canonically orthogonalized first, keeping only the
+! eigenvectors of gamma_s whose eigenvalue exceeds EKT_OCC_THRESH.
+!
+! The particle branch (tau -> 0^+) gives the exact attachment matrix
+!   Vp = +F(1-gamma_s) + (Sigma_c * G)(beta)
+! with the SAME conv (by fermionic antiperiodicity), metric (1-gamma_s):
+! its lowest eigenvalue is the LUMO quasiparticle level (HF limit: Koopmans
+! virtual orbital energies).
+!=========================================================================
+subroutine scgw_ekt(p_matrix_mo, df, eps, conv, nocc)
+  real(dp), intent(in) :: p_matrix_mo(:, :)
+  real(dp), intent(in) :: df(:, :)
+  real(dp), intent(in) :: eps(:)
+  real(dp), intent(in) :: conv(:, :)
+  integer, intent(in)  :: nocc
+  !=====
+  real(dp), parameter   :: EKT_OCC_THRESH = 1.0e-6_dp
+  integer               :: nstate, i, nkeep, istart
+  real(dp), allocatable :: gamma_s(:, :), f_full(:, :), metric(:, :)
+  real(dp), allocatable :: vmat(:, :), n_k(:), u_mat(:, :)
+  real(dp), allocatable :: xmat(:, :), tmp(:, :), v_reduced(:, :), branch_eig(:)
+  real(dp)              :: ehomo, elumo
+  !=====
+
+  nstate = SIZE(p_matrix_mo, 1)
+
+  allocate(gamma_s(nstate, nstate), f_full(nstate, nstate))
+  gamma_s(:, :) = 0.5_dp * p_matrix_mo(:, :)
+  f_full(:, :) = df(:, :)
+  do i=1, nstate
+    f_full(i, i) = f_full(i, i) + eps(i)
+  end do
+
+  !
+  ! Hole branch: metric = gamma_s, Vh = symmetrized(-F_full @ gamma_s + conv)
+  !
+  allocate(vmat(nstate, nstate), metric(nstate, nstate))
+  call DGEMM('N', 'N', nstate, nstate, nstate, -1.0_dp, f_full, nstate, gamma_s, nstate, 0.0_dp, vmat, nstate)
+  vmat(:, :) = vmat(:, :) + conv(:, :)
+  vmat(:, :) = 0.5_dp * (vmat(:, :) + TRANSPOSE(vmat(:, :)))
+  metric(:, :) = gamma_s(:, :)
+
+  allocate(n_k(nstate), u_mat(nstate, nstate))
+  call diagonalize(' ', metric, n_k, u_mat)
+  nkeep = COUNT(n_k(:) > EKT_OCC_THRESH)
+  istart = nstate - nkeep + 1
+  allocate(xmat(nstate, nkeep))
+  do i=1, nkeep
+    xmat(:, i) = u_mat(:, istart+i-1) / SQRT(n_k(istart+i-1))
+  end do
+
+  allocate(tmp(nstate, nkeep), v_reduced(nkeep, nkeep), branch_eig(nkeep))
+  call DGEMM('N', 'N', nstate, nkeep, nstate, 1.0_dp, vmat, nstate, xmat, nstate, 0.0_dp, tmp, nstate)
+  call DGEMM('T', 'N', nkeep, nkeep, nstate, 1.0_dp, xmat, nstate, tmp, nstate, 0.0_dp, v_reduced, nkeep)
+  call diagonalize_wo_vectors(' ', v_reduced, branch_eig)
+  ehomo = -branch_eig(1)
+  deallocate(n_k, u_mat, xmat, tmp, v_reduced, branch_eig)
+
+  !
+  ! Particle branch: metric = 1-gamma_s, Vp = symmetrized(F_full @ (1-gamma_s) + conv)
+  !
+  metric(:, :) = -gamma_s(:, :)
+  do i=1, nstate
+    metric(i, i) = metric(i, i) + 1.0_dp
+  end do
+  call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, f_full, nstate, metric, nstate, 0.0_dp, vmat, nstate)
+  vmat(:, :) = vmat(:, :) + conv(:, :)
+  vmat(:, :) = 0.5_dp * (vmat(:, :) + TRANSPOSE(vmat(:, :)))
+
+  allocate(n_k(nstate), u_mat(nstate, nstate))
+  call diagonalize(' ', metric, n_k, u_mat)
+  nkeep = COUNT(n_k(:) > EKT_OCC_THRESH)
+  istart = nstate - nkeep + 1
+  allocate(xmat(nstate, nkeep))
+  do i=1, nkeep
+    xmat(:, i) = u_mat(:, istart+i-1) / SQRT(n_k(istart+i-1))
+  end do
+
+  allocate(tmp(nstate, nkeep), v_reduced(nkeep, nkeep), branch_eig(nkeep))
+  call DGEMM('N', 'N', nstate, nkeep, nstate, 1.0_dp, vmat, nstate, xmat, nstate, 0.0_dp, tmp, nstate)
+  call DGEMM('T', 'N', nkeep, nkeep, nstate, 1.0_dp, xmat, nstate, tmp, nstate, 0.0_dp, v_reduced, nkeep)
+  call diagonalize_wo_vectors(' ', v_reduced, branch_eig)
+  elumo = branch_eig(1)
+  deallocate(n_k, u_mat, xmat, tmp, v_reduced, branch_eig)
+
+  write(stdout, '(1x,a)') 'Extended Koopmans Theorem (EKT) @ scGW'
+  write(stdout, '(3x,a,f12.6,a)') 'scGW HOMO energy   (eV): ', ehomo * Ha_eV
+  write(stdout, '(3x,a,f12.6,a)') 'scGW LUMO energy   (eV): ', elumo * Ha_eV
+  write(stdout, '(3x,a,f12.6,a)') 'scGW HOMO-LUMO gap (eV): ', (elumo - ehomo) * Ha_eV
+
+
+end subroutine scgw_ekt
 
 
 !=========================================================================

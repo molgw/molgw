@@ -44,3 +44,4 @@ In scgw_polarizability_tau, do not introduce full sized arrays. pi_tau, pi_coeff
 Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv_real everywhere in the module.
 - [x] last large array is wc_tf. Use ntauf_local instead of ntauf for the last index. Modify scgw_screened_w_tau and scgw_selfenergy_tau routines accordingly
 - [x] remove the self-consistent check on scgw_s_tol, remove this input variable
+- [x] in a new version of the python script scgw_dg_v5.py, there is a section 7 that implements the search of HOMO and LUMO energies with extended Koopman's theorem. Translate this in the m_scgw.f90 with a new routine named scgw_ekt()
