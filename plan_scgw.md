@@ -44,13 +44,3 @@ In scgw_polarizability_tau, do not introduce full sized arrays. pi_tau, pi_coeff
 Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv_real everywhere in the module.
 - [x] last large array is wc_tf. Use ntauf_local instead of ntauf for the last index. Modify scgw_screened_w_tau and scgw_selfenergy_tau routines accordingly
 - [x] remove the self-consistent check on scgw_s_tol, remove this input variable
-
-  Done: removed the scgw_s_tol entry from input_variables.yaml and regenerated input_variable_declaration.f90,
-  input_variables.f90, echo_input_variables.f90, echo_input_variables_yaml.f90, input_variables_logical.f90,
-  docs/input_variables.md and docs/input_variables.html via `python3 utils/input_variables.py`. In m_scgw.f90,
-  dropped scgw_s_tol from the `use m_inputparam` import list and simplified the convergence check from
-  `ABS(e_tot-e_old) < scgw_e_tol .AND. ds < scgw_s_tol` to just `ABS(e_tot-e_old) < scgw_e_tol` -- ds itself is
-  still computed and printed each iteration (the `|dSigma|=` diagnostic), just no longer gates convergence.
-  Removed the scgw_s_tol=1.0e-5 override from tests/inputs/he_scgw.in (the only test that set it). Verified:
-  strict compile clean in all 3 configs, full rebuild, 3 scGW tests pass at NP=1/2/4, full suite 214/214 files
-  1056/1056 checks.

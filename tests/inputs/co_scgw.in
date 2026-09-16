@@ -5,7 +5,9 @@
  tolscf=1.0e-10
 
  basis='cc-pVDZ'
- auxil_basis='cc-pVDZ-RI'
+ auxil_basis='pauto'
+
+ eri3_filter_tolerance=5.0e-2
 
  scgw_beta=101.
  scgw_mixing=0.75

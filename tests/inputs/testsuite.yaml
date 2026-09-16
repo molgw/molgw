@@ -3937,17 +3937,17 @@ lih_scgw.in:
             reference: -8.0210442447
             tolerance: 5.0e-06
 co_scgw.in:
-    description: scGW CO molecule cc-pVDZ with RI
+    description: scGW CO molecule cc-pVDZ with filtered RI
     keywords: [scGW]
     requirements: [HAVE_SPARSE_IR]
     checks:
     -   SCF Total Energy:
-            reference: -112.7477135855
+            reference: -112.7579339235
             tolerance: 1.0e-07
     -   scGW Total Energy:
-            reference: -113.05863626  
+            reference: -113.0685606126
             tolerance: 5.0e-06
     -    GM correlation:
-            reference: -0.54957835
+            reference: -0.54905816
             tolerance: 5.0e-06
 ...
