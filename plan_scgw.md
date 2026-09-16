@@ -6,6 +6,10 @@ based on pyscf and sparse-ir libraries
 Goal:
 translate the python code into MOLGW fortran routines.
 
+Instructions:
+Do not write text in this file.
+Just tickmark the items when they are done
+
 Plan
 
 - [x] create a module `m_sparse_ir_tools.f90` following the spirit of `m_libxc_tools.f90` that contains all the interfaces to call the C API of sparce-ir using `ISO_C_BINDING`
@@ -45,3 +49,4 @@ Eliminate pi_iv_cmplx_full. Transform pi_iv_cmplx into a real-valued array pi_iv
 - [x] last large array is wc_tf. Use ntauf_local instead of ntauf for the last index. Modify scgw_screened_w_tau and scgw_selfenergy_tau routines accordingly
 - [x] remove the self-consistent check on scgw_s_tol, remove this input variable
 - [x] in a new version of the python script scgw_dg_v5.py, there is a section 7 that implements the search of HOMO and LUMO energies with extended Koopman's theorem. Translate this in the m_scgw.f90 with a new routine named scgw_ekt()
+- [x] in a new subroutine inside m_scgw.f90, code an analytic continuation strategy based on sigmac or deltaG (up to you), to evaluate the HOMO and LUMO energies. Output them.

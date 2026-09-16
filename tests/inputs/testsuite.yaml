@@ -3925,6 +3925,12 @@ he_scgw.in:
     -   scGW Total Energy:
             reference: -2.9197150432
             tolerance: 1.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -24.424389
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -24.409332
+            tolerance: 1.0e-04
 lih_scgw.in:
     description: scGW LiH molecule cc-pVDZ with RI
     keywords: [scGW]
@@ -3936,6 +3942,12 @@ lih_scgw.in:
     -   scGW Total Energy:
             reference: -8.0210442447
             tolerance: 5.0e-06
+    -   scGW EKT HOMO energy:
+            reference:  -7.780852
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference:  -7.748442
+            tolerance: 1.0e-04
 co_scgw.in:
     description: scGW CO molecule cc-pVDZ with filtered RI
     keywords: [scGW]
@@ -3950,4 +3962,10 @@ co_scgw.in:
     -    GM correlation:
             reference: -0.54905816
             tolerance: 5.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -14.135359
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -13.543961
+            tolerance: 1.0e-04
 ...
