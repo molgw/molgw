@@ -227,8 +227,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     p_matrix_mo_hf0(istate, istate) = occupation(istate, 1)
   end do
 
-  write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (Ha) = ', &
-                                                 energy(MIN(nocc+1, nstate), 1) - energy(MAX(nocc, 1), 1)
+  write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (eV) = ', &
+                                                 (energy(MIN(nocc+1, nstate), 1) - energy(MAX(nocc, 1), 1)) * Ha_eV
 
   call timer_scgw_setup%start()
 
@@ -483,7 +483,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call timer_scgw_energy%stop()
 
     write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
-      'scGW it=', iscf, 'E=', e_tot, 'Ec=', ec, 'mu=', mu, '|dSigma|=', ds, 'IR-decay=', decay
+      'scGW it=', iscf, 'E total(Ha):', e_tot, 'Ec (Ha):', ec, 'mu (eV):', mu * Ha_eV, '|dSigma|=', ds, 'IR-decay=', decay
 
     if( ABS(e_tot - e_old) < scgw_e_tol ) then
       converged = .TRUE.
@@ -1737,6 +1737,9 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
                          // ' in the scanned range. Increase nomega_sigma or step_sigma.')
       e_qp(pstate) = rhs(0)
       z_qp(pstate) = 1.0_dp
+    else if(  z_qp(pstate) < 0.6_dp ) then
+      write(char6, '(i6)') pstate
+      call issue_warning('scgw_analytic_continuation: low QP weight for state: ' // TRIM(ADJUSTL(char6)))
     end if
   end do
 
@@ -1749,7 +1752,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
   if( nsemin <= nocc ) ihomo = MAXLOC(e_qp(nsemin:MIN(nocc, nsemax)), DIM=1) + nsemin - 1
   if( nsemax > nocc )  ilumo = MINLOC(e_qp(MAX(nocc+1, nsemin):nsemax), DIM=1) + MAX(nocc+1, nsemin) - 1
 
-  write(stdout, '(/,1x,a)') 'state     eps_ref (eV)  eps_ref+dF (eV)      E_QP (eV)         Z'
+  write(stdout, '(/,1x,a)') 'state     E_gKS (eV)  Fock[G] (eV)      E_QP (eV)         Z'
   do pstate=nsemin, nsemax
     write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4)') pstate, &
       energy(pstate, 1) * Ha_eV, (energy(pstate, 1) + df(pstate, pstate)) * Ha_eV, &
@@ -1763,6 +1766,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
   if( ihomo > 0 .AND. ilumo > 0 ) &
     write(stdout, '(3x,a,f12.6,a)') 'scGW AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
   write(stdout, *)
+
 
   if( print_yaml_ .AND. is_iomaster ) then
     write(unit_yaml, '(/,a)') 'scgw ac energies:'
