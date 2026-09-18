@@ -50,6 +50,13 @@
 !   E     = Omega + mu N   (the T*S term is dropped)
 ! Both are stationary at self-consistency, where they coincide.
 !
+! postscf='SCGF2' runs the same machinery with the second-order self-energy
+! Sigma^(2) = Sigma^(2d) + Sigma^(2x) (per spin, closed shell):
+!   direct:   the bare Wc = Pi replaces the resummed (1-Pi)^{-1} Pi
+!   exchange: Sigma^(2x)_ij(tau) = - sum (ik|mq)(pl|jn) G_kl(tau) G_mn(tau) G_pq(beta-tau)
+! Phi^(2) = Phi^(2d) + Phi^(2x), with Phi^(2d) = -1/(4 beta) sum_nu Tr[Pi(inu)^2]
+! and Phi^(2x) = 1/2 (1/beta) sum_n Tr[Sigma^(2x)(iw_n) G(iw_n)] (4 G lines).
+!
 ! Every physical tau/Matsubara-dependent quantity (G, Pi, Wc, Sigma_c, and
 ! their IR coefficients) is stored with its two MO/auxiliary indices FIRST
 ! and the sampling/IR-coefficient index LAST: array(:,:,ipoint). Since
@@ -163,6 +170,11 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: par(:)
   real(dp), allocatable    :: ub_zero(:, :)
   real(dp)                 :: omega_k, omega_lw, phi_c, e_k, e_lw
+  ! scGF2 only: G(beta - tau_F) for the second-order exchange, and the
+  ! exchange part of the GM energy (for Phi^(2x))
+  real(dp), allocatable    :: betatauf(:), betatauf_safe(:), betatauf_sign(:)
+  real(dp), allocatable    :: uf_taufr(:, :), ghf_taufr(:, :), gtfr(:, :, :)
+  real(dp)                 :: ec_x
   !
   ! self-consistency loop working arrays: all (n2,n2,npts) -- see the
   ! module header for why.
@@ -177,7 +189,11 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   !=====
 
   write(stdout, '(/,1x,a)') '=================================================='
-  write(stdout, '(1x,a)')   'Finite-temperature self-consistent GW (scGW)'
+  if( calc_type%is_scgf2 ) then
+    write(stdout, '(1x,a)')   'Finite-temperature self-consistent GF2 (scGF2)'
+  else
+    write(stdout, '(1x,a)')   'Finite-temperature self-consistent GW (scGW)'
+  end if
   write(stdout, '(1x,a)')   'IR / sparse-ir formulation, restricted HF or global-hybrid reference'
   write(stdout, '(1x,a,/)') '=================================================='
 
@@ -357,6 +373,15 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   allocate(par(lf))
   call scgw_compute_parity(funcs_uf, par)
 
+  ! fermionic u_l(beta - tau_F), only needed by the scGF2 exchange term
+  if( calc_type%is_scgf2 ) then
+    allocate(betatauf(ntauf), betatauf_safe(ntauf), betatauf_sign(ntauf), uf_taufr(ntauf, lf))
+    betatauf(:) = scgw_beta - tauf(:)
+    call scgw_reduce_tau_fermionic(betatauf, betatauf_safe, betatauf_sign)
+    call sir_eval_u(funcs_uf, betatauf_safe, uf_taufr)
+    uf_taufr(:, :) = uf_taufr(:, :) * SPREAD(betatauf_sign(:), DIM=2, NCOPIES=lf)
+  end if
+
   ! bosonic u_l(tau=0), only needed by the Luttinger-Ward Phi_c
   if( scgw_lw_ ) then
     allocate(ub_zero(1, lb))
@@ -387,6 +412,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW G(tau_F)', gtf, nstate, nstate, ntauf)
   call clean_allocate('scGW G(tau_B)', gtb, nstate, nstate, ntaub)
   call clean_allocate('scGW G(beta-tau_B)', gtbr, nstate, nstate, ntaub)
+  if( calc_type%is_scgf2 ) then
+    allocate(ghf_taufr(ntauf, nstate))
+    call clean_allocate('scGF2 G(beta-tau_F)', gtfr, nstate, nstate, ntauf)
+  end if
   nwb_local = scgw_numroc(nwb)
   call clean_allocate('scGW Pi(inu)', pi_iv, naux, naux, MAX(nwb_local, 1))  ! distributed by nwb
   ntauf_local = scgw_numroc(ntauf)
@@ -466,6 +495,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
       gtb(pstate, pstate, :)  = gtb(pstate, pstate, :)  + ghf_taub(:, pstate)
       gtbr(pstate, pstate, :) = gtbr(pstate, pstate, :) + ghf_taubr(:, pstate)
     end do
+    if( calc_type%is_scgf2 ) then
+      call scgw_g_hf_tau(betatauf, mu, energy, ghf_taufr)
+      call scgw_tau_from_coeffs(uf_taufr, cf, gtfr)
+      do pstate=1, nstate
+        gtfr(pstate, pstate, :) = gtfr(pstate, pstate, :) + ghf_taufr(:, pstate)
+      end do
+    end if
 
     call timer_scgw_dyson%stop()
 
@@ -484,7 +520,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     !
     ! Self-energy Sigma_c(tau_F) = -G(tau) Wc(tau), to iw
     !
-    call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv)
+    ec_x = 0.0_dp
+    if( calc_type%is_scgf2 ) then
+      call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv, &
+                               gtfr=gtfr, ec_x=ec_x)
+    else
+      call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv)
+    end if
 
     !
     ! Klein and Luttinger-Ward functionals (optional diagnostic): Klein
@@ -494,7 +536,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     if( scgw_lw_ ) then
       call scgw_lw_energy(mu, energy, h_mo, dstat, sc_iw, veff_dgamma + sx_m_vxc, sc_iw_new, ec, &
                           iwf, p_matrix_mo, gtf, pi_iv, &
-                          samp_tauf, samp_matsuf, samp_matsub, uf_beta, ub_zero, par, omega_k, omega_lw, phi_c)
+                          samp_tauf, samp_matsuf, samp_matsub, uf_beta, ub_zero, par, 0.5_dp * ec_x, &
+                          omega_k, omega_lw, phi_c)
     end if
 
     ! Change in sigma(iw) 
@@ -564,7 +607,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   en_mbpt%total    = e_tot
 
   write(stdout, '(1x,a,f16.8,/)') 'HF energy with input density matrix (Ha): ', e_hf
-  write(stdout, '(1x,a)') 'scGW Galitskii-Migdal energy decomposition'
+  write(stdout, '(1x,a)') TRIM(scgw_label()) // ' Galitskii-Migdal energy decomposition'
   write(stdout, '(a25,1x,f19.10)') 'Nucleus-Nucleus (Ha):', en_mbpt%nuc_nuc
   write(stdout, '(a25,1x,f19.10)') 'Kinetic Energy  (Ha):', en_mbpt%kinetic
   write(stdout, '(a25,1x,f19.10)') 'Nucleus Energy  (Ha):', en_mbpt%nucleus
@@ -575,8 +618,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   write(stdout, '(a25,1x,f19.10,/)') 'GM Total Energy (Ha):', en_mbpt%total
   if( scgw_lw_ ) then
     write(stdout, '(1x,a,f16.8)')   'LW Phi_c           (Ha): ', phi_c
-    write(stdout, '(1x,a,f16.8)')   'scGW Klein energy  (Ha): ', e_k
-    write(stdout, '(1x,a,f16.8,/)') 'scGW LW energy     (Ha): ', e_lw
+    write(stdout, '(1x,a,f16.8)')   TRIM(scgw_label()) // ' Klein energy  (Ha): ', e_k
+    write(stdout, '(1x,a,f16.8,/)') TRIM(scgw_label()) // ' LW energy     (Ha): ', e_lw
   end if
 
   if( print_yaml_ .AND. is_iomaster ) then
@@ -634,6 +677,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_deallocate('scGW Pi(inu)', pi_iv)
   call clean_deallocate('scGW Wc(tau_F)', wc_tf)
   if( ALLOCATED(ub_zero) ) deallocate(ub_zero)
+  if( calc_type%is_scgf2 ) then
+    call clean_deallocate('scGF2 G(beta-tau_F)', gtfr)
+    deallocate(ghf_taufr, betatauf, betatauf_safe, betatauf_sign, uf_taufr)
+  end if
 
   call spir_funcs_release(funcs_uf)
   call spir_funcs_release(funcs_ub)
@@ -670,7 +717,8 @@ end subroutine calculate_scgw
 !=========================================================================
 subroutine scgw_lw_energy(mu, energy, h_mo, dstat_in, sc_in, dstat_out, sc_out, ec_out, &
                           iwf, p_matrix_mo, gtf, pi_iv, &
-                          samp_tauf, samp_matsuf, samp_matsub, uf_beta, ub_zero, par, omega_k, omega_lw, phi_c)
+                          samp_tauf, samp_matsuf, samp_matsub, uf_beta, ub_zero, par, phi_extra, &
+                          omega_k, omega_lw, phi_c)
   real(dp), intent(in)     :: mu
   real(dp), intent(in)     :: energy(:, :)
   real(dp), intent(in)     :: h_mo(:, :)
@@ -685,6 +733,7 @@ subroutine scgw_lw_energy(mu, energy, h_mo, dstat_in, sc_in, dstat_out, sc_out, 
   real(dp), intent(in)     :: uf_beta(:)
   real(dp), intent(in)     :: ub_zero(:, :)    ! 1 x lb
   real(dp), intent(in)     :: par(:)
+  real(dp), intent(in)     :: phi_extra        ! additional part of Phi_c (scGF2: Phi^(2x))
   real(dp), intent(out)    :: omega_k, omega_lw
   real(dp), intent(out)    :: phi_c
   !=====
@@ -720,6 +769,7 @@ subroutine scgw_lw_energy(mu, energy, h_mo, dstat_in, sc_in, dstat_out, sc_out, 
 
   !
   ! Phi_c: f(inu) = ln det(1 - Pi(inu)) + Tr[Pi(inu)] (real, even in nu),
+  ! or its second-order term f(inu) = -1/2 Tr[Pi(inu)^2] for scGF2 (direct);
   ! pi_iv is memory-distributed by nwb over cntxt_scgw
   !
   status = spir_sampling_get_npoints(samp_matsub, nwb)
@@ -730,6 +780,10 @@ subroutine scgw_lw_energy(mu, energy, h_mo, dstat_in, sc_in, dstat_out, sc_out, 
   phi_iv(:) = 0.0_dp
   do iwb_local=1, nwb_local
     iwb = scgw_indxl2g(iwb_local)
+    if( calc_type%is_scgf2 ) then
+      phi_iv(iwb) = -0.5_dp * SUM( pi_iv(:, :, iwb_local) * TRANSPOSE(pi_iv(:, :, iwb_local)) )
+      cycle
+    end if
     amat_aux(:, :) = -pi_iv(:, :, iwb_local)
     do iaux=1, naux
       amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
@@ -747,7 +801,7 @@ subroutine scgw_lw_energy(mu, energy, h_mo, dstat_in, sc_in, dstat_out, sc_out, 
   allocate(val_1(1, 1, nwb), coef_1(1, 1, lb))
   val_1(1, 1, :) = CMPLX(phi_iv(:), 0.0_dp, dp)
   call sir_fit_zd(samp_matsub, val_1, coef_1)
-  phi_c = 0.5_dp * DOT_PRODUCT(ub_zero(1, :), coef_1(1, 1, :))
+  phi_c = 0.5_dp * DOT_PRODUCT(ub_zero(1, :), coef_1(1, 1, :)) + phi_extra
   deallocate(val_1, coef_1, phi_iv)
 
   omega_k  = scgw_lw_ln_term(mu, energy, h_mo, dstat_in, sc_in, iwf, p_matrix_mo, samp_matsuf, uf_beta) &
@@ -973,7 +1027,7 @@ subroutine scgw_diis_mix(diis, df, df_out, sc_iw, sc_iw_out)
     coeff(islot) = 1.0_dp
     diis%nstored = 0
   else
-    write(stdout, '(1x,a,*(1x,f10.5))') 'scGW DIIS coefficients:', coeff(1:nhist)
+    write(stdout, '(1x,a,*(1x,f10.5))') 'DIIS coefficients:', coeff(1:nhist)
   end if
 
   !
@@ -1630,12 +1684,17 @@ subroutine scgw_screened_w_tau(pi_iv, samp_matsub, ub_tauf, wc_tf)
 
   !
   ! 1. Wc(inu) = (1-Pi(inu))^{-1} Pi(inu), distributed by nwb
+  !    (scGF2: bare second-order Wc(inu) = Pi(inu), no resummation)
   !
   nwb_local = scgw_numroc(nwb)
   call clean_allocate('wc_iv_nwb_local', wc_iv_nwb_local, naux2, MAX(nwb_local, 1), verbose=scgw_verbosity)
 
   call timer_scgw_wc_linalg%start()
   do iwb_local=1, nwb_local
+    if( calc_type%is_scgf2 ) then
+      wc_iv_nwb_local(:, iwb_local) = RESHAPE(pi_iv(:, :, iwb_local), [naux2])
+      cycle
+    end if
     amat_aux(:, :) = -pi_iv(:, :, iwb_local)
     do iaux=1, naux
       amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
@@ -1722,7 +1781,7 @@ end subroutine scgw_screened_w_tau
 ! cg(:,:,l) itself (same parity trick, kept un-traced): scgw_ekt() reuses it
 ! as-is, so cs and cg stay purely internal to this routine.
 !=========================================================================
-subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv)
+subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv, gtfr, ec_x)
   real(dp), intent(in)     :: eri3moP(:, :, :)
   real(dp), intent(in)     :: gtf(:, :, :)
   real(dp), intent(in)     :: wc_tf(:, :, :)
@@ -1732,7 +1791,10 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
   complex(dp), intent(out) :: sc_iw_new(:, :, :)
   real(dp), intent(out)    :: ec
   real(dp), intent(out)    :: conv(:, :)
+  real(dp), intent(in), optional  :: gtfr(:, :, :)  ! scGF2: G(beta - tau_F), adds the second-order exchange
+  real(dp), intent(out), optional :: ec_x           ! scGF2: exchange part of ec
   !=====
+  real(dp), allocatable    :: sx_t(:, :, :), csx(:, :, :)
   integer                  :: naux, nstate, ntauf, ntauf_local, lf
   real(dp), allocatable    :: tmat(:, :), umat(:, :)
   real(dp), allocatable    :: t_flat(:, :), u_flat(:, :)
@@ -1791,6 +1853,13 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
   call world%sum(sc_t)
   call timer_scgw_self_reduction%stop()
 
+  ! scGF2: second-order exchange Sigma^(2x)(tau_F), kept apart for its energy
+  if( PRESENT(gtfr) ) then
+    allocate(sx_t(nstate, nstate, ntauf))
+    call scgw_sox_selfenergy_tau(eri3moP, gtf, gtfr, sx_t)
+    sc_t(:, :, :) = sc_t(:, :, :) + sx_t(:, :, :)
+  end if
+
 
   call timer_scgw_self_sparseir%start()
   call sir_fit_dd(samp_tauf, sc_t, cs)
@@ -1814,9 +1883,116 @@ subroutine scgw_selfenergy_tau(eri3moP, gtf, wc_tf, samp_tauf, samp_matsuf, par,
     ec = ec - conv(il, il)
   end do
 
+  ! exchange part of ec (same parity trick): -sum_l p_l Tr[S^x_l G_l]
+  if( PRESENT(gtfr) ) then
+    allocate(csx(nstate, nstate, lf))
+    call sir_fit_dd(samp_tauf, sx_t, csx)
+    ec_x = 0.0_dp
+    do il=1, lf
+      ec_x = ec_x - par(il) * SUM(csx(:, :, il) * TRANSPOSE(cg(:, :, il)))
+    end do
+    deallocate(sx_t, csx)
+  end if
+
   call timer_scgw_selfenergy%stop()
 
 end subroutine scgw_selfenergy_tau
+
+
+!=========================================================================
+! scGF2 second-order exchange self-energy on the fermionic tau_F points
+! (per spin, closed shell, same sign conventions as the direct term):
+!   Sigma^(2x)_ij(tau) = - sum_{klmnpq} (ik|mq)(pl|jn) G_kl(tau) G_mn(tau) G_pq(beta-tau)
+! (in the HF limit, the 2p1h part is -(ia|bk)(ja|bk) -> -(ia|kb)(jb|ka), the
+! exchange partner of the direct 2 (ia|kb)(ja|kb)).
+! With RI, (ik|mq) = sum_P B_P(i,k) B_P(m,q), and
+!   A_P = B_P G(tau)         (A_P(i,l) = sum_k B_P(i,k) G_kl)
+!   E_Q = G(beta-tau)^T B_Q  (E_Q(q,l) = sum_p G_pq(beta-tau) B_Q(p,l))
+! (B_P symmetric gives sum_m B_P(m,q) G_mn = A_P(q,n)), so that
+!   Sigma^(2x)_ij = - sum_l sum_{q,n} Z_l(i,q,n) K_l(q,n,j)
+!   Z_l(i,q,n) = sum_P A_P(i,l) A_P(q,n),   K_l(q,n,j) = sum_Q E_Q(q,l) B_Q(n,j)
+! Cost per tau point: O(naux nstate^4 + nstate^5), memory O(naux nstate^2 + nstate^3).
+! The tau_F points are distributed over cntxt_scgw as for the direct term.
+!=========================================================================
+subroutine scgw_sox_selfenergy_tau(eri3moP, gtf, gtfr, sx_t)
+  real(dp), intent(in)     :: eri3moP(:, :, :)
+  real(dp), intent(in)     :: gtf(:, :, :)
+  real(dp), intent(in)     :: gtfr(:, :, :)
+  real(dp), intent(out)    :: sx_t(:, :, :)
+  !=====
+  integer                  :: naux, nstate, ntauf, ntauf_local
+  integer                  :: itau, itau_local, iaux, lstate
+  real(dp), allocatable    :: amat(:, :, :), emat(:, :, :)
+  real(dp), allocatable    :: al(:, :), el(:, :), zl(:, :, :), kl(:, :, :)
+  !=====
+
+  call timer_scgw_sox%start()
+
+  nstate = SIZE(gtf, 1)
+  ntauf  = SIZE(gtf, 3)
+  naux   = SIZE(eri3moP, 3)
+  ntauf_local = scgw_numroc(ntauf)
+
+  allocate(amat(nstate, nstate, naux), emat(nstate, nstate, naux))
+  allocate(al(nstate, naux), el(nstate, naux), zl(nstate, nstate, nstate), kl(nstate, nstate, nstate))
+
+  sx_t(:, :, :) = 0.0_dp
+
+  do itau_local=1, ntauf_local
+    itau = scgw_indxl2g(itau_local)
+
+    do iaux=1, naux
+      ! A_P = B_P G(tau)
+      call DGEMM('N', 'N', nstate, nstate, nstate, 1.0_dp, &
+                 eri3moP(:, :, iaux), nstate, gtf(:, :, itau), nstate, &
+                 0.0_dp, amat(:, :, iaux), nstate)
+      ! E_Q = G(beta-tau)^T B_Q
+      call DGEMM('T', 'N', nstate, nstate, nstate, 1.0_dp, &
+                 gtfr(:, :, itau), nstate, eri3moP(:, :, iaux), nstate, &
+                 0.0_dp, emat(:, :, iaux), nstate)
+    end do
+
+    do lstate=1, nstate
+      al(:, :) = amat(:, lstate, :)      ! al(i,P) = A_P(i,l)
+      el(:, :) = emat(:, lstate, :)      ! el(q,Q) = E_Q(q,l)
+      ! Z_l(i,(q,n)) = sum_P al(i,P) A_P(q,n)
+      call DGEMM('N', 'T', nstate, nstate*nstate, naux, 1.0_dp, &
+                 al, nstate, amat, nstate*nstate, &
+                 0.0_dp, zl, nstate)
+      ! K_l(q,(n,j)) = sum_Q el(q,Q) B_Q(n,j)
+      call DGEMM('N', 'T', nstate, nstate*nstate, naux, 1.0_dp, &
+                 el, nstate, eri3moP, nstate*nstate, &
+                 0.0_dp, kl, nstate)
+      ! Sigma^(2x)(i,j) -= sum_{(q,n)} Z_l(i,(q,n)) K_l((q,n),j)
+      call DGEMM('N', 'N', nstate, nstate, nstate*nstate, -1.0_dp, &
+                 zl, nstate, kl, nstate*nstate, &
+                 1.0_dp, sx_t(:, :, itau), nstate)
+    end do
+  end do
+
+  deallocate(amat, emat, al, el, zl, kl)
+
+  call world%sum(sx_t)
+
+  call timer_scgw_sox%stop()
+
+end subroutine scgw_sox_selfenergy_tau
+
+
+!=========================================================================
+! Method label used in the output: scGW or scGF2
+!=========================================================================
+function scgw_label() result(label)
+  character(len=5) :: label
+  !=====
+
+  if( calc_type%is_scgf2 ) then
+    label = 'scGF2'
+  else
+    label = 'scGW'
+  end if
+
+end function scgw_label
 
 
 !=========================================================================
@@ -1915,10 +2091,10 @@ subroutine scgw_ekt(p_matrix_mo, df, energy, conv)
   elumo = branch_eig(1)
   deallocate(n_k, u_mat, xmat, tmp, v_reduced, branch_eig)
 
-  write(stdout, '(1x,a)') 'Extended Koopmans Theorem (EKT) @ scGW'
-  write(stdout, '(3x,a,f12.6,a)') 'scGW EKT HOMO energy   (eV): ', ehomo * Ha_eV
-  write(stdout, '(3x,a,f12.6,a)') 'scGW EKT LUMO energy   (eV): ', elumo * Ha_eV
-  write(stdout, '(3x,a,f12.6,a)') 'scGW EKT HOMO-LUMO gap (eV): ', (elumo - ehomo) * Ha_eV
+  write(stdout, '(1x,a)') 'Extended Koopmans Theorem (EKT) @ ' // TRIM(scgw_label())
+  write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' EKT HOMO energy   (eV): ', ehomo * Ha_eV
+  write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' EKT LUMO energy   (eV): ', elumo * Ha_eV
+  write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' EKT HOMO-LUMO gap (eV): ', (elumo - ehomo) * Ha_eV
 
 
 end subroutine scgw_ekt
@@ -1996,7 +2172,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
   allocate(omega(-nomega_sigma:nomega_sigma), lhs(-nomega_sigma:nomega_sigma), rhs(-nomega_sigma:nomega_sigma))
   allocate(e_qp(nsemin:nsemax), z_qp(nsemin:nsemax))
 
-  write(stdout, '(/,1x,a)') 'Quasiparticle energies from the analytic continuation of Sigma_c @ scGW'
+  write(stdout, '(/,1x,a)') 'Quasiparticle energies from the analytic continuation of Sigma_c @ ' // TRIM(scgw_label())
   write(stdout, '(1x,a,i4,a,i4,a)') 'Pade fit on ', npade, ' Matsubara frequencies out of ', nwf, ' (the lowest |omega_n|)'
   write(stdout, '(1x,a,f8.3,a,f8.3,a,es10.2)') 'Real-frequency scan: +-', nomega_sigma*step_sigma, &
                                                ' Ha around the starting guess, step ', step_sigma, ' Ha, eta = ', ieta%im
@@ -2061,11 +2237,11 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
   end do
   write(stdout, *)
   if( ihomo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') 'scGW AC HOMO energy   (eV): ', e_qp(ihomo) * Ha_eV, '   (state', ihomo, ')'
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', e_qp(ihomo) * Ha_eV, '   (state', ihomo, ')'
   if( ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') 'scGW AC LUMO energy   (eV): ', e_qp(ilumo) * Ha_eV, '   (state', ilumo, ')'
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', e_qp(ilumo) * Ha_eV, '   (state', ilumo, ')'
   if( ihomo > 0 .AND. ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a)') 'scGW AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
+    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
   write(stdout, *)
 
 

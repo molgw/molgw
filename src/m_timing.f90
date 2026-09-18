@@ -151,6 +151,7 @@ module m_timing
   type(timer), target :: timer_scgw_self_linalg
   type(timer), target :: timer_scgw_self_reduction
   type(timer), target :: timer_scgw_self_sparseir
+  type(timer), target :: timer_scgw_sox
   type(timer), target :: timer_scgw_energy
   type(timer), target :: timer_scgw_lw
   ! scGW: cross-cutting operation totals, accumulated over every scGW phase above
@@ -337,6 +338,7 @@ subroutine init_timers()
   call timer_scgw_self_linalg%init('Matmuls')
   call timer_scgw_self_reduction%init('MPI reduction')
   call timer_scgw_self_sparseir%init('SPARSE-IR calls')
+  call timer_scgw_sox%init('GF2 exchange')
   call timer_scgw_energy%init('Total energy')
   call timer_scgw_lw%init('Luttinger-Ward functional')
   call timer_scgw_sparseir%init('sparse-ir calls')
@@ -610,6 +612,7 @@ subroutine output_timers()
   call timer_scgw_self_linalg%print(3)
   call timer_scgw_self_reduction%print(3)
   call timer_scgw_self_sparseir%print(3)
+  call timer_scgw_sox%print(3)
   call timer_scgw_energy%print(2)
   call timer_scgw_lw%print(2)
   call timer_scgw_sparseir%print(3)

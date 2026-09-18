@@ -13,6 +13,7 @@
  postscf='SCGW'
  mpi_poorman='yes'
  scgw_e_tol=1.0e-8
+ scgw_beta=50.
 
  natom=1
 /
