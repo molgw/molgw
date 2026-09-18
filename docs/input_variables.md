@@ -3769,7 +3769,7 @@ Sets the accuracy of the intermediate representation (IR) basis used to compress
 
 **Description:**
 
-Evaluates the Luttinger-Ward functional (Omega + mu N) at each iteration of the self-consistent GW (scGW) calculation, as a diagnostic alongside the Galitskii-Migdal total energy. Being stationary, it is only second-order in the self-consistency error. It is costly, hence switched off by default.
+Evaluates the Klein and the Luttinger-Ward functionals (Omega + mu N) at each iteration of the self-consistent GW (scGW) calculation, as a diagnostic alongside the Galitskii-Migdal total energy. Being stationary, they are only second-order in the self-consistency error and they coincide at self-consistency. It is costly, hence switched off by default.
 
 
 ---

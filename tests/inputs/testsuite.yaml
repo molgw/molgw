@@ -3957,7 +3957,7 @@ he_scgw.in:
             reference: -24.409332
             tolerance: 1.0e-04
 he_scgw_lw.in:
-    description: scGW helium atom cc-pVTZ with RI from a PBEh(0.50) starting point, 1 cycle, Luttinger-Ward energy
+    description: scGW helium atom cc-pVTZ with RI from a PBEh(0.50) starting point, 1 cycle, Klein and Luttinger-Ward energies
     keywords: [scGW, hybrid]
     requirements: [HAVE_SPARSE_IR]
     checks:
@@ -3967,8 +3967,11 @@ he_scgw_lw.in:
     -   scGW Total Energy:
             reference: -2.9729377137
             tolerance: 1.0e-06
-    -   scGW LW energy:
+    -   scGW Klein energy:
             reference: -2.92016048
+            tolerance: 1.0e-06
+    -   scGW LW energy:
+            reference: -2.91962807
             tolerance: 1.0e-06
     -   LW Phi_c:
             reference: -0.05897642
