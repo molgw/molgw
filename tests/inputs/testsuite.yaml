@@ -3836,6 +3836,31 @@ co2_gw_dm_cederbaum.in:
     -   GW HOMO energy:
             reference: -12.015375
             tolerance: 0.0001
+co2_idpt2_dm.in:
+    description: CO2 MP2 density-matrix
+    keywords: [GW, HF, density-matrix]
+    checks:
+    -   SCF Total Energy:
+            reference: -187.4495378734
+            tolerance: 1.0e-07
+    -   Kinetic Energy:
+            reference: 187.1068985336
+            tolerance: 1.0e-07
+    -   Nucleus Energy:
+            reference: -548.8749834705
+            tolerance: 1.0e-07
+    -   Hartree Energy:
+            reference: 142.9727941016
+            tolerance: 1.0e-07
+    -   Exchange Energy:
+            reference: -21.0552706236
+            tolerance: 1.0e-07
+    -   Hartree  HOMO expectation:
+            reference: 291.425633
+            tolerance: 0.0001
+    -   Exchange HOMO expectation:
+            reference: -24.426481
+            tolerance: 0.0001
 co2_mp2_dm.in:
     description: CO2 MP2 density-matrix
     keywords: [GW, HF, density-matrix]
