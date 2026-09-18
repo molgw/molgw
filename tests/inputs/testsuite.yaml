@@ -4076,6 +4076,55 @@ lih_scgw.in:
     -   scGW AC HOMO energy:
             reference:  -7.748522
             tolerance: 1.0e-04
+co_scgw_frozen.in:
+    description: scGW CO molecule cc-pVDZ with filtered RI, frozen core and frozen virtuals (active states 3 to 19)
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -112.7579339235
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -112.9365905291
+            tolerance: 5.0e-06
+    -   Kinetic Energy:
+            reference: 112.5305765932
+            tolerance: 5.0e-05
+    -   scGW Klein energy:
+            reference: -112.93659227
+            tolerance: 5.0e-06
+    -   scGW LW energy:
+            reference: -112.93659227
+            tolerance: 5.0e-06
+    -   LW Phi_c:
+            reference: -0.18199463
+            tolerance: 5.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -13.801355
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -13.253413
+            tolerance: 1.0e-04
+co_scgf2_frozen_lw.in:
+    description: scGF2 CO molecule cc-pVDZ, frozen core and frozen virtuals, 1 cycle, Klein energy = frozen MP2 total energy
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -112.7579339235
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -113.1055159146
+            tolerance: 1.0e-06
+    -   scGF2 Klein energy:
+            reference: -112.93172544
+            tolerance: 1.0e-06
+    -   scGF2 LW energy:
+            reference: -112.93713005
+            tolerance: 1.0e-06
+    -   LW Phi_c:
+            reference: -0.17379152
+            tolerance: 1.0e-06
 co_scgw.in:
     description: scGW CO molecule cc-pVDZ with filtered RI, Klein and Luttinger-Ward energies
     keywords: [scGW]

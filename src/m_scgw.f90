@@ -11,6 +11,14 @@
 ! sparse sampling (sparse-ir library, see m_sparse_ir_tools) for all
 ! imaginary-time / Matsubara storage and transforms.
 !
+! Frozen core / frozen virtuals (ncoreg, nvirtualg, frozencore, as set by
+! selfenergy_set_state_range): only the active window A = ncore_G+1 ...
+! nvirtual_G-1 is correlated. Every nstate x nstate array of this module
+! lives in A (G, dG, Pi, Wc, Sigma_c, gamma, dF, ...). The states outside A
+! keep their reference propagator with FIXED occupations (2 or 0), no
+! correlation and no coupling to A; they are excluded from Pi as well
+! (ncorew is not used), which keeps the approximation Phi-derivable.
+!
 ! Restrictions of this first implementation:
 !   * restricted closed-shell reference only (nspin=1)
 !   * HF or global-hybrid starting point (no range-separated hybrids)
@@ -88,6 +96,7 @@ module m_scgw
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
   use m_scalapack, only: NUMROC, NDEL, INDXL2G, first_row, first_col
+  use m_selfenergy_tools, only: selfenergy_set_state_range, ncore_G, nvirtual_G
   use m_sparse_ir_tools
 #endif
 
@@ -138,19 +147,23 @@ contains
 ! that MOLGW as a whole never requires libsparse_ir_capi to be installed
 ! unless scGW is actually going to be used.
 !=========================================================================
-subroutine calculate_scgw(occupation, energy, c_matrix, &
+subroutine calculate_scgw(occupation_full, energy_full, c_matrix_full, &
                           hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, en_mbpt)
-  real(dp), intent(in)  :: occupation(:, :), energy(:, :)
-  real(dp), intent(in)  :: c_matrix(:, :, :)
+  real(dp), intent(in)  :: occupation_full(:, :), energy_full(:, :)
+  real(dp), intent(in)  :: c_matrix_full(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
   real(dp), intent(in)  :: hamiltonian_fock(:, :, :)   ! Fock operator with FULL exchange, built from the reference density
   type(energy_contributions), intent(inout) :: en_mbpt
   !=====
   ! molecule / reference HF
-  integer               :: nbf, nstate, naux, nocc
+  ! nstate is the size of the active window A = ncore+1 ... ncore+nstate;
+  ! occupation, energy and c_matrix are restricted to A
+  integer               :: nbf, nstate, nstate_full, ncore, naux, nocc
+  real(dp), allocatable :: occupation(:, :), energy(:, :), c_matrix(:, :, :)
+  real(dp), allocatable :: vaux_core(:), p_matrix_full(:, :)
   real(dp), allocatable :: h_ao_core(:, :), h_mo3(:, :, :)
-  real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
-  real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :), conv(:, :)
+  real(dp), allocatable :: h_mo(:, :), f0_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
+  real(dp), allocatable :: df(:, :), veff_dgamma(:, :), conv(:, :)
   real(dp), allocatable :: sx_m_vxc(:, :), dstat(:, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
   integer               :: pstate, istate, iscf, ibisect, iw
@@ -221,14 +234,46 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   !
   ! 1. molecule and reference HF
   !
-  nbf    = SIZE(c_matrix, DIM=1)
-  nstate = SIZE(c_matrix, DIM=2)
+  nbf         = SIZE(c_matrix_full, DIM=1)
+  nstate_full = SIZE(c_matrix_full, DIM=2)
+
+  !
+  ! Active window A = ncore+1 ... ncore+nstate (frozen core and frozen virtuals)
+  !
+  call selfenergy_set_state_range(nstate_full, occupation_full)
+  ncore  = ncore_G
+  nstate = MIN(nvirtual_G - 1, nstate_full) - ncore
+  if( nstate < 1 ) call die('calculate_scgw: empty active window, check ncoreg and nvirtualg')
+  if( ANY( ABS(occupation_full(1:ncore, 1) - spin_fact) > completely_empty ) ) &
+    call die('calculate_scgw: frozen core states must be fully occupied')
+  if( ANY( occupation_full(ncore+nstate+1:nstate_full, 1) > completely_empty ) ) &
+    call die('calculate_scgw: frozen virtual states must be empty')
+
+  allocate(occupation(nstate, 1), energy(nstate, 1), c_matrix(nbf, nstate, 1))
+  occupation(:, 1)  = occupation_full(ncore+1:ncore+nstate, 1)
+  energy(:, 1)      = energy_full(ncore+1:ncore+nstate, 1)
+  c_matrix(:, :, 1) = c_matrix_full(:, ncore+1:ncore+nstate, 1)
 
   nocc = 0
   do istate=1, nstate
     if( occupation(istate, 1) > completely_empty ) nocc = istate
   end do
+  ! number of electrons in the active window
   nelec = SUM(occupation(:, :))
+
+  !
+  ! Reference energy: HF functional of the reference density gamma0 (full space),
+  ! E_HF[gamma0] = E_nuc + 1/2 Tr[(h + F[gamma0]) gamma0] (gamma0 diagonal in the MOs)
+  !
+  allocate(h_ao_core(nbf, nbf))
+  h_ao_core(:, :) = hamiltonian_kinetic(:, :) + hamiltonian_nucleus(:, :) + hamiltonian_fock(:, :, 1)
+  e_hf = en_mbpt%nuc_nuc
+  do istate=1, nstate_full
+    if( occupation_full(istate, 1) < completely_empty ) cycle
+    e_hf = e_hf + 0.5_dp * occupation_full(istate, 1) &
+                  * DOT_PRODUCT(c_matrix_full(:, istate, 1), MATMUL(h_ao_core, c_matrix_full(:, istate, 1)))
+  end do
+  deallocate(h_ao_core)
 
   allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
   h_ao_core(:, :) = hamiltonian_kinetic(:, :) + hamiltonian_nucleus(:, :)
@@ -248,6 +293,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     sx_m_vxc(istate, istate) = sx_m_vxc(istate, istate) - energy(istate, 1)
   end do
   deallocate(h_ao_core, h_mo3)
+  ! reference Fock operator F[gamma0] in A
+  allocate(f0_mo(nstate, nstate))
+  f0_mo(:, :) = sx_m_vxc(:, :)
+  do istate=1, nstate
+    f0_mo(istate, istate) = f0_mo(istate, istate) + energy(istate, 1)
+  end do
 
   allocate(p_matrix_mo_hf0(nstate, nstate))
   p_matrix_mo_hf0(:, :) = 0.0_dp
@@ -255,7 +306,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     p_matrix_mo_hf0(istate, istate) = occupation(istate, 1)
   end do
 
-  write(stdout, '(1x,a,i6,4x,a,i6,4x,a,f10.4)') 'nmo = ', nstate, 'nocc = ', nocc, 'gap (eV) = ', &
+  write(stdout, '(1x,a,i6,4x,a,i6,4x,a,i6)') 'nmo = ', nstate_full, 'active states from ', ncore + 1, ' to ', ncore + nstate
+  write(stdout, '(1x,a,i6,4x,a,f8.2,4x,a,f10.4)') 'nmo active = ', nstate, 'nelec active = ', nelec, 'gap (eV) = ', &
                                                  (energy(MIN(nocc+1, nstate), 1) - energy(MAX(nocc, 1), 1)) * Ha_eV
 
   call timer_scgw_setup%start()
@@ -265,7 +317,20 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   !    stored with the auxiliary index LAST for contiguous (nstate,nstate)
   !    submatrices -- see the eri_3center_mo_t declaration in m_eri_ao_mo)
   !
-  call calculate_eri_3center_mo_t(c_matrix, 1, nstate, 1, nstate, only_one_spin=.TRUE.)
+  ! frozen core: its (fixed) contribution to the Hartree energy,
+  ! vaux_core(P) = sum_{c in core} n_c B[P,c,c], from the core-core block only
+  if( ncore > 0 ) then
+    call calculate_eri_3center_mo_t(c_matrix_full, 1, ncore, 1, ncore, only_one_spin=.TRUE.)
+    allocate(vaux_core(SIZE(eri_3center_mo_t, DIM=3)))
+    vaux_core(:) = 0.0_dp
+    do istate=1, ncore
+      vaux_core(:) = vaux_core(:) + occupation_full(istate, 1) * eri_3center_mo_t(istate, istate, :, 1)
+    end do
+    call destroy_eri_3center_mo_t()
+  end if
+  ! active-active block only (lower bound ncore+1, but always passed as an
+  ! assumed-shape array, hence indexed from 1 in every routine below)
+  call calculate_eri_3center_mo_t(c_matrix_full, ncore+1, ncore+nstate, ncore+1, ncore+nstate, only_one_spin=.TRUE.)
   naux = SIZE(eri_3center_mo_t, DIM=3)
   write(stdout, '(1x,a,i6)') 'RI: naux = ', naux
 
@@ -396,7 +461,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   !
   ! 4. allocate the self-consistency loop working arrays
   !
-  allocate(df(nstate, nstate), p_matrix_mo(nstate, nstate), veff_gamma(nstate, nstate), veff_dgamma(nstate, nstate))
+  allocate(df(nstate, nstate), p_matrix_mo(nstate, nstate), veff_dgamma(nstate, nstate))
   allocate(conv(nstate, nstate))
   allocate(dgam(nstate, nstate))
   allocate(ghf_tauf(ntauf, nstate), ghf_taub(ntaub, nstate), ghf_taubr(ntaub, nstate))
@@ -433,8 +498,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   ! static part of M: Sigma_x - Vxc plus the mixed Hartree-Fock update dF
   dstat(:, :) = df(:, :) + sx_m_vxc(:, :)
 
-  call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo_hf0, veff_gamma)
-  e_hf = en_mbpt%nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo_hf0)
   write(stdout, '(1x,a,f16.8,/)') 'Reference energy (HF functional of the reference density) (Ha): ', e_hf
   e_old = e_hf
   e_tot = e_hf
@@ -551,8 +614,11 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
     call timer_scgw_energy%start()
 
-    call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo, veff_gamma)
-    e_tot = en_mbpt%nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
+    ! Exact expansion of the HF functional around gamma0, since
+    ! dgamma = gamma - gamma0 lives in A only:
+    ! E_HF[gamma] = E_HF[gamma0] + Tr[F[gamma0] dgamma] + 1/2 Tr[dgamma veff(dgamma)]
+    e_tot = e_hf + scgw_trace_matmul(f0_mo, p_matrix_mo - p_matrix_mo_hf0) &
+                 + 0.5_dp * scgw_trace_matmul(veff_dgamma, p_matrix_mo - p_matrix_mo_hf0) + ec
 
     decay = MAXVAL(ABS(cf(:, :, lf))) / MAX(MAXVAL(ABS(cf(:, :, 1))), 1.0e-300_dp)
 
@@ -561,9 +627,11 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
       'scGW it=', iscf, 'E total(Ha):', e_tot, 'Ec (Ha):', ec, 'mu (eV):', mu * Ha_eV, '|dSigma|=', ds, 'IR-decay=', decay
     if( scgw_lw_ ) then
-      ! Phi_Hx[G] = 1/2 Tr[gamma veff(gamma)] and mu N complete Omega + mu N
-      e_k  = omega_k  + en_mbpt%nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
-      e_lw = omega_lw + en_mbpt%nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
+      ! E_nuc + Phi_Hx[G] = E_HF[gamma] - Tr[h gamma] and mu N complete Omega + mu N.
+      ! The frozen states (fixed occupations) add -mu N_frozen, which
+      ! cancels in mu N: only the active nelec remains.
+      e_k  = omega_k  + (e_tot - ec) - scgw_trace_matmul(h_mo, p_matrix_mo) + mu * nelec
+      e_lw = omega_lw + (e_tot - ec) - scgw_trace_matmul(h_mo, p_matrix_mo) + mu * nelec
       write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,es12.4)') &
         'scGW it=', iscf, 'E Klein(Ha):', e_k, 'Phi_c (Ha):', phi_c, 'E GM - E K  (Ha):', e_tot - e_k
       write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,14x,2x,a,es12.4)') &
@@ -586,18 +654,28 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   !
   ! Decomposition of the Galitskii-Migdal total energy
   !
-  allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
+  ! full-space density matrix: fixed occupations outside A, gamma in A
+  allocate(p_matrix_full(nstate_full, nstate_full))
+  p_matrix_full(:, :) = 0.0_dp
+  do istate=1, nstate_full
+    p_matrix_full(istate, istate) = occupation_full(istate, 1)
+  end do
+  p_matrix_full(ncore+1:ncore+nstate, ncore+1:ncore+nstate) = p_matrix_mo(:, :)
+
+  allocate(h_ao_core(nbf, nbf), h_mo3(nstate_full, nstate_full, 1))
   h_ao_core(:, :) = hamiltonian_kinetic(:, :)
-  call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
-  h_mo(:, :) = h_mo3(:, :, 1)
-  en_mbpt%kinetic = scgw_trace_matmul(h_mo, p_matrix_mo)
+  call h_ao_to_mo(c_matrix_full, h_ao_core, h_mo3)
+  en_mbpt%kinetic = scgw_trace_matmul(h_mo3(:, :, 1), p_matrix_full)
   h_ao_core(:, :) = hamiltonian_nucleus(:, :)
-  call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
-  h_mo(:, :) = h_mo3(:, :, 1)
-  en_mbpt%nucleus = scgw_trace_matmul(h_mo, p_matrix_mo)
-  deallocate(h_ao_core, h_mo3, h_mo)
+  call h_ao_to_mo(c_matrix_full, h_ao_core, h_mo3)
+  en_mbpt%nucleus = scgw_trace_matmul(h_mo3(:, :, 1), p_matrix_full)
+  deallocate(h_ao_core, h_mo3)
   en_mbpt%kin_nuc = en_mbpt%kinetic + en_mbpt%nucleus
-  en_mbpt%hartree = scgw_hartree_energy(eri_3center_mo_t(:, :, :, 1), p_matrix_mo)
+  if( ncore > 0 ) then
+    en_mbpt%hartree = scgw_hartree_energy(eri_3center_mo_t(:, :, :, 1), p_matrix_mo, vaux_core)
+  else
+    en_mbpt%hartree = scgw_hartree_energy(eri_3center_mo_t(:, :, :, 1), p_matrix_mo)
+  end if
   ! exchange from the Hartree+exchange remainder of the total energy
   en_mbpt%exx      = e_tot - ec - en_mbpt%nuc_nuc - en_mbpt%kin_nuc - en_mbpt%hartree
   en_mbpt%exx_hyb  = 0.0_dp
@@ -656,11 +734,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   dstat(:, :) = veff_dgamma(:, :) + sx_m_vxc(:, :)
   call scgw_ekt(p_matrix_mo, dstat, energy, conv)
 
-  call scgw_analytic_continuation(sc_iw_new, iwf, dstat, energy, mu, nocc)
+  call scgw_analytic_continuation(sc_iw_new, iwf, dstat, energy, mu, nocc, ncore)
 
   if( print_density_matrix_ ) then
-    call scgw_dump_density_matrix(c_matrix, p_matrix_mo)
+    call scgw_dump_density_matrix(c_matrix_full, p_matrix_full)
   end if
+  deallocate(p_matrix_full, f0_mo)
+  if( ALLOCATED(vaux_core) ) deallocate(vaux_core)
+  deallocate(occupation, energy, c_matrix)
 
   !
   ! cleanup
@@ -1337,18 +1418,23 @@ end subroutine scgw_veff_mo
 
 !=========================================================================
 ! Hartree energy E_H = 1/2 Tr[gamma J(gamma)] = 1/2 sum_P ( sum_pq B_Ppq gamma_pq )^2
+! (the frozen core enters through vaux_extra, the B integrals being active only)
 !=========================================================================
-function scgw_hartree_energy(eri3moP, dm) result(ehart)
+function scgw_hartree_energy(eri3moP, dm, vaux_extra) result(ehart)
   real(dp), intent(in), contiguous :: eri3moP(:, :, :)
   real(dp), intent(in)  :: dm(:, :)
+  real(dp), intent(in), optional :: vaux_extra(:)   ! frozen-core part of sum_pq B_Ppq gamma_pq
   real(dp)              :: ehart
   !=====
   integer               :: iaux
+  real(dp)              :: vaux
   !=====
 
   ehart = 0.0_dp
   do iaux=1, SIZE(eri3moP, 3)
-    ehart = ehart + SUM( eri3moP(:, :, iaux) * dm(:, :) )**2
+    vaux = SUM( eri3moP(:, :, iaux) * dm(:, :) )
+    if( PRESENT(vaux_extra) ) vaux = vaux + vaux_extra(iaux)
+    ehart = ehart + vaux**2
   end do
   ehart = 0.5_dp * ehart
 
@@ -2128,13 +2214,14 @@ end subroutine scgw_ekt
 ! window (+-nomega_sigma*step_sigma) and the ieta broadening reuse the
 ! standard MOLGW input variables of the GW self-energy.
 !=========================================================================
-subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
+subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   complex(dp), intent(in) :: sc_iw(:, :, :)   ! nstate x nstate x nwf
   complex(dp), intent(in) :: iwf(:)
   real(dp), intent(in)    :: df(:, :)
   real(dp), intent(in)    :: energy(:, :)
   real(dp), intent(in)    :: mu
   integer, intent(in)     :: nocc
+  integer, intent(in)     :: ioffset   ! index of the first active state minus 1 (frozen core)
   !=====
   integer, parameter       :: NPADE_MAX = 16
   integer                  :: nstate, nwf, npade, iw, jw, iomega, pstate
@@ -2178,7 +2265,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
                                                ' Ha around the starting guess, step ', step_sigma, ' Ha, eta = ', ieta%im
   write(stdout, '(1x,a,f12.6)') 'Chemical potential mu (eV): ', mu * Ha_eV
   write(stdout, '(1x,a)') 'Assume diagonal Sigma_c in the HF MO basis'
-  write(stdout, '(1x,a,i4,a,i4)') 'Calculate state range from ', nsemin, ' to ', nsemax
+  write(stdout, '(1x,a,i4,a,i4)') 'Calculate state range from ', nsemin + ioffset, ' to ', nsemax + ioffset
 
   do pstate=nsemin, nsemax
 
@@ -2209,13 +2296,13 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
 
     if( z_qp(pstate) < 0.0_dp ) then
       ! No graphical solution in the window: fall back to Sigma_c at the starting guess
-      write(char6, '(i6)') pstate
+      write(char6, '(i6)') pstate + ioffset
       call issue_warning('scgw_analytic_continuation: no graphical QP solution for state ' // TRIM(ADJUSTL(char6)) &
                          // ' in the scanned range. Increase nomega_sigma or step_sigma.')
       e_qp(pstate) = rhs(0)
       z_qp(pstate) = 1.0_dp
     else if(  z_qp(pstate) < 0.6_dp ) then
-      write(char6, '(i6)') pstate
+      write(char6, '(i6)') pstate + ioffset
       call issue_warning('scgw_analytic_continuation: low QP weight for state: ' // TRIM(ADJUSTL(char6)))
     end if
   end do
@@ -2231,15 +2318,15 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
 
   write(stdout, '(/,1x,a)') 'state     E_gKS (eV)  Fock[G] (eV)      E_QP (eV)         Z'
   do pstate=nsemin, nsemax
-    write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4)') pstate, &
+    write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4)') pstate + ioffset, &
       energy(pstate, 1) * Ha_eV, (energy(pstate, 1) + df(pstate, pstate)) * Ha_eV, &
       e_qp(pstate) * Ha_eV, z_qp(pstate)
   end do
   write(stdout, *)
   if( ihomo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', e_qp(ihomo) * Ha_eV, '   (state', ihomo, ')'
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', e_qp(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
   if( ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', e_qp(ilumo) * Ha_eV, '   (state', ilumo, ')'
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', e_qp(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
   if( ihomo > 0 .AND. ilumo > 0 ) &
     write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
   write(stdout, *)
@@ -2250,7 +2337,7 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc)
     write(unit_yaml, '(4x,a)') 'unit: eV'
     write(unit_yaml, '(4x,a)') 'spin channel 1:'
     do pstate=nsemin, nsemax
-      write(char6, '(i6)') pstate
+      write(char6, '(i6)') pstate + ioffset
       write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp(pstate) * Ha_eV
     end do
   end if

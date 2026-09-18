@@ -239,7 +239,7 @@ level030: m_eri_calculate.o m_density_tools.o m_io.o
 
 level035: m_eri_ao_mo.o
 
-level040: m_hamiltonian_twobodies.o m_hamiltonian_onebody.o m_tddft_fxc.o m_scgw.o
+level040: m_hamiltonian_twobodies.o m_hamiltonian_onebody.o m_tddft_fxc.o
 
 level045: m_spectral_function.o m_hamiltonian_periodic.o
 
@@ -250,7 +250,7 @@ level055: m_restart.o
 level060: m_selfenergy_tools.o m_virtual_orbital_space.o m_linear_response.o
 
 level065: m_mbpt_density_matrix.o m_fourier_quadrature.o m_gw_selfenergy_grid.o m_noft_driver.o m_g3w2_selfenergy.o m_tdhf_selfenergy.o m_relativistic.o \
-          m_gw_selfenergy_analytic.o
+          m_gw_selfenergy_analytic.o m_scgw.o
 
 level068: m_pt_selfenergy.o m_force.o m_mbpt_density_matrix_analysis.o m_mp2_energy.o
 
