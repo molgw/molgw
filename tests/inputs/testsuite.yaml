@@ -3950,6 +3950,9 @@ he_scgw.in:
     -   scGW Total Energy:
             reference: -2.9197150432
             tolerance: 1.0e-06
+    -   Kinetic Energy:
+            reference: 2.9159635070
+            tolerance: 1.0e-05
     -   scGW EKT HOMO energy:
             reference: -24.424389
             tolerance: 1.0e-04
@@ -3965,16 +3968,16 @@ he_scgw_lw.in:
             reference: -2.8972336522
             tolerance: 1.0e-07
     -   scGW Total Energy:
-            reference: -2.9729377137
+            reference: -2.9846704239
             tolerance: 1.0e-06
     -   scGW Klein energy:
-            reference: -2.92016048
+            reference: -2.92677943
             tolerance: 1.0e-06
     -   scGW LW energy:
-            reference: -2.91962807
+            reference: -2.91886226
             tolerance: 1.0e-06
     -   LW Phi_c:
-            reference: -0.05897642
+            reference: -0.06571839
             tolerance: 1.0e-06
 he_scgw@pbe0.in:
     description: scGW helium atom cc-pVTZ with RI from a PBE0 starting point
@@ -3985,10 +3988,10 @@ he_scgw@pbe0.in:
             reference: -2.8945750619
             tolerance: 1.0e-07
     -   scGW Total Energy:
-            reference: -2.9196933602
+            reference: -2.9196997948
             tolerance: 1.0e-06
     -   scGW EKT HOMO energy:
-            reference: -24.421674
+            reference: -24.425201
             tolerance: 1.0e-04
     -   scGW AC HOMO energy:
             reference: -24.402998
@@ -4004,6 +4007,9 @@ lih_scgw.in:
     -   scGW Total Energy:
             reference: -8.0210442447
             tolerance: 5.0e-06
+    -   Kinetic Energy:
+            reference: 8.0143527462
+            tolerance: 5.0e-05
     -   scGW EKT HOMO energy:
             reference:  -7.777131
             tolerance: 5.0e-04
@@ -4011,7 +4017,7 @@ lih_scgw.in:
             reference:  -7.748522
             tolerance: 1.0e-04
 co_scgw.in:
-    description: scGW CO molecule cc-pVDZ with filtered RI
+    description: scGW CO molecule cc-pVDZ with filtered RI, Klein and Luttinger-Ward energies
     keywords: [scGW]
     requirements: [HAVE_SPARSE_IR]
     checks:
@@ -4021,8 +4027,20 @@ co_scgw.in:
     -   scGW Total Energy:
             reference: -113.0685606126
             tolerance: 5.0e-06
+    -   Kinetic Energy:
+            reference: 112.7430903986
+            tolerance: 5.0e-05
     -    GM correlation:
             reference: -0.54905816
+            tolerance: 5.0e-06
+    -   scGW Klein energy:
+            reference: -113.06855836
+            tolerance: 5.0e-06
+    -   scGW LW energy:
+            reference: -113.06855836
+            tolerance: 5.0e-06
+    -   LW Phi_c:
+            reference: -0.31262397
             tolerance: 5.0e-06
     -   scGW EKT HOMO energy:
             reference: -14.135163

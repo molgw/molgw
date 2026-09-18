@@ -66,6 +66,7 @@
 module m_scgw
   use m_definitions
   use m_warning
+  use m_scf, only: energy_contributions
 #if defined(HAVE_SPARSE_IR)
   use, intrinsic :: ISO_C_BINDING
   use m_timing
@@ -131,13 +132,12 @@ contains
 ! unless scGW is actually going to be used.
 !=========================================================================
 subroutine calculate_scgw(occupation, energy, c_matrix, &
-                          hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, nuc_nuc, escgw)
+                          hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, en_mbpt)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
   real(dp), intent(in)  :: hamiltonian_fock(:, :, :)   ! Fock operator with FULL exchange, built from the reference density
-  real(dp), intent(in)  :: nuc_nuc
-  real(dp), intent(out) :: escgw
+  type(energy_contributions), intent(inout) :: en_mbpt
   !=====
   ! molecule / reference HF
   integer               :: nbf, nstate, naux, nocc
@@ -145,7 +145,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable :: h_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_gamma(:, :), veff_dgamma(:, :), conv(:, :)
   real(dp), allocatable :: sx_m_vxc(:, :), dstat(:, :)
-  real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay, ekin, enuc
+  real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
   integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
   !
@@ -393,7 +393,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_allocate('scGW Wc(tau_F)', wc_tf, naux, naux, MAX(ntauf_local, 1))  ! distributed by ntauf
 
 
-  df(:, :)    = 0.0_dp
+  ! Start from the reference G itself, G_ref = (iw + mu - H_ref)^{-1}: M = 0 at
+  ! the first iteration, which is then a G0W0@ref step (dF = -(Sigma_x - Vxc)
+  ! is nonzero only for a non-HF reference)
+  df(:, :)    = -sx_m_vxc(:, :)
   sc_iw(:, :, :) = (0.0_dp, 0.0_dp)
   call scgw_diis_init(diis, scgw_diis_history, nstate, nwf)
   cf(:, :, :) = 0.0_dp
@@ -402,7 +405,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   dstat(:, :) = df(:, :) + sx_m_vxc(:, :)
 
   call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo_hf0, veff_gamma)
-  e_hf = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo_hf0)
+  e_hf = en_mbpt%nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo_hf0) + 0.5_dp*scgw_trace_matmul(veff_gamma, p_matrix_mo_hf0)
   write(stdout, '(1x,a,f16.8,/)') 'Reference energy (HF functional of the reference density) (Ha): ', e_hf
   e_old = e_hf
   e_tot = e_hf
@@ -506,7 +509,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     call timer_scgw_energy%start()
 
     call scgw_veff_mo(eri_3center_mo_t(:, :, :, 1), p_matrix_mo, veff_gamma)
-    e_tot = nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
+    e_tot = en_mbpt%nuc_nuc + scgw_trace_matmul(h_mo, p_matrix_mo) + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + ec
 
     decay = MAXVAL(ABS(cf(:, :, lf))) / MAX(MAXVAL(ABS(cf(:, :, 1))), 1.0e-300_dp)
 
@@ -516,8 +519,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
       'scGW it=', iscf, 'E total(Ha):', e_tot, 'Ec (Ha):', ec, 'mu (eV):', mu * Ha_eV, '|dSigma|=', ds, 'IR-decay=', decay
     if( scgw_lw_ ) then
       ! Phi_Hx[G] = 1/2 Tr[gamma veff(gamma)] and mu N complete Omega + mu N
-      e_k  = omega_k  + nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
-      e_lw = omega_lw + nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
+      e_k  = omega_k  + en_mbpt%nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
+      e_lw = omega_lw + en_mbpt%nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
       write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,es12.4)') &
         'scGW it=', iscf, 'E Klein(Ha):', e_k, 'Phi_c (Ha):', phi_c, 'E GM - E K  (Ha):', e_tot - e_k
       write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,14x,2x,a,es12.4)') &
@@ -537,10 +540,39 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   if( .NOT. converged ) call issue_warning('calculate_scgw: scGW cycle did NOT converge within scgw_maxiter iterations')
 
-  write(stdout, '(1x,a,f16.8)')   'HF energy with input density matrix (Ha): ', e_hf
-  write(stdout, '(1x,a,f16.8)')   'HF energy with scGW  density matrix (Ha): ', e_tot - ec
-  write(stdout, '(1x,a,f16.8)')   'GM correlation     (Ha): ', ec
-  write(stdout, '(1x,a,f16.8,/)') 'scGW total energy  (Ha): ', e_tot
+  !
+  ! Decomposition of the Galitskii-Migdal total energy
+  !
+  allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
+  h_ao_core(:, :) = hamiltonian_kinetic(:, :)
+  call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
+  h_mo(:, :) = h_mo3(:, :, 1)
+  en_mbpt%kinetic = scgw_trace_matmul(h_mo, p_matrix_mo)
+  h_ao_core(:, :) = hamiltonian_nucleus(:, :)
+  call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
+  h_mo(:, :) = h_mo3(:, :, 1)
+  en_mbpt%nucleus = scgw_trace_matmul(h_mo, p_matrix_mo)
+  deallocate(h_ao_core, h_mo3, h_mo)
+  en_mbpt%kin_nuc = en_mbpt%kinetic + en_mbpt%nucleus
+  en_mbpt%hartree = scgw_hartree_energy(eri_3center_mo_t(:, :, :, 1), p_matrix_mo)
+  ! exchange from the Hartree+exchange remainder of the total energy
+  en_mbpt%exx      = e_tot - ec - en_mbpt%nuc_nuc - en_mbpt%kin_nuc - en_mbpt%hartree
+  en_mbpt%exx_hyb  = 0.0_dp
+  en_mbpt%xc       = 0.0_dp
+  en_mbpt%gw       = ec
+  en_mbpt%totalexx = e_tot - ec
+  en_mbpt%total    = e_tot
+
+  write(stdout, '(1x,a,f16.8,/)') 'HF energy with input density matrix (Ha): ', e_hf
+  write(stdout, '(1x,a)') 'scGW Galitskii-Migdal energy decomposition'
+  write(stdout, '(a25,1x,f19.10)') 'Nucleus-Nucleus (Ha):', en_mbpt%nuc_nuc
+  write(stdout, '(a25,1x,f19.10)') 'Kinetic Energy  (Ha):', en_mbpt%kinetic
+  write(stdout, '(a25,1x,f19.10)') 'Nucleus Energy  (Ha):', en_mbpt%nucleus
+  write(stdout, '(a25,1x,f19.10)') 'Hartree Energy  (Ha):', en_mbpt%hartree
+  write(stdout, '(a25,1x,f19.10)') 'Exchange Energy (Ha):', en_mbpt%exx
+  write(stdout, '(a25,1x,f19.10)') 'GM correlation  (Ha):', en_mbpt%gw
+  write(stdout, '(/,a25,1x,f19.10)') 'HF energy       (Ha):', en_mbpt%totalexx
+  write(stdout, '(a25,1x,f19.10,/)') 'GM Total Energy (Ha):', en_mbpt%total
   if( scgw_lw_ ) then
     write(stdout, '(1x,a,f16.8)')   'LW Phi_c           (Ha): ', phi_c
     write(stdout, '(1x,a,f16.8)')   'scGW Klein energy  (Ha): ', e_k
@@ -549,17 +581,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   if( print_yaml_ .AND. is_iomaster ) then
 
-    allocate(h_ao_core(nbf, nbf), h_mo3(nstate, nstate, 1), h_mo(nstate, nstate))
-    h_ao_core(:, :) = hamiltonian_kinetic(:, :)
-    call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
-    h_mo(:, :) = h_mo3(:, :, 1)
-    ekin = scgw_trace_matmul(h_mo, p_matrix_mo)
-    h_ao_core(:, :) = hamiltonian_nucleus(:, :)
-    call h_ao_to_mo(c_matrix, h_ao_core, h_mo3)
-    h_mo(:, :) = h_mo3(:, :, 1)
-    enuc = scgw_trace_matmul(h_mo, p_matrix_mo)
-    deallocate(h_ao_core, h_mo3, h_mo)
-
     if( converged ) then
       write(unit_yaml, '(/,a)') 'scgw is converged: True'
     else
@@ -567,13 +588,14 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     end if
     write(unit_yaml, '(/,a)') 'scgw energy:'
     write(unit_yaml, '(4x,a)')            'unit: Ha'
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'total:               ', e_tot
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'total exx:           ', e_tot - ec
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'nucleus-nucleus:     ', nuc_nuc
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'kinetic:             ', ekin
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'electron-nucleus:    ', enuc
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'hartree+exchange:    ', e_tot - ec  - nuc_nuc - ekin - enuc
-    write(unit_yaml, '(4x,a,1x,es18.10)') 'gm correlation:      ', ec
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'total:               ', en_mbpt%total
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'total exx:           ', en_mbpt%totalexx
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'nucleus-nucleus:     ', en_mbpt%nuc_nuc
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'kinetic:             ', en_mbpt%kinetic
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'electron-nucleus:    ', en_mbpt%nucleus
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'hartree:             ', en_mbpt%hartree
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'exchange:            ', en_mbpt%exx
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'gm correlation:      ', en_mbpt%gw
     if( scgw_lw_ ) then
       write(unit_yaml, '(4x,a,1x,es18.10)') 'klein:               ', e_k
       write(unit_yaml, '(4x,a,1x,es18.10)') 'luttinger-ward:      ', e_lw
@@ -592,8 +614,6 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call scgw_ekt(p_matrix_mo, dstat, energy, conv)
 
   call scgw_analytic_continuation(sc_iw_new, iwf, dstat, energy, mu, nocc)
-
-  escgw = e_tot
 
   if( print_density_matrix_ ) then
     call scgw_dump_density_matrix(c_matrix, p_matrix_mo)
@@ -1259,6 +1279,26 @@ subroutine scgw_veff_mo(eri3moP, dm, veff)
   call timer_scgw_veff%stop()
 
 end subroutine scgw_veff_mo
+
+
+!=========================================================================
+! Hartree energy E_H = 1/2 Tr[gamma J(gamma)] = 1/2 sum_P ( sum_pq B_Ppq gamma_pq )^2
+!=========================================================================
+function scgw_hartree_energy(eri3moP, dm) result(ehart)
+  real(dp), intent(in), contiguous :: eri3moP(:, :, :)
+  real(dp), intent(in)  :: dm(:, :)
+  real(dp)              :: ehart
+  !=====
+  integer               :: iaux
+  !=====
+
+  ehart = 0.0_dp
+  do iaux=1, SIZE(eri3moP, 3)
+    ehart = ehart + SUM( eri3moP(:, :, iaux) * dm(:, :) )**2
+  end do
+  ehart = 0.5_dp * ehart
+
+end function scgw_hartree_energy
 
 
 !=========================================================================
@@ -2253,16 +2293,15 @@ end subroutine sir_eval_dz
 ! (postscf='SCGW') then fails cleanly through call die() below.
 !=========================================================================
 subroutine calculate_scgw(occupation, energy, c_matrix, &
-                          hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, nuc_nuc, escgw)
+                          hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, en_mbpt)
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
   real(dp), intent(in)  :: hamiltonian_fock(:, :, :)
-  real(dp), intent(in)  :: nuc_nuc
-  real(dp), intent(out) :: escgw
+  type(energy_contributions), intent(inout) :: en_mbpt
   !=====
 
-  escgw = 0.0_dp
+  en_mbpt%total = 0.0_dp
   call die('calculate_scgw: MOLGW was compiled without sparse-ir support. ' // &
            'Set SPARSEIR_ROOT to a sparse-ir-rs checkout and add -DHAVE_SPARSE_IR ' // &
            'to CPPFLAGS in my_machine.arch, then recompile, to enable postscf=SCGW.')
