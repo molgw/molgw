@@ -1349,6 +1349,17 @@ scgw_diis_history:
     calculation. scgw_mixing is used as the damping factor of the DIIS step. A value of 1 (or lower)
     switches back to plain linear mixing.
 
+scgw_lw:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 'no'
+  comment: Evaluates the Luttinger-Ward functional (Omega + mu N) at each iteration of the
+    self-consistent GW (scGW) calculation, as a diagnostic alongside the Galitskii-Migdal total
+    energy. Being stationary, it is only second-order in the self-consistency error. It is
+    costly, hence switched off by default.
+
 scgw_maxiter:
   family: post
   datatype: integer

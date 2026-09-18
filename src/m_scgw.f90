@@ -40,6 +40,10 @@
 !   Ec_GM = (1/beta) sum_n Tr[Sigma_c(iw_n) G(iw_n)]
 !         = -sum_l p_l Tr[S_l G_l]   (IR coefficients; p_l = parity of u_l
 !                                     under tau -> beta - tau)
+! Optional Luttinger-Ward diagnostic (scgw_lw='yes'), see scgw_lw_energy:
+!   Omega = E_nuc - Tr ln[-G^{-1}] - Tr[Sigma G] + Phi_Hx[G] + Phi_c[G]
+!   Phi_c = 1/(2 beta) sum_nu Tr[ ln(1 - Pi(inu)) + Pi(inu) ]
+!   E_LW  = Omega + mu N   (the T*S term is dropped)
 !
 ! Every physical tau/Matsubara-dependent quantity (G, Pi, Wc, Sigma_c, and
 ! their IR coefficients) is stored with its two MO/auxiliary indices FIRST
@@ -64,7 +68,8 @@ module m_scgw
   use m_mpi, only: world, poorman, is_iomaster
   use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, &
-                           ieta, nomega_sigma, step_sigma, selfenergy_state_range, scgw_diis_history, print_yaml_, unit_yaml
+                           ieta, nomega_sigma, step_sigma, selfenergy_state_range, scgw_diis_history, print_yaml_, unit_yaml, &
+                           scgw_lw_
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
   use m_numerical_tools, only: pade
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
@@ -151,6 +156,8 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   real(dp), allocatable    :: uf_beta_mat(:, :)
   real(dp)                 :: beta_pt(1)
   real(dp), allocatable    :: par(:)
+  real(dp), allocatable    :: ub_zero(:, :)
+  real(dp)                 :: omega_lw, phi_c, e_lw
   !
   ! self-consistency loop working arrays: all (n2,n2,npts) -- see the
   ! module header for why.
@@ -345,6 +352,13 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   allocate(par(lf))
   call scgw_compute_parity(funcs_uf, par)
 
+  ! bosonic u_l(tau=0), only needed by the Luttinger-Ward Phi_c
+  if( scgw_lw_ ) then
+    allocate(ub_zero(1, lb))
+    beta_pt(1) = 0.0_dp
+    call sir_eval_u(funcs_ub, beta_pt, ub_zero)
+  end if
+
   write(stdout, '(1x,a,f8.1,4x,a,i0,4x,a,i0)') 'IR: Lambda = ', scgw_beta * wmax, 'L_F = ', lf, 'L_B = ', lb
 
   call timer_scgw_setup%stop()
@@ -464,6 +478,15 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     !
     call scgw_selfenergy_tau(eri_3center_mo_t(:, :, :, 1), gtf, wc_tf, samp_tauf, samp_matsuf, par, sc_iw_new, ec, conv)
 
+    !
+    ! Luttinger-Ward functional (optional diagnostic): must be evaluated
+    ! with the INPUT (dstat, sc_iw) that generated G, i.e. before mixing
+    !
+    if( scgw_lw_ ) then
+      call scgw_lw_energy(mu, energy, h_mo, dstat, sc_iw, iwf, p_matrix_mo, gtf, pi_iv, &
+                          samp_tauf, samp_matsuf, samp_matsub, uf_beta, ub_zero, par, omega_lw, phi_c)
+    end if
+
     ! Change in sigma(iw) 
     ds = MAXVAL(ABS(sc_iw_new(:, :, :) - sc_iw(:, :, :)))
     ! Joint update of the static part dF and of sigma(iw): both outputs
@@ -484,6 +507,12 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
     write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,f10.4,2x,a,es10.2,2x,a,es10.2)') &
       'scGW it=', iscf, 'E total(Ha):', e_tot, 'Ec (Ha):', ec, 'mu (eV):', mu * Ha_eV, '|dSigma|=', ds, 'IR-decay=', decay
+    if( scgw_lw_ ) then
+      ! Phi_Hx[G] = 1/2 Tr[gamma veff(gamma)] and mu N complete Omega + mu N
+      e_lw = omega_lw + nuc_nuc + 0.5_dp * scgw_trace_matmul(veff_gamma, p_matrix_mo) + mu * nelec
+      write(stdout, '(1x,a,i3,2x,a,f16.8,2x,a,f14.6,2x,a,es12.4)') &
+        'scGW it=', iscf, 'E LW   (Ha):', e_lw, 'Phi_c (Ha):', phi_c, 'E GM - E LW (Ha):', e_tot - e_lw
+    end if
 
     if( ABS(e_tot - e_old) < scgw_e_tol ) then
       converged = .TRUE.
@@ -502,6 +531,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   write(stdout, '(1x,a,f16.8)')   'HF energy with scGW  density matrix (Ha): ', e_tot - ec
   write(stdout, '(1x,a,f16.8)')   'GM correlation     (Ha): ', ec
   write(stdout, '(1x,a,f16.8,/)') 'scGW total energy  (Ha): ', e_tot
+  if( scgw_lw_ ) then
+    write(stdout, '(1x,a,f16.8)')   'LW Phi_c           (Ha): ', phi_c
+    write(stdout, '(1x,a,f16.8,/)') 'scGW LW energy     (Ha): ', e_lw
+  end if
 
   if( print_yaml_ .AND. is_iomaster ) then
 
@@ -530,6 +563,10 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
     write(unit_yaml, '(4x,a,1x,es18.10)') 'electron-nucleus:    ', enuc
     write(unit_yaml, '(4x,a,1x,es18.10)') 'hartree+exchange:    ', e_tot - ec  - nuc_nuc - ekin - enuc
     write(unit_yaml, '(4x,a,1x,es18.10)') 'gm correlation:      ', ec
+    if( scgw_lw_ ) then
+      write(unit_yaml, '(4x,a,1x,es18.10)') 'luttinger-ward:      ', e_lw
+      write(unit_yaml, '(4x,a,1x,es18.10)') 'lw phi_c:            ', phi_c
+    end if
   end if
 
   !
@@ -564,6 +601,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call clean_deallocate('scGW G(beta-tau_B)', gtbr)
   call clean_deallocate('scGW Pi(inu)', pi_iv)
   call clean_deallocate('scGW Wc(tau_F)', wc_tf)
+  if( ALLOCATED(ub_zero) ) deallocate(ub_zero)
 
   call spir_funcs_release(funcs_uf)
   call spir_funcs_release(funcs_ub)
@@ -580,6 +618,159 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   call timer_scgw%stop()
 
 end subroutine calculate_scgw
+
+
+!=========================================================================
+! Luttinger-Ward functional of the Green's function G generated by the
+! input self-energy (static part dstat, dynamic part Sigma_c = sc_iw):
+!   G^{-1}(iw) = iw + mu - F - Sigma_c(iw),  F = diag(energy) + dstat
+! (F - h is the full static self-energy on top of the core Hamiltonian h).
+! With G_F = (iw + mu - F)^{-1}, the ln-term is split into an analytic part
+! Omega_F and L(iw) = ln det[1 - G_F Sigma_c(iw)] = O(1/w^2) (no convergence
+! factor). Since L(-iw) = L(iw)^*, the full Matsubara sum only needs the
+! branch-free Re L = ln|det(iw + mu - F - Sigma_c)| - sum_p ln|iw + mu - eps_F,p|,
+! a legitimate fermionic function, summed through its IR coefficients:
+! (1/beta) sum_n f(iw_n) = -f(beta^-).
+! Returned (spin-summed):
+!   omega_part = Omega_F - 2/beta sum_n L - Tr[(F-h) gamma]
+!                - 2/beta sum_n Tr[Sigma_c G] + Phi_c
+! so that Omega = E_nuc + omega_part + 1/2 Tr[gamma veff(gamma)].
+! Phi_c = 1/(2 beta) sum_nu Tr[ln(1-Pi) + Pi] is summed through its bosonic
+! IR coefficients: (1/beta) sum_nu f(inu) = f(tau=0).
+!=========================================================================
+subroutine scgw_lw_energy(mu, energy, h_mo, dstat, sc_iw, iwf, p_matrix_mo, gtf, pi_iv, &
+                          samp_tauf, samp_matsuf, samp_matsub, uf_beta, ub_zero, par, omega_part, phi_c)
+  real(dp), intent(in)     :: mu
+  real(dp), intent(in)     :: energy(:, :)
+  real(dp), intent(in)     :: h_mo(:, :)
+  real(dp), intent(in)     :: dstat(:, :)
+  complex(dp), intent(in)  :: sc_iw(:, :, :)
+  complex(dp), intent(in)  :: iwf(:)
+  real(dp), intent(in)     :: p_matrix_mo(:, :)
+  real(dp), intent(in)     :: gtf(:, :, :)
+  real(dp), intent(in)     :: pi_iv(:, :, :)   ! naux x naux x nwb_local
+  type(C_PTR), intent(in)  :: samp_tauf, samp_matsuf, samp_matsub
+  real(dp), intent(in)     :: uf_beta(:)
+  real(dp), intent(in)     :: ub_zero(:, :)    ! 1 x lb
+  real(dp), intent(in)     :: par(:)
+  real(dp), intent(out)    :: omega_part
+  real(dp), intent(out)    :: phi_c
+  !=====
+  integer                  :: nstate, nwf, lf, lb, naux, nwb, nwb_local
+  integer                  :: iw, iwb, iwb_local, pstate, iaux, il, info
+  integer(C_INT)           :: status
+  integer, allocatable     :: ipiv(:)
+  real(dp)                 :: omega_f, sum_l, tr_sigc_g, tr_stat
+  real(dp), allocatable    :: f_mat(:, :), eps_f(:)
+  real(dp), allocatable    :: lndet(:), coef_1(:, :, :)
+  real(dp), allocatable    :: cs_in(:, :, :), cg(:, :, :)
+  real(dp), allocatable    :: amat_aux(:, :), phi_iv(:)
+  complex(dp), allocatable :: amat(:, :), val_1(:, :, :)
+  !=====
+
+  call timer_scgw_lw%start()
+
+  nstate = SIZE(energy, DIM=1)
+  nwf    = SIZE(iwf)
+  lf     = SIZE(par)
+  lb     = SIZE(ub_zero, DIM=2)
+  naux   = SIZE(pi_iv, DIM=1)
+
+  !
+  ! Static part: F = diag(energy) + dstat and its eigenvalues eps_F
+  !
+  allocate(f_mat(nstate, nstate), eps_f(nstate))
+  f_mat(:, :) = dstat(:, :)
+  do pstate=1, nstate
+    f_mat(pstate, pstate) = f_mat(pstate, pstate) + energy(pstate, 1)
+  end do
+  ! Tr[(F - h) gamma]
+  tr_stat = scgw_trace_matmul(f_mat - h_mo, p_matrix_mo)
+
+  allocate(amat_aux(nstate, nstate))
+  amat_aux(:, :) = f_mat(:, :)
+  call diagonalize_wo_vectors(' ', amat_aux, eps_f)
+  deallocate(amat_aux)
+
+  omega_f = -spin_fact / scgw_beta * SUM(scgw_logaddexp0(-scgw_beta * (eps_f(:) - mu)))
+
+  !
+  ! Re L(iw_n) = ln|det(iw + mu - F - Sigma_c)| - sum_p ln|iw + mu - eps_F,p|
+  !
+  allocate(lndet(nwf), amat(nstate, nstate), ipiv(nstate))
+  lndet(:) = 0.0_dp
+  do iw=1, nwf
+    if( MODULO(iw-1, poorman%nproc) /= poorman%rank ) cycle
+    amat(:, :) = -f_mat(:, :) - sc_iw(:, :, iw)
+    do pstate=1, nstate
+      amat(pstate, pstate) = amat(pstate, pstate) + iwf(iw) + mu
+    end do
+    call ZGETRF(nstate, nstate, amat, nstate, ipiv, info)
+    if( info < 0 ) call die('scgw_lw_energy: ZGETRF failed')
+    do pstate=1, nstate
+      lndet(iw) = lndet(iw) + LOG(ABS(amat(pstate, pstate))) - LOG(ABS(iwf(iw) + mu - eps_f(pstate)))
+    end do
+  end do
+  call poorman%sum(lndet)
+  deallocate(amat, ipiv, f_mat, eps_f)
+
+  allocate(val_1(1, 1, nwf), coef_1(1, 1, lf))
+  val_1(1, 1, :) = CMPLX(lndet(:), 0.0_dp, dp)
+  call sir_fit_zd(samp_matsuf, val_1, coef_1)
+  ! (1/beta) sum_n Re L(iw_n) = -L(beta^-)
+  sum_l = -DOT_PRODUCT(uf_beta(:), coef_1(1, 1, :))
+  deallocate(val_1, coef_1, lndet)
+
+  !
+  ! (1/beta) sum_n Tr[Sigma_c^in(iw_n) G(iw_n)] = -sum_l p_l Tr[S_l G_l]
+  ! (with the INPUT Sigma_c, unlike the Galitskii-Migdal ec)
+  !
+  allocate(cs_in(nstate, nstate, lf), cg(nstate, nstate, lf))
+  call sir_fit_zd(samp_matsuf, sc_iw, cs_in)
+  call sir_fit_dd(samp_tauf, gtf, cg)
+  tr_sigc_g = 0.0_dp
+  do il=1, lf
+    tr_sigc_g = tr_sigc_g - par(il) * SUM(cs_in(:, :, il) * TRANSPOSE(cg(:, :, il)))
+  end do
+  deallocate(cs_in, cg)
+
+  !
+  ! Phi_c: f(inu) = ln det(1 - Pi(inu)) + Tr[Pi(inu)] (real, even in nu),
+  ! pi_iv is memory-distributed by nwb over cntxt_scgw
+  !
+  status = spir_sampling_get_npoints(samp_matsub, nwb)
+  call sparseir_check(status, 'spir_sampling_get_npoints (bosonic)')
+  nwb_local = scgw_numroc(nwb)
+
+  allocate(phi_iv(nwb), amat_aux(naux, naux), ipiv(naux))
+  phi_iv(:) = 0.0_dp
+  do iwb_local=1, nwb_local
+    iwb = scgw_indxl2g(iwb_local)
+    amat_aux(:, :) = -pi_iv(:, :, iwb_local)
+    do iaux=1, naux
+      amat_aux(iaux, iaux) = amat_aux(iaux, iaux) + 1.0_dp
+      phi_iv(iwb) = phi_iv(iwb) + pi_iv(iaux, iaux, iwb_local)
+    end do
+    call DGETRF(naux, naux, amat_aux, naux, ipiv, info)
+    if( info /= 0 ) call die('scgw_lw_energy: DGETRF failed on 1 - Pi')
+    do iaux=1, naux
+      phi_iv(iwb) = phi_iv(iwb) + LOG(ABS(amat_aux(iaux, iaux)))
+    end do
+  end do
+  call world%sum(phi_iv)
+  deallocate(amat_aux, ipiv)
+
+  allocate(val_1(1, 1, nwb), coef_1(1, 1, lb))
+  val_1(1, 1, :) = CMPLX(phi_iv(:), 0.0_dp, dp)
+  call sir_fit_zd(samp_matsub, val_1, coef_1)
+  phi_c = 0.5_dp * DOT_PRODUCT(ub_zero(1, :), coef_1(1, 1, :))
+  deallocate(val_1, coef_1, phi_iv)
+
+  omega_part = omega_f - spin_fact * sum_l - tr_stat - spin_fact * tr_sigc_g + phi_c
+
+  call timer_scgw_lw%stop()
+
+end subroutine scgw_lw_energy
 
 
 !=========================================================================

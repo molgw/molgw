@@ -3956,6 +3956,23 @@ he_scgw.in:
     -   scGW AC HOMO energy:
             reference: -24.409332
             tolerance: 1.0e-04
+he_scgw_lw.in:
+    description: scGW helium atom cc-pVTZ with RI from a PBEh(0.50) starting point, 1 cycle, Luttinger-Ward energy
+    keywords: [scGW, hybrid]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8972336522
+            tolerance: 1.0e-07
+    -   scGW Total Energy:
+            reference: -2.9729377137
+            tolerance: 1.0e-06
+    -   scGW LW energy:
+            reference: -2.92016048
+            tolerance: 1.0e-06
+    -   LW Phi_c:
+            reference: -0.05897642
+            tolerance: 1.0e-06
 he_scgw@pbe0.in:
     description: scGW helium atom cc-pVTZ with RI from a PBE0 starting point
     keywords: [scGW]
