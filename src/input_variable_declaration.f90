@@ -212,8 +212,8 @@
  integer, protected :: scgw_diis_history
  character(len=3), protected :: scgw_lw
  logical, protected :: scgw_lw_
- integer, protected :: scgw_maxiter
  real(dp), protected :: scgw_mixing
+ integer, protected :: scgw_nscf
  real(dp), protected :: scgw_wmax_fact
  real(dp), protected :: scissor
  integer, protected :: selfenergy_state_max

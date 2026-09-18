@@ -153,8 +153,8 @@
     scgw_ir_eps,       &
     scgw_diis_history,       &
     scgw_lw,       &
-    scgw_maxiter,       &
     scgw_mixing,       &
+    scgw_nscf,       &
     scgw_wmax_fact,       &
     scissor,       &
     selfenergy_state_max,       &
@@ -416,8 +416,8 @@
  scgw_ir_eps = 1e-07_dp 
  scgw_diis_history = 3
  scgw_lw = 'no'
- scgw_maxiter = 60
  scgw_mixing = 0.7_dp 
+ scgw_nscf = 60
  scgw_wmax_fact = 3.0_dp 
  scissor = 0.0_dp 
  selfenergy_state_max = 100000

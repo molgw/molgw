@@ -145,8 +145,8 @@
 [scgw_ir_eps](#scgw_ir_eps)
 [scgw_diis_history](#scgw_diis_history)
 [scgw_lw](#scgw_lw)
-[scgw_maxiter](#scgw_maxiter)
 [scgw_mixing](#scgw_mixing)
+[scgw_nscf](#scgw_nscf)
 [scgw_wmax_fact](#scgw_wmax_fact)
 [scissor](#scissor)
 [selfenergy_state_max](#selfenergy_state_max)
@@ -3773,24 +3773,6 @@ Evaluates the Klein and the Luttinger-Ward functionals (Omega + mu N) at each it
 
 
 ---
-### scgw_maxiter
-
-**experimental**
-
-*Optional*
-
-**Family:** post
-
-**Type:** integer
-
-**Default:** 60
-
-**Description:**
-
-Sets the maximum number of self-consistency iterations in the self-consistent GW (scGW) calculation.
-
-
----
 ### scgw_mixing
 
 **experimental**
@@ -3806,6 +3788,24 @@ Sets the maximum number of self-consistency iterations in the self-consistent GW
 **Description:**
 
 Sets the linear mixing parameter used to update the correlation self-energy Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_nscf
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** integer
+
+**Default:** 60
+
+**Description:**
+
+Sets the maximum number of self-consistency iterations in the self-consistent GW (scGW) calculation.
 
 
 ---

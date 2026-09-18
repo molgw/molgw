@@ -73,7 +73,7 @@ module m_scgw
   use m_memory, only: clean_allocate, clean_deallocate
   use m_mpi, only: world, poorman, is_iomaster
   use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
-                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_maxiter, scgw_mixing, scgw_e_tol, &
+                           scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_nscf, scgw_mixing, scgw_e_tol, &
                            ieta, nomega_sigma, step_sigma, selfenergy_state_range, scgw_diis_history, print_yaml_, unit_yaml, &
                            scgw_lw_
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
@@ -414,7 +414,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
   ! 5. self-consistency loop
   !
   converged = .FALSE.
-  do iscf=1, scgw_maxiter
+  do iscf=1, scgw_nscf
 
     call timer_scgw_dyson%start()
 
@@ -538,7 +538,7 @@ subroutine calculate_scgw(occupation, energy, c_matrix, &
 
   deallocate(h_mo)
 
-  if( .NOT. converged ) call issue_warning('calculate_scgw: scGW cycle did NOT converge within scgw_maxiter iterations')
+  if( .NOT. converged ) call issue_warning('calculate_scgw: scGW cycle did NOT converge within scgw_nscf iterations')
 
   !
   ! Decomposition of the Galitskii-Migdal total energy

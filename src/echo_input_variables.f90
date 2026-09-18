@@ -221,8 +221,8 @@
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_e_tol', scgw_e_tol 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_ir_eps', scgw_ir_eps 
   write(stdout, '(1x,a32,6x,a)') 'scgw_lw', scgw_lw 
-  write(stdout, '(1x,a32,2x,i8)') 'scgw_maxiter', scgw_maxiter 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_mixing', scgw_mixing 
+  write(stdout, '(1x,a32,2x,i8)') 'scgw_nscf', scgw_nscf 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_wmax_fact', scgw_wmax_fact 
   write(stdout, '(1x,a32,2x,es16.8)') 'scissor', scissor 
   write(stdout, '(1x,a32,2x,i8)') 'selfenergy_state_max', selfenergy_state_max 

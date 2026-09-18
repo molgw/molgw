@@ -14,7 +14,7 @@
  postscf='SCGW'
  mpi_poorman='yes'
  scgw_e_tol=1.0
- scgw_maxiter=1
+ scgw_nscf=1
  scgw_lw='yes'
 
  natom=1

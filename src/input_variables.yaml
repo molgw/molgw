@@ -1360,15 +1360,6 @@ scgw_lw:
     total energy. Being stationary, they are only second-order in the self-consistency error and
     they coincide at self-consistency. It is costly, hence switched off by default.
 
-scgw_maxiter:
-  family: post
-  datatype: integer
-  mandatory: 'no'
-  experimental: 'yes'
-  default: 60
-  comment: Sets the maximum number of self-consistency iterations in the self-consistent
-    GW (scGW) calculation.
-
 scgw_mixing:
   family: post
   datatype: real
@@ -1378,6 +1369,15 @@ scgw_mixing:
   comment: Sets the linear mixing parameter used to update the correlation self-energy
     Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW)
     calculation.
+
+scgw_nscf:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 60
+  comment: Sets the maximum number of self-consistency iterations in the self-consistent
+    GW (scGW) calculation.
 
 scgw_wmax_fact:
   family: post
