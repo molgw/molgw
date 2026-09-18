@@ -627,11 +627,27 @@ subroutine scgw_diis_mix(diis, df, df_out, sc_iw, sc_iw_out)
   complex(dp), intent(inout)       :: sc_iw(:, :, :)   ! in: current input, out: next input
   complex(dp), intent(in)          :: sc_iw_out(:, :, :)
   !=====
-  integer                  :: nhist, islot, ihist, jhist, info, iw
+  integer                  :: nhist, islot, ihist, jhist, info, iwf, nwf
   integer, allocatable     :: ipiv(:)
-  real(dp), allocatable    :: amat(:, :), coeff(:)
+  real(dp), allocatable    :: amat(:, :), coeff(:), weights(:)
   real(dp)                 :: bscale
   !=====
+
+  nwf = SIZE(diis%sc_res, DIM=3)
+
+  !
+  ! Empirical weights for DIIS
+  ! index 0 stands for df: change in the Fock operator
+  ! indices 1 to nwf stands for Sigma_c(iwf)
+  allocate(weights(0:nwf))
+  !weights(0) = 2.0_dp
+  !do iwf=1, nwf
+  !  weights(iwf) = 1.0_dp / SQRT(REAL(iwf, dp))
+  !end do
+  ! I have not found any simple and reliable scheme so far.
+  ! Let it be equal weights
+  weights(:) = 1.0_dp
+  weights(:) = weights(:) / SUM(weights)
 
   !
   ! Plain linear mixing
@@ -663,11 +679,11 @@ subroutine scgw_diis_mix(diis, df, df_out, sc_iw, sc_iw_out)
   amat(:, :) = 0.0_dp
   do jhist=1, nhist
     do ihist=1, jhist
-      amat(ihist, jhist) = SUM( diis%df_res(:, :, ihist) * diis%df_res(:, :, jhist) )
+      amat(ihist, jhist) = SUM( diis%df_res(:, :, ihist) * diis%df_res(:, :, jhist) ) * weights(0)
       ! loop over frequencies: only nstate x nstate temporaries
-      do iw=1, SIZE(diis%sc_res, DIM=3)
+      do iwf=1, nwf
         amat(ihist, jhist) = amat(ihist, jhist) &
-                           + SUM( REAL( CONJG(diis%sc_res(:, :, iw, ihist)) * diis%sc_res(:, :, iw, jhist), dp ) )
+                           + SUM( REAL( CONJG(diis%sc_res(:, :, iwf, ihist)) * diis%sc_res(:, :, iwf, jhist), dp ) ) * weights(iwf)
       end do
       amat(jhist, ihist) = amat(ihist, jhist)
     end do
