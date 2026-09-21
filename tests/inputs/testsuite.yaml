@@ -4167,6 +4167,9 @@ h2o_g0w0@hf.in:
     -   GW HOMO energy:
             reference: -12.153417
             tolerance: 1.0e-04
+    -   1/2 Tr[ Sig_c * G ]:
+            reference: -0.4077253247
+            tolerance: 1.0e-07
 h2o_g0w0@hf_scgw.in:
     description: scGW H2O molecule cc-pVDZ with frozen core, 1 cycle, must reproduce G0W0@HF of h2o_g0w0@hf.in
     keywords: [scGW]
@@ -4177,6 +4180,9 @@ h2o_g0w0@hf_scgw.in:
             tolerance: 1.0e-07
     -   GM Total Energy:
             reference: -76.4345935491
+            tolerance: 1.0e-06
+    -   GM correlation:
+            reference: -0.4077253245
             tolerance: 1.0e-06
     -   scGW AC HOMO energy:
             reference: -12.153417
@@ -4191,6 +4197,9 @@ h2o_g0w0@pbe0.in:
     -   GW HOMO energy:
             reference: -11.521573
             tolerance: 1.0e-04
+    -   1/2 Tr[ Sig_c * G ]:
+            reference: -0.4888134152
+            tolerance: 1.0e-07
 h2o_g0w0@pbe0_scgw.in:
     description: scGW H2O molecule cc-pVDZ with frozen core from a PBE0 starting point, 1 cycle, must reproduce G0W0@PBE0 of h2o_g0w0@pbe0.in
     keywords: [scGW, hybrid]
@@ -4201,6 +4210,9 @@ h2o_g0w0@pbe0_scgw.in:
             tolerance: 1.0e-07
     -   GM Total Energy:
             reference: -76.5134138870
+            tolerance: 1.0e-06
+    -   GM correlation:
+            reference: -0.4888134152
             tolerance: 1.0e-06
     -   scGW AC HOMO energy:
             reference: -11.521599
