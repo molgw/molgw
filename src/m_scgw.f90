@@ -118,8 +118,8 @@ module m_scgw
   ! grids.
   integer :: cntxt_scgw
   integer :: nprow_scgw, npcol_scgw, iprow_scgw, ipcol_scgw
-  integer, parameter :: MB_scgw = 1   ! SCALAPACK row block size in cntxt_scgw
-  integer, parameter :: NB_scgw = 1   ! SCALAPACK column block size in cntxt_scgw
+  integer, parameter :: MB_scgw = 4096   ! SCALAPACK row block size in cntxt_scgw
+  integer, parameter :: NB_scgw = 1      ! SCALAPACK column block size in cntxt_scgw
 
   ! DIIS (Pulay) history for the scGW fixed-point iteration x -> F(x), with
   ! x = (dF, Sigma_c(iw)). Every stored input x_i comes with its residual
