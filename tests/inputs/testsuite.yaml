@@ -4157,4 +4157,28 @@ co_scgw.in:
     -   scGW AC HOMO energy:
             reference: -13.543961
             tolerance: 1.0e-04
+h2o_g0w0@hf.in:
+    description: G0W0@HF H2O molecule cc-pVDZ with frozen core, reference for scGW with scgw_nscf=1
+    keywords: [HF, GW]
+    checks:
+    -   SCF Total Energy:
+            reference: -76.0268682203
+            tolerance: 1.0e-07
+    -   GW HOMO energy:
+            reference: -12.153417
+            tolerance: 1.0e-04
+h2o_g0w0@hf_scgw.in:
+    description: scGW H2O molecule cc-pVDZ with frozen core, 1 cycle, must reproduce G0W0@HF of h2o_g0w0@hf.in
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -76.0268682203
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -76.4345935491
+            tolerance: 1.0e-06
+    -   scGW AC HOMO energy:
+            reference: -12.153417
+            tolerance: 1.0e-04
 ...
