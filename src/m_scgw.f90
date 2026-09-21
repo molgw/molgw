@@ -90,7 +90,7 @@ module m_scgw
   use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_nscf, scgw_mixing, scgw_e_tol, &
                            ieta, nomega_sigma, step_sigma, selfenergy_state_range, scgw_diis_history, print_yaml_, unit_yaml, &
-                           scgw_lw_
+                           scgw_lw_, scgw_save_memory_
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
   use m_numerical_tools, only: pade
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
@@ -1552,6 +1552,12 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
     call die('scgw_transpose_columns: n1/n2 inconsistent with the local array shapes')
   end if
 
+  ! scgw_save_memory='no': faster MPI_ALLTOALLV version, at the cost of two extra buffers
+  if( .NOT. scgw_save_memory_ ) then
+    call scgw_transpose_columns_mpi(n1, n2, array_in, array_out)
+    return
+  end if
+
 #if defined(HAVE_SCALAPACK)
   if( npcol_scgw > 1 ) then
     call DESCINIT(desc_in,  n1, n2, MB_scgw, NB_scgw, first_row, first_col, cntxt_scgw, n1, info)
@@ -1565,6 +1571,96 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
 #endif
 
 end subroutine scgw_transpose_columns
+
+
+!=========================================================================
+! Same as scgw_transpose_columns (same arguments, same distributions), but
+! the redistribution is a single MPI_ALLTOALLV instead of PDTRAN.
+!
+! Task p sends to task q the block A(i,j) with the rows i owned by q (as
+! columns of the transpose) and the columns j owned by p, packed as
+! sendbuf(sdispls(q) + (il-1)*n2_local(p) + jl), with il (resp. jl) the
+! local index of i on q (resp. of j on p). Task q unpacks it into
+! array_out(j, il). Process column q of cntxt_scgw is world rank q.
+!=========================================================================
+subroutine scgw_transpose_columns_mpi(n1, n2, array_in, array_out)
+  integer, intent(in)               :: n1, n2
+  real(dp), intent(in), contiguous  :: array_in(:,  :)
+  real(dp), intent(out), contiguous :: array_out(:, :)
+  !=====
+  integer :: nproc, iproc, n1_local, n2_local, il, jl, ibuf
+  integer, allocatable :: n1_local_proc(:), n2_local_proc(:)
+  integer, allocatable :: sendcounts(:), sdispls(:), recvcounts(:), rdispls(:)
+  integer, allocatable :: iglobal(:)
+  real(dp), allocatable :: sendbuf(:), recvbuf(:)
+  !=====
+
+  if( SIZE(array_in, 1) /= n1 .OR. SIZE(array_out, 1) /= n2 ) then
+    call die('scgw_transpose_columns_mpi: n1/n2 inconsistent with the local array shapes')
+  end if
+
+  nproc = npcol_scgw
+  if( nproc == 1 ) then
+    array_out(:, :) = TRANSPOSE(array_in(:, :))
+    return
+  end if
+  if( ipcol_scgw /= world%rank ) call die('scgw_transpose_columns_mpi: BLACS column index differs from the world rank')
+
+  n1_local = scgw_numroc(n1)
+  n2_local = scgw_numroc(n2)
+
+  allocate(n1_local_proc(0:nproc-1), n2_local_proc(0:nproc-1))
+  allocate(sendcounts(0:nproc-1), sdispls(0:nproc-1), recvcounts(0:nproc-1), rdispls(0:nproc-1))
+  do iproc=0, nproc-1
+    n1_local_proc(iproc) = NUMROC(n1, NB_scgw, iproc, first_col, nproc)
+    n2_local_proc(iproc) = NUMROC(n2, NB_scgw, iproc, first_col, nproc)
+  end do
+  sendcounts(:) = n1_local_proc(:) * n2_local
+  recvcounts(:) = n1_local * n2_local_proc(:)
+  sdispls(0) = 0
+  rdispls(0) = 0
+  do iproc=1, nproc-1
+    sdispls(iproc) = sdispls(iproc-1) + sendcounts(iproc-1)
+    rdispls(iproc) = rdispls(iproc-1) + recvcounts(iproc-1)
+  end do
+
+  call clean_allocate('scGW transpose send buffer', sendbuf, n1 * n2_local, verbose=scgw_verbosity)
+  call clean_allocate('scGW transpose recv buffer', recvbuf, n1_local * n2, verbose=scgw_verbosity)
+
+  ! pack: rows of array_in grouped by their owner in the transpose
+  allocate(iglobal(MAX(n1, n2)))
+  do iproc=0, nproc-1
+    do il=1, n1_local_proc(iproc)
+      iglobal(il) = INDXL2G(il, NB_scgw, iproc, first_col, nproc)
+    end do
+    do jl=1, n2_local
+      do il=1, n1_local_proc(iproc)
+        sendbuf(sdispls(iproc) + (il-1)*n2_local + jl) = array_in(iglobal(il), jl)
+      end do
+    end do
+  end do
+
+  call world%alltoallv(sendbuf, sendcounts, sdispls, recvbuf, recvcounts, rdispls)
+
+  ! unpack: the block from iproc holds the columns j of array_in owned by iproc
+  do iproc=0, nproc-1
+    do jl=1, n2_local_proc(iproc)
+      iglobal(jl) = INDXL2G(jl, NB_scgw, iproc, first_col, nproc)
+    end do
+    do il=1, n1_local
+      ibuf = rdispls(iproc) + (il-1)*n2_local_proc(iproc)
+      do jl=1, n2_local_proc(iproc)
+        array_out(iglobal(jl), il) = recvbuf(ibuf + jl)
+      end do
+    end do
+  end do
+
+  call clean_deallocate('scGW transpose send buffer', sendbuf, verbose=scgw_verbosity)
+  call clean_deallocate('scGW transpose recv buffer', recvbuf, verbose=scgw_verbosity)
+  deallocate(iglobal)
+  deallocate(n1_local_proc, n2_local_proc, sendcounts, sdispls, recvcounts, rdispls)
+
+end subroutine scgw_transpose_columns_mpi
 
 
 !=========================================================================

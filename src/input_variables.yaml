@@ -1379,6 +1379,17 @@ scgw_nscf:
   comment: Sets the maximum number of self-consistency iterations in the self-consistent
     GW (scGW) calculation.
 
+scgw_save_memory:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 'yes'
+  comment: Selects how the distributed arrays of the self-consistent GW (scGW) calculation are
+    redistributed among the MPI tasks. 'yes' uses the SCALAPACK routine PDTRAN, which needs no
+    extra buffer. 'no' uses a single MPI_ALLTOALLV, which is faster but requires two extra
+    buffers of the size of the local slice of the redistributed array.
+
 scgw_wmax_fact:
   family: post
   datatype: real

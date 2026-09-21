@@ -155,6 +155,7 @@
     scgw_lw,       &
     scgw_mixing,       &
     scgw_nscf,       &
+    scgw_save_memory,       &
     scgw_wmax_fact,       &
     scissor,       &
     selfenergy_state_max,       &
@@ -418,6 +419,7 @@
  scgw_lw = 'no'
  scgw_mixing = 0.7_dp 
  scgw_nscf = 60
+ scgw_save_memory = 'yes'
  scgw_wmax_fact = 3.0_dp 
  scissor = 0.0_dp 
  selfenergy_state_max = 100000

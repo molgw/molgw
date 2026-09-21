@@ -147,6 +147,7 @@
 [scgw_lw](#scgw_lw)
 [scgw_mixing](#scgw_mixing)
 [scgw_nscf](#scgw_nscf)
+[scgw_save_memory](#scgw_save_memory)
 [scgw_wmax_fact](#scgw_wmax_fact)
 [scissor](#scissor)
 [selfenergy_state_max](#selfenergy_state_max)
@@ -3806,6 +3807,24 @@ Sets the linear mixing parameter used to update the correlation self-energy Sigm
 **Description:**
 
 Sets the maximum number of self-consistency iterations in the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_save_memory
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** yes/no
+
+**Default:** yes
+
+**Description:**
+
+Selects how the distributed arrays of the self-consistent GW (scGW) calculation are redistributed among the MPI tasks. 'yes' uses the SCALAPACK routine PDTRAN, which needs no extra buffer. 'no' uses a single MPI_ALLTOALLV, which is faster but requires two extra buffers of the size of the local slice of the redistributed array.
 
 
 ---

@@ -214,6 +214,8 @@
  logical, protected :: scgw_lw_
  real(dp), protected :: scgw_mixing
  integer, protected :: scgw_nscf
+ character(len=3), protected :: scgw_save_memory
+ logical, protected :: scgw_save_memory_
  real(dp), protected :: scgw_wmax_fact
  real(dp), protected :: scissor
  integer, protected :: selfenergy_state_max

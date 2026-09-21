@@ -326,12 +326,12 @@ subroutine init_timers()
 
   call timer_scgw_polarizability%init('Polarizability chi_0')
   call timer_scgw_pol_dgemm%init('Matmuls')
-  call timer_scgw_pol_transpose%init('SCALAPACK transpose')
+  call timer_scgw_pol_transpose%init('Data transposition')
   call timer_scgw_pol_sparseir%init('SPARSE-IR calls')
 
   call timer_scgw_screened_w%init('Screened interaction Wc')
   call timer_scgw_wc_linalg%init('Matmuls and inversion')
-  call timer_scgw_wc_transpose%init('SCALAPACK transposition')
+  call timer_scgw_wc_transpose%init('Data transposition')
   call timer_scgw_wc_sparseir%init('SPARSE-IR calls')
 
   call timer_scgw_selfenergy%init('Self-energy Sigma_c')
