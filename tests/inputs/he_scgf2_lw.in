@@ -13,6 +13,7 @@
  postscf='SCGF2'
  mpi_poorman='yes'
  scgw_e_tol=1.0
+ scgw_beta=100.
  scgw_nscf=1
  scgw_lw='yes'
 

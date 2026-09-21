@@ -9,6 +9,7 @@
 
  scgw_mixing=0.75
  scgw_e_tol=1.0-7
+ scgw_beta=100.
  scgw_diis_history=5
  selfenergy_state_range=1
  mpi_poorman='yes'

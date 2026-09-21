@@ -1313,7 +1313,7 @@ scgw_beta:
   datatype: real
   mandatory: 'no'
   experimental: 'yes'
-  default: 100.0
+  default: 200.0
   comment: Sets the inverse temperature beta (in Ha^-1) of the finite-temperature Green's
     function used in the self-consistent GW (scGW) calculation. A larger value gets closer
     to the T=0 limit, but requires beta times the HOMO-LUMO gap to remain much larger than
