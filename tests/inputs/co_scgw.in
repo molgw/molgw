@@ -17,6 +17,7 @@
  natom=2
  mpi_poorman='yes'
  scgw_lw='yes'
+ scgw_save_memory='no'
 /
 O           .000000     .000000     .493003
 C           .000000     .000000    -.657337
