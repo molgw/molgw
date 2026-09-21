@@ -9,6 +9,7 @@
  ncoreg=1
 
  scgw_nscf=1
+ scgw_e_tol=1.0e6
  scgw_beta=200.
 
  selfenergy_state_range=0
