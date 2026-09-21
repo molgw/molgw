@@ -118,6 +118,8 @@ module m_scgw
   ! grids.
   integer :: cntxt_scgw
   integer :: nprow_scgw, npcol_scgw, iprow_scgw, ipcol_scgw
+  integer, parameter :: MB_scgw = 1   ! SCALAPACK row block size in cntxt_scgw
+  integer, parameter :: NB_scgw = 1   ! SCALAPACK column block size in cntxt_scgw
 
   ! DIIS (Pulay) history for the scGW fixed-point iteration x -> F(x), with
   ! x = (dF, Sigma_c(iw)). Every stored input x_i comes with its residual
@@ -1499,7 +1501,7 @@ function scgw_numroc(nglobal) result(nlocal)
   integer :: nlocal
   !=====
 
-  nlocal = NUMROC(nglobal, 1, ipcol_scgw, first_col, npcol_scgw)
+  nlocal = NUMROC(nglobal, NB_scgw, ipcol_scgw, first_col, npcol_scgw)
 
 end function scgw_numroc
 
@@ -1511,7 +1513,7 @@ function scgw_indxl2g(ilocal) result(iglobal)
   integer :: iglobal
   !=====
 
-  iglobal = INDXL2G(ilocal, 1, ipcol_scgw, first_col, npcol_scgw)
+  iglobal = INDXL2G(ilocal, NB_scgw, ipcol_scgw, first_col, npcol_scgw)
 
 end function scgw_indxl2g
 
@@ -1552,8 +1554,8 @@ subroutine scgw_transpose_columns(n1, n2, array_in, array_out)
 
 #if defined(HAVE_SCALAPACK)
   if( npcol_scgw > 1 ) then
-    call DESCINIT(desc_in,  n1, n2, 1, 1, first_row, first_col, cntxt_scgw, n1, info)
-    call DESCINIT(desc_out, n2, n1, 1, 1, first_row, first_col, cntxt_scgw, n2, info)
+    call DESCINIT(desc_in,  n1, n2, MB_scgw, NB_scgw, first_row, first_col, cntxt_scgw, n1, info)
+    call DESCINIT(desc_out, n2, n1, MB_scgw, NB_scgw, first_row, first_col, cntxt_scgw, n2, info)
     call PDTRAN(n2, n1, 1.0_dp, array_in, 1, 1, desc_in, 0.0_dp, array_out, 1, 1, desc_out)
   else
 #endif
