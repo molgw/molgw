@@ -82,6 +82,7 @@ module m_scgw
   use m_definitions
   use m_warning
   use m_scf, only: energy_contributions
+  use m_basis_set, only: basis_set
 #if defined(HAVE_SPARSE_IR)
   use, intrinsic :: ISO_C_BINDING
   use m_timing
@@ -98,6 +99,7 @@ module m_scgw
   use m_scalapack, only: NUMROC, NDEL, INDXL2G, first_row, first_col
   use m_selfenergy_tools, only: selfenergy_set_state_range, ncore_G, nvirtual_G
   use m_sparse_ir_tools
+  use m_dm_analysis, only: dm_dump
 #endif
 
   implicit none
@@ -149,8 +151,9 @@ contains
 ! that MOLGW as a whole never requires libsparse_ir_capi to be installed
 ! unless scGW is actually going to be used.
 !=========================================================================
-subroutine calculate_scgw(occupation_full, energy_full, c_matrix_full, &
+subroutine calculate_scgw(basis, occupation_full, energy_full, c_matrix_full, &
                           hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, en_mbpt)
+  type(basis_set), intent(in) :: basis
   real(dp), intent(in)  :: occupation_full(:, :), energy_full(:, :)
   real(dp), intent(in)  :: c_matrix_full(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)
@@ -167,6 +170,7 @@ subroutine calculate_scgw(occupation_full, energy_full, c_matrix_full, &
   real(dp), allocatable :: h_mo(:, :), f0_mo(:, :), p_matrix_mo_hf0(:, :), p_matrix_mo(:, :)
   real(dp), allocatable :: df(:, :), veff_dgamma(:, :), conv(:, :)
   real(dp), allocatable :: sx_m_vxc(:, :), dstat(:, :)
+  real(dp), allocatable :: natural_occupation(:, :), c_matrix_natorb(:, :, :)
   real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
   integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
@@ -741,6 +745,25 @@ subroutine calculate_scgw(occupation_full, energy_full, c_matrix_full, &
   if( print_density_matrix_ ) then
     call scgw_dump_density_matrix(c_matrix_full, p_matrix_full)
   end if
+
+  !
+  ! Natural orbitals of the final density matrix and dump of the density on the grid
+  ! (as for pt_density_matrix)
+  ! Multiply by -1 so to order the natural occupations from the largest to the smallest
+  allocate(natural_occupation(nstate_full, 1), c_matrix_natorb(nbf, nstate_full, 1))
+  p_matrix_full(:, :) = -p_matrix_full(:, :)
+  call diagonalize(' ', p_matrix_full, natural_occupation(:, 1))
+  natural_occupation(:, 1) = -natural_occupation(:, 1)
+  call DGEMM('N', 'N', nbf, nstate_full, nstate_full, 1.0_dp, &
+             c_matrix_full(:, :, 1), nbf, p_matrix_full, nstate_full, &
+             0.0_dp, c_matrix_natorb(:, :, 1), nbf)
+  write(stdout, '(/,1x,a)')  TRIM(scgw_label()) // ' natural occupations:'
+  write(stdout, '(10(2x,f14.6))') natural_occupation(:, 1)
+  write(stdout, '(1x,a,f14.6)') 'Trace:', SUM(natural_occupation(:, 1))
+
+  call dm_dump(basis, natural_occupation, c_matrix_natorb)
+  deallocate(natural_occupation, c_matrix_natorb)
+
   deallocate(p_matrix_full, f0_mo)
   if( ALLOCATED(vaux_core) ) deallocate(vaux_core)
   deallocate(occupation, energy, c_matrix)
@@ -2653,8 +2676,9 @@ end subroutine sir_eval_dz
 ! dependency whatsoever on sparse-ir-rs; any attempt to actually run scGW
 ! (postscf='SCGW') then fails cleanly through call die() below.
 !=========================================================================
-subroutine calculate_scgw(occupation, energy, c_matrix, &
+subroutine calculate_scgw(basis, occupation, energy, c_matrix, &
                           hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, en_mbpt)
+  type(basis_set), intent(in) :: basis
   real(dp), intent(in)  :: occupation(:, :), energy(:, :)
   real(dp), intent(in)  :: c_matrix(:, :, :)
   real(dp), intent(in)  :: hamiltonian_kinetic(:, :), hamiltonian_nucleus(:, :)

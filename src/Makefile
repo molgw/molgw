@@ -250,11 +250,12 @@ level055: m_restart.o
 level060: m_selfenergy_tools.o m_virtual_orbital_space.o m_linear_response.o
 
 level065: m_mbpt_density_matrix.o m_fourier_quadrature.o m_gw_selfenergy_grid.o m_noft_driver.o m_g3w2_selfenergy.o m_tdhf_selfenergy.o m_relativistic.o \
-          m_gw_selfenergy_analytic.o m_scgw.o
+          m_gw_selfenergy_analytic.o
 
 level068: m_pt_selfenergy.o m_force.o m_mbpt_density_matrix_analysis.o m_mp2_energy.o
 
-level070: m_scf_loop.o m_ci.o m_selfenergy_evaluation.o m_acfd.o m_mbpt_density_matrix_driver.o m_realtime_tddft.o m_noft.o
+level070: m_scf_loop.o m_ci.o m_selfenergy_evaluation.o m_acfd.o m_mbpt_density_matrix_driver.o m_realtime_tddft.o m_noft.o \
+          m_scgw.o
 
 level100: molgw.o
 
@@ -559,7 +560,7 @@ m_eri_ao_mo.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_basis
 	$(FC_W_OPTS) -c m_eri_ao_mo.f90 $(LIBXC_INCS)
 
 m_scgw.o: m_definitions.o m_warning.o m_timing.o m_memory.o m_mpi.o m_inputparam.o m_linear_algebra.o m_hamiltonian_tools.o m_eri_ao_mo.o \
-          m_sparse_ir_tools.o m_scgw.f90
+          m_sparse_ir_tools.o m_basis_set.o m_mbpt_density_matrix_analysis.o m_scgw.f90
 	$(FC_W_OPTS) -c m_scgw.f90 $(LIBXC_INCS)
 
 m_spectra.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_basis_set.o m_inputparam.o m_mpi.o m_cart_to_pure.o \
