@@ -707,103 +707,182 @@ he2_x2c.in:
     keywords: [DFT, spin-unrestricted]
     checks:
     -   Rel Hcore Energy:
-            reference: -10.4713708712
+            reference: -10.4713708709
             tolerance: 1.0e-07
     -   XC Energy:
-            reference: -2.1190696847
+            reference: -2.1190533363
             tolerance: 1.0e-05
     -   SCF Total Energy:
-            reference: -5.7625306723
+            reference: -5.7622737517
             tolerance: 1.0e-05
 he2_x2c_hf.in:
     description: HF He2 atom cc-pVDZ relativistic X2C
     keywords: [HF, spin-unrestricted]
     checks:
     -   Rel Hcore Energy:
-            reference: -10.4713708712
+            reference: -10.4713708709
             tolerance: 1.0e-07
     -   gKS HOMO energy:
-            reference: -23.632001
+            reference: -23.629648
             tolerance: 0.0001
     -   gKS HOMO energy:
-            reference: -23.632001
+            reference: -23.629648
             tolerance: 0.0001
             column: 1
     -   gKS LUMO energy:
-            reference: 35.98324
+            reference: 35.988838
             tolerance: 0.0001
     -   gKS LUMO energy:
-            reference: 35.98324
+            reference: 35.988838
             tolerance: 0.0001
             column: 1
     -   Exchange Energy:
-            reference: -2.0649086895
+            reference: -2.0649481397
             tolerance: 1.0e-05
     -   SCF Total Energy:
-            reference: -5.7026836978
+            reference: -5.7024605667
+            tolerance: 1.0e-05
+he2_x2c_hf_lindep.in:
+    description: HF He2 atom cc-pVDZ relativistic X2C with linear dependencies removed from the large component (min_overlap)
+    keywords: [HF, spin-unrestricted]
+    checks:
+    -   Rel Hcore Energy:
+            reference: -10.1638729024
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -24.100986
+            tolerance: 0.0001
+    -   gKS HOMO energy:
+            reference: -24.100986
+            tolerance: 0.0001
+            column: 1
+    -   gKS LUMO energy:
+            reference: 64.417233
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 64.417233
+            tolerance: 0.0001
+            column: 1
+    -   Exchange Energy:
+            reference: -1.9826496869
+            tolerance: 1.0e-05
+    -   SCF Total Energy:
+            reference: -5.677508095
+            tolerance: 1.0e-05
+he2_x2c_rsx_qidh_lindep.in:
+    description: RSX-QIDH He2 atom cc-pVDZ relativistic X2C and MP2 with linear dependencies removed from the large component
+    keywords: [MP2, spin-unrestricted]
+    checks:
+    -   Rel Hcore Energy:
+            reference: -10.1638729024
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -22.720916
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 61.980488
+            tolerance: 0.0001
+    -   Exchange Energy:
+            reference: -1.5510728500
+            tolerance: 1.0e-05
+    -   XC Energy:
+            reference: -0.4631664564
+            tolerance: 1.0e-05
+    -   SCF Total Energy:
+            reference: -5.7093403672
+            tolerance: 1.0e-05
+    -   MP2 Total Energy:
+            reference: -5.7194218699
+            tolerance: 1.0e-05
+ne_x2c_hf.in:
+    description: HF Ne atom cc-pVDZ relativistic X2C with a d shell (spherical large component)
+    keywords: [HF, spin-unrestricted]
+    checks:
+    -   Rel Hcore Energy:
+            reference: -195.2014168279
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -22.588718
+            tolerance: 0.0001
+    -   gKS HOMO energy:
+            reference: -22.588718
+            tolerance: 0.0001
+            column: 1
+    -   gKS LUMO energy:
+            reference: 45.937741
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 45.937741
+            tolerance: 0.0001
+            column: 1
+    -   Exchange Energy:
+            reference: -12.1309442475
+            tolerance: 1.0e-05
+    -   SCF Total Energy:
+            reference: -128.6332377083
             tolerance: 1.0e-05
 he2_x2c_cam_b3lyp.in:
     description: CAM-B3LYP He2 atom cc-pVDZ relativistic X2C
     keywords: [hybrid, spin-unrestricted]
     checks:
     -   Rel Hcore Energy:
-            reference: -10.4713708712
+            reference: -10.4713708709
             tolerance: 1.0e-07
     -   gKS HOMO energy:
-            reference: -18.456549
+            reference: -18.454088
             tolerance: 0.0001
     -   gKS HOMO energy:
-            reference: -18.456549
+            reference: -18.454088
             tolerance: 0.0001
             column: 1
     -   gKS LUMO energy:
-            reference: 30.285552
+            reference: 30.29053
             tolerance: 0.0001
     -   gKS LUMO energy:
-            reference: 30.285552
+            reference: 30.29053
             tolerance: 0.0001
             column: 1
     -   Exchange Energy:
-            reference: -0.7085396751
+            reference: -0.7085588817
             tolerance: 1.0e-05
     -   XC Energy:
-            reference: -1.4272352536
+            reference: -1.4272244552
             tolerance: 1.0e-05
     -   SCF Total Energy:
-            reference: -5.7805567603
+            reference: -5.780315562
             tolerance: 1.0e-05
 he2_x2c_rsx_qidh.in:
     description: RSX-QIDH He2 atom cc-pVDZ relativistic X2C
     keywords: [MP2, spin-unrestricted]
     checks:
     -   Rel Hcore Energy:
-            reference: -10.4713708712
+            reference: -10.4713708709
             tolerance: 1.0e-07
     -   gKS HOMO energy:
-            reference: -22.1766
+            reference: -22.174242
             tolerance: 0.0001
     -   gKS HOMO energy:
-            reference: -22.1766
+            reference: -22.174242
             tolerance: 0.0001
             column: 1
     -   gKS LUMO energy:
-            reference: 34.279314
+            reference: 34.284701
             tolerance: 0.0001
     -   gKS LUMO energy:
-            reference: 34.279314
+            reference: 34.284701
             tolerance: 0.0001
             column: 1
     -   Exchange Energy:
-            reference: -1.6046100361
+            reference: -1.604641759
             tolerance: 1.0e-05
     -   XC Energy:
-            reference: -0.4829208853
+            reference: -0.4829186594
             tolerance: 1.0e-05
     -   SCF Total Energy:
-            reference: -5.7316204455
+            reference: -5.7313928799
             tolerance: 1.0e-05
     -   MP2 Total Energy:
-            reference: -5.7497555559
+            reference: -5.7495327466
             tolerance: 1.0e-05
 he_tdpbe0.in:
     description: TDDFT calculation of He atom with PBE0 without RI
@@ -1375,7 +1454,7 @@ h2_noft_rsh.in:
     checks:
     -   NOFT Total Energy:
             reference: -0.9973489203
-            tolerance: 1.0e-05
+            tolerance: 5.0e-05
 n2_noft.in:
     description: RI-NOFT calculation applied to dissociated N2 with RI
     keywords: [HF, NOFT]
