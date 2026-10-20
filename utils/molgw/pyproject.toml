@@ -1,3 +1,25 @@
 [build-system]
 requires = ["setuptools>=64"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "molgw"
+dynamic = ["version"]
+description = "Python modules to automate molgw calculations"
+authors = [{ name = "Fabien Bruneval", email = "fabien.bruneval@cea.fr" }]
+license = { text = "GPL-3.0-or-later" }
+requires-python = ">=3.8"
+dependencies = ["PyYAML", "numpy"]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+test = ["pytest"]
+
+[tool.setuptools.dynamic]
+version = { attr = "molgw.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["molgw*"]
+
+[tool.setuptools.package-data]
+molgw = ["*/*.dat", "*/*.yaml"]

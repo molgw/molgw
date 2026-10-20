@@ -272,6 +272,9 @@ pip install -e utils/molgw/
 
 Modules: `molgw.core65`, `molgw.gw100`, `molgw.ml23`, `molgw.spectrum`, `molgw.statistics`, etc.
 
+Core: `constants`, `units`, `structure` (Molecule), `inputfile` (Molgw_input), `output` (Molgw_output), `runner` (run), `config` (executable lookup via `MOLGW_EXE`/`MOLGW_ROOT`).
+All public names are re-exported in `molgw/__init__.py`. Tests: `pytest utils/molgw/tests`.
+
 ### Utility Scripts
 
 - `utils/input_variables.py`: Generate Fortran from YAML (called manually or via `make input` in `src/`)
@@ -338,7 +341,7 @@ python3 run_testsuite.py --list
 
 ## Version and History
 
-- Current version: 3.4 (from `utils/molgw/setup.py`)
+- Current version: 3.4 (from `utils/molgw/molgw/__init__.py`)
 - License: GNU General Public License v3 or later
 - Main author: Fabien Bruneval; contributors listed in `README.md`
 

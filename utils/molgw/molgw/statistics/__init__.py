@@ -10,9 +10,6 @@
 ##################################################
 
 import numpy as np
-import json
-import matplotlib.pyplot as plt
-from molgw import __version__, Molecule
 
 
 ########################################################################
@@ -41,6 +38,8 @@ def mae_mse_max(data1, data2):
 
 ########################################################################
 def correlation_plot(data1, data2, labels=False):
+    import matplotlib.pyplot as plt
+
     fig = plt.figure(figsize=(6, 6))
     xxx = []
     yyy = []
