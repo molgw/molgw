@@ -13,6 +13,7 @@ import re
 import warnings
 
 from .config import find_input_variables_yaml
+from .structure import Molecule
 from ._yaml import load_yaml_file
 
 
@@ -125,18 +126,39 @@ def read_input_file(filename):
     return pyinput
 
 
+_structure_keywords = ("xyz", "rawxyz", "natom", "xyz_file")
+
+
 ########################################################################
 class Molgw_input:
     """MOLGW input class"""
 
-    def __init__(self, origin):
-        """Input can be a python dictionary or a text file"""
+    def __init__(self, origin, molecule=None):
+        """Input can be a python dictionary or a text file.
+        An optional molgw.Molecule (or anything Molecule accepts) sets the geometry.
+        """
         if isinstance(origin, dict):
-            self.d = origin
+            # do not add the geometry to the caller's dictionary
+            self.d = origin if molecule is None else dict(origin)
         elif isinstance(origin, str) or hasattr(origin, "__fspath__"):
             self.d = read_input_file(origin)
         else:
             raise TypeError("Molgw_input should be initialized with a dictionary or a file path")
+        if molecule is not None:
+            present = [key for key in _structure_keywords if key in self.d]
+            if present:
+                raise ValueError(f"Geometry given twice: molecule and {', '.join(present)}")
+            self.set_molecule(molecule)
+
+    def set_molecule(self, molecule):
+        """Set the geometry from a molgw.Molecule (angstrom), replacing the previous one"""
+        if str(self.d.get("length_unit", "angstrom")).lower() != "angstrom":
+            raise ValueError("Molecule coordinates are in angstrom: length_unit must be 'angstrom'")
+        if self.d.get("nghost", 0):
+            raise ValueError("Ghost atoms cannot be set with a Molecule")
+        for key in _structure_keywords:
+            self.d.pop(key, None)
+        self.d["xyz"] = Molecule(molecule).to_string(precision=10)
 
     def __str__(self):
         return str(self.d)

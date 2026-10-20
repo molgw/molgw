@@ -94,6 +94,25 @@ def test_input_file_roundtrip(tmp_path):
     assert molgw.Molgw_input(tmp_path / "molgw.in")["natom"] == 2
 
 
+def test_input_with_molecule(tmp_path):
+    params = {"scf": "hf", "basis": "cc-pVDZ"}
+    mol = molgw.Molecule(H2_XYZ)
+    inp = molgw.Molgw_input(params, molecule=mol)
+    assert "xyz" not in params
+    inp.to_file(tmp_path / "molgw.in")
+    read = molgw.read_input_file(tmp_path / "molgw.in")
+    assert read["natom"] == 2
+    assert molgw.Molecule("2\n\n" + read["rawxyz"]).list == mol.list
+
+    inp.set_molecule(molgw.Molecule("1\n\nHe 0.0 0.0 0.0\n"))
+    assert inp["xyz"].split() == ["He", "0.0000000000", "0.0000000000", "0.0000000000"]
+
+    with pytest.raises(ValueError):
+        molgw.Molgw_input({"scf": "hf", "xyz": "H 0 0 0"}, molecule=mol)
+    with pytest.raises(ValueError):
+        molgw.Molgw_input({"scf": "hf", "length_unit": "bohr"}, molecule=mol)
+
+
 def test_input_check(capsys):
     if not molgw.get_input_keywords():
         pytest.skip("input_variables.yaml not found")

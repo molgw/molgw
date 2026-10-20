@@ -109,10 +109,11 @@ class Molecule:
             f.write(comment.strip() + "\n")
             f.write(self.to_string())
 
-    def to_string(self):
+    def to_string(self, precision=6):
         s = ""
         for atom in self.list:
-            s += "{:<2} {:.6f} {:.6f} {:.6f}\n".format(atom[0], float(atom[1]), float(atom[2]), float(atom[3]))
+            s += "{:<2} {:.{p}f} {:.{p}f} {:.{p}f}\n".format(atom[0], float(atom[1]), float(atom[2]), float(atom[3]),
+                                                       p=precision)
         return s
 
 
