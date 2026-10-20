@@ -133,6 +133,7 @@ def test_output_collection(h2_folder):
 def test_submodules_import():
     import molgw.gw100, molgw.core65, molgw.acc24, molgw.ml23, molgw.spectrum, molgw.statistics
     assert molgw.gw100.get_frozencore(molgw.gw100.get_cas["H2O"]) == 1
+    assert all(molgw.acc24.get_frozencore(k) >= 0 for k in molgw.acc24.names)
     assert molgw.statistics.mae_mse_max({"a": 1.0, "b": 2.0}, {"a": 1.5, "b": 2.0})[0] == pytest.approx(0.25)
 
 

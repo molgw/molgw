@@ -22,4 +22,4 @@ version = { attr = "molgw.__version__" }
 include = ["molgw*"]
 
 [tool.setuptools.package-data]
-molgw = ["*/*.dat", "*/*.yaml"]
+molgw = ["*/*.yaml"]
