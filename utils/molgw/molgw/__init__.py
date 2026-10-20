@@ -111,6 +111,9 @@ def run(
     exe_local = executable_path if executable_path else exe
     if pyinput:
         print_input_file(pyinput, tmp_path / inputfile)
+    else:
+        shutil.copy(inputfile, tmp_path / pathlib.Path(inputfile).name)
+        inputfile = pathlib.Path(inputfile).name
     os.environ["OMP_NUM_THREADS"] = str(openmp)
     os.environ["MKL_NUM_THREADS"] = str(openmp)
 
@@ -165,6 +168,8 @@ def get_chemical_formula(calc):
     ]
     element_list += ["O", "F", "Cl", "Br", "I", "H"]
 
+    present = {atom[0] for atom in calc["physical system"]["atom list"]}
+    element_list += sorted(present - set(element_list))
     numbers = [0 for x in element_list]
 
     for atom in calc["physical system"]["atom list"]:
@@ -223,11 +228,9 @@ class Molecule:
             if os.path.exists(strucin):
                 self.list = read_xyz_file(strucin)
             else:
-                tmplist = strucin.split("\n")[2:]
-                tmplist = [item for item in tmplist if item != ""]
-                self.list = [line.split() for line in tmplist]
+                self.from_string(strucin)
         elif isinstance(strucin, Molecule):
-            self.list = copy.deepcopy(strucin)
+            self.list = copy.deepcopy(strucin.list)
         else:
             sys.exit(1)
 
@@ -239,8 +242,8 @@ class Molecule:
 
     def from_string(self, strucin):
         tmplist = strucin.split("\n")[2:]
-        tmplist = [item for item in tmplist if item != ""]
-        self.list = [line.split() for line in tmplist]
+        tmplist = [item.split() for item in tmplist if item.strip() != ""]
+        self.list = [[f[0], float(f[1]), float(f[2]), float(f[3])] for f in tmplist]
 
     def __repr__(self):
         return "MOLGW Molecule"
@@ -352,10 +355,10 @@ def get_homo_nature(calc):
         print(f"Problem reading calculation: {calc['input parameters']['comment']}")
         print(f"{key} not found")
         return None
-    if calc[key]["spin channel 1"] == 2:
+    if calc["input parameters"]["nspin"] == 2:
         print("spin unrestricted not coded")
         return None
-    homo_index = int(calc["physical system"]["electrons"]) / 2
+    homo_index = int(calc["physical system"]["electrons"]) // 2
     proj_homo = calc[key]["spin channel 1"][homo_index]
     proj_homo_total = {}
     for k, v in proj_homo.items():
@@ -370,10 +373,10 @@ def get_lumo_nature(calc):
         print(f"Problem reading calculation: {calc['input parameters']['comment']}")
         print(f"{key} not found")
         return None
-    if calc[key]["spin channel 1"] == 2:
+    if calc["input parameters"]["nspin"] == 2:
         print("spin unrestricted not coded")
         return None
-    lumo_index = int(calc["physical system"]["electrons"]) / 2 + 1
+    lumo_index = int(calc["physical system"]["electrons"]) // 2 + 1
     proj_lumo = calc[key]["spin channel 1"][lumo_index]
     proj_lumo_total = {}
     for k, v in proj_lumo.items():
@@ -399,10 +402,7 @@ def get_lumo_energy(approx, calc):
     )
     if index >= len(energies):
         sys.exit(f"not enough states to get LUMO in {approx} energies")
-    return energies[
-        int(calc["physical system"]["electrons"])
-        - 2 * (min(list(calc[key]["spin channel 1"].keys())) - 1)
-    ]
+    return energies[index]
 
 
 ########################################################################
@@ -429,35 +429,30 @@ def parse_yaml_files(directory):
 
 ########################################################################
 def print_input_file(pyinput, filename="molgw.in"):
+    xyz = ""
     with open(filename, "w") as f:
         f.write("&molgw\n")
         for key, value in pyinput.items():
             if key == "xyz":
-                curated_xyz = value.strip()
-                if ";" in value:
-                    if not curated_xyz.endswith(";"):
-                        curated_xyz += ";"
-                    curated_xyz = curated_xyz.replace(";", "\n")
-                elif "," in value:
-                    if not curated_xyz.endswith(","):
-                        curated_xyz += ","
-                    curated_xyz = curated_xyz.replace(",", "\n")
-                else:
-                    curated_xyz += "\n"
-                natom = curated_xyz.count("\n")
+                # atoms separated by ";", "," or newlines
+                lines = value.replace(";", "\n").replace(",", "\n").split("\n")
+                lines = [line.strip() for line in lines if line.strip()]
+                curated_xyz = "\n".join(lines) + "\n"
+                natom = len(lines)
                 f.write("  {:30} = {}\n".format("natom", natom))
-                pyinput["xyz"] = curated_xyz
+                xyz = curated_xyz
             elif key == "rawxyz":
                 continue
             elif key == "vel_projectile":
                 f.write("  {:30} = {}\n".format(key, value))
+            elif isinstance(value, bool):
+                f.write("  {:30} = '{}'\n".format(key, "yes" if value else "no"))
             elif isinstance(value, (int, float)):
                 f.write("  {:30} = {}\n".format(key, value))
             else:
                 f.write("  {:30} = '{}'\n".format(key, value))
         f.write("/\n")
-        if "xyz" in pyinput:
-            f.write(pyinput["xyz"])
+        f.write(xyz)
         if "rawxyz" in pyinput:
             f.write(pyinput["rawxyz"])
 

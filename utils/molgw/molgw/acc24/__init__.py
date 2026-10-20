@@ -34,7 +34,6 @@ default_input_parameters = {
       'basis': 'def2-TZVPP',
       'auxil_basis': 'pauto',
       'selfenergy_state_range': 3,
-      'selfenergy_state_range': 3,
       'frozencore': 'yes'
               }
 
