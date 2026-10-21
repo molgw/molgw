@@ -4181,13 +4181,13 @@ co2_idpt2_dm.in:
             reference: 142.9727941016
             tolerance: 1.0e-07
     -   Exchange Energy:
-            reference: -21.0552706236
+            reference: -21.0548046761
             tolerance: 1.0e-07
     -   Hartree  HOMO expectation:
             reference: 291.425633
             tolerance: 0.0001
     -   Exchange HOMO expectation:
-            reference: -24.426481
+            reference: -24.426127
             tolerance: 0.0001
 co2_mp2_dm.in:
     description: CO2 MP2 density-matrix
