@@ -2445,9 +2445,11 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   end do
   write(stdout, *)
   if( ihomo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', e_qp(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', &
+                                         e_qp(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
   if( ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', e_qp(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', &
+                                         e_qp(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
   if( ihomo > 0 .AND. ilumo > 0 ) &
     write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
   write(stdout, *)
