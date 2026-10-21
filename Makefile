@@ -23,7 +23,7 @@ else
 ifeq ($(MPIRUN),)
 	cd tests && $(PYTHON) ./run_testsuite.py --verbose --keep --np $(NP) --nc $(NC)
 else
-	cd tests && $(PYTHON) ./run_testsuite.py --verbose --keep --np $(NP) --nc $(NC) --mpirun $(MPIRUN)
+	cd tests && $(PYTHON) ./run_testsuite.py --verbose --keep --np $(NP) --nc $(NC) --mpirun "$(MPIRUN)"
 endif
 endif
 
