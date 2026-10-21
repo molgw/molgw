@@ -3449,6 +3449,34 @@ lih_bse-i.in:
     -   BSE-I Total Energy:
             reference: -8.0647615367
             tolerance: 1.0e-07
+lih_gw_dm_ccsdt.in:
+    description: G0W0@HF with the static part evaluated from a CCSD(T) density matrix read from a CFOUR MOLDEN file
+    keywords: [GW, HF, density-matrix]
+    checks:
+    -   SCF Total Energy:
+            reference: -7.9870555417
+            tolerance: 1.0e-07
+    -   Trace:
+            reference: 4.0
+            tolerance: 0.0001
+    -   Kinetic Energy:
+            reference: 7.9875565217
+            tolerance: 1.0e-07
+    -   Hartree Energy:
+            reference: 5.5843687484
+            tolerance: 1.0e-07
+    -   Exchange Energy:
+            reference: -2.109443372
+            tolerance: 1.0e-07
+    -   Exchange HOMO expectation:
+            reference: -12.910989
+            tolerance: 0.0001
+    -   GW HOMO energy:
+            reference: -7.95693
+            tolerance: 0.0001
+    -   GW LUMO energy:
+            reference: -0.198404
+            tolerance: 0.0001
 hf_electricfieldx.in:
     description: Finite-electric field along x for HF dimer with PBEsol
     keywords: [DFT]

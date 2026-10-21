@@ -113,7 +113,11 @@ subroutine dm_dump(basis, natural_occupation, natural_orbital)
       deallocate(energy_test)
 
       write(stdout,'(1x,a)') 'Natural orbitals have been read from a file'
-      call setup_density_matrix(c_matrix_test, occupation_test, p_matrix_test)
+      ! Keep all the natural orbitals, even the weakly or negatively occupied ones
+      do ispin=1, nspin
+        p_matrix_test(:, :, ispin) = MATMUL( c_matrix_test(:, :, ispin) * SPREAD(occupation_test(:, ispin), 1, basis%nbf), &
+                                             TRANSPOSE(c_matrix_test(:, :, ispin)) )
+      end do
 
     else
       inquire(file='DENSITY_MATRIX', exist=density_matrix_found)

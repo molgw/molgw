@@ -91,7 +91,12 @@ subroutine get_dm_mbpt(basis, auxil_basis, occupation, energy, c_matrix, s_matri
     allocate(energy_dummy(nstate, nspin))
     call read_molden_file(read_molden, basis, natural_occupation, energy_dummy, c_matrix_natorb)
 
-    call setup_density_matrix(c_matrix_natorb, natural_occupation, p_matrix_corr_ao)
+    ! Keep all the natural orbitals, even the weakly or negatively occupied ones
+    do ispin=1, nspin
+      p_matrix_corr_ao(:, :, ispin) = MATMUL( c_matrix_natorb(:, :, ispin) &
+                                              * SPREAD(natural_occupation(:, ispin), 1, basis%nbf), &
+                                              TRANSPOSE(c_matrix_natorb(:, :, ispin)) )
+    end do
 
     call clean_deallocate('Natural orbital C matrix', c_matrix_natorb)
     deallocate(natural_occupation)

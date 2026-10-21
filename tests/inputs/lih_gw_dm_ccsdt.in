@@ -1,0 +1,18 @@
+&molgw
+ scf='HF'
+ tolscf=1.0e-10
+
+ basis='cc-pVQZ'
+ auxil_basis='cc-pVQZ-RI'
+
+ read_molden='../data_for_tests/MOLDEN_NAT_lih_ccsdt'
+ use_correlated_density_matrix='yes'
+
+ postscf='GW'
+ selfenergy_state_range=1
+
+ length_unit='bohr'
+ natom = 2
+/
+Li   0.0000000000   0.0000000000  -0.3892658777
+H    0.0000000000   0.0000000000   2.7098856162
