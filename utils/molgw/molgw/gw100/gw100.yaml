@@ -219,6 +219,8 @@ default_input_parameters:
   ecp_elements: Xe Ag Rb I
   ecp_type: Def2-ECP
   selfenergy_state_range: 2
+  # ncoreg and ncorew per molecule are given by frozencore_parameters()
+  frozencore: manual
 
 # Number of frozen MO as used by Krause-Harding-Klopper
 frozencore:

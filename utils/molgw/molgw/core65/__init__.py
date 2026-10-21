@@ -33,3 +33,8 @@ molecules = {k: Molecule(v) for k, v in structures.items()}
 
 def get_frozencore(cas):
     return count_frozen_orbitals(structures[cas], frozencore)
+
+
+def frozencore_parameters(molecule):
+    """ncoreg and ncorew: no frozen core states for core65"""
+    return {"ncoreg": 0, "ncorew": 0}

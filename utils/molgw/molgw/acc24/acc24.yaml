@@ -7,7 +7,7 @@ default_input_parameters:
   basis: def2-TZVPP
   auxil_basis: pauto
   selfenergy_state_range: 3
-  frozencore: 'yes'
+  frozencore: molgw
 
 # Number of frozen MO as in GW100 (Krause-Harding-Klopper)
 frozencore:

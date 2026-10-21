@@ -38,6 +38,16 @@ def get_frozencore(cas):
     return count_frozen_orbitals(structures[cas], frozencore)
 
 
+def frozencore_parameters(molecule):
+    """ncoreg and ncorew from the Krause-Harding-Klopper frozen-core table
+    molecule is a CAS number of GW100 or anything molgw.Molecule accepts
+    """
+    if isinstance(molecule, str) and molecule in structures:
+        molecule = structures[molecule]
+    ncore = count_frozen_orbitals(molecule, frozencore)
+    return {"ncoreg": ncore, "ncorew": ncore}
+
+
 ########################################################################
 def create_official_json(filename="", data={}, **kwargs):
     """

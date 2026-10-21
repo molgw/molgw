@@ -20,7 +20,7 @@ def diff(data1, data2):
     errors = dict()
     shared_keys = set(data1.keys()) & set(data2.keys())
     for cas in shared_keys:
-        errors[cas] = data1[cas] - data2[cas]
+        errors[cas] = data2[cas] - data1[cas]
     return errors
 
 ########################################################################

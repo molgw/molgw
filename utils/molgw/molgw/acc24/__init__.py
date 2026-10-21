@@ -33,3 +33,13 @@ molecules = {k: Molecule(v) for k, v in structures.items()}
 
 def get_frozencore(cas):
     return count_frozen_orbitals(structures[cas], frozencore)
+
+
+def frozencore_parameters(molecule):
+    """ncoreg and ncorew from the frozen-core table (GW100 convention)
+    molecule is a name of acc24 or anything molgw.Molecule accepts
+    """
+    if isinstance(molecule, str) and molecule in structures:
+        molecule = structures[molecule]
+    ncore = count_frozen_orbitals(molecule, frozencore)
+    return {"ncoreg": ncore, "ncorew": ncore}

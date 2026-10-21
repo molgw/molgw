@@ -153,7 +153,20 @@ def test_submodules_import():
     import molgw.gw100, molgw.core65, molgw.acc24, molgw.ml23, molgw.spectrum, molgw.statistics
     assert molgw.gw100.get_frozencore(molgw.gw100.get_cas["H2O"]) == 1
     assert all(molgw.acc24.get_frozencore(k) >= 0 for k in molgw.acc24.names)
-    assert molgw.statistics.mae_mse_max({"a": 1.0, "b": 2.0}, {"a": 1.5, "b": 2.0})[0] == pytest.approx(0.25)
+
+
+def test_frozencore_parameters():
+    import molgw.gw100, molgw.core65, molgw.acc24, molgw.ml23
+    gw100 = molgw.gw100
+    assert gw100.frozencore_parameters("7439-90-9") == {"ncoreg": 14, "ncorew": 14}  # Kr
+    assert gw100.frozencore_parameters(gw100.molecules[gw100.get_cas["H2O"]]) == {"ncoreg": 1, "ncorew": 1}
+    assert gw100.frozencore_parameters(gw100.structures["7726-95-6"])["ncoreg"] == 28  # Br2
+    assert molgw.acc24.frozencore_parameters("dichlone") == {"ncoreg": 22, "ncorew": 22}
+    for bench in (molgw.core65, molgw.ml23):
+        name = next(iter(bench.structures))
+        assert bench.frozencore_parameters(name) == {"ncoreg": 0, "ncorew": 0}
+    mae, mse, mxe, ndata = molgw.statistics.mae_mse_max({"a": 1.0, "b": 2.0}, {"a": 1.5, "b": 2.0})
+    assert (mae, mse, mxe, ndata) == pytest.approx((0.25, 0.25, 0.5, 2))
 
 
 @needs_molgw
