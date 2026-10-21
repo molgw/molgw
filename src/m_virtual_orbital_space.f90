@@ -282,13 +282,7 @@ subroutine calculate_virtual_fno(basis, nstate, nsemax, occupation, energy, c_ma
     return
   end if
 
-  ncore = ncoreg
-  select case(TRIM(frozencore))
-  case('MOLGW', 'YES')
-    if( ncore == 0) ncore = atoms_core_states()
-  case('GAUSSIAN')
-    if( ncore == 0) ncore = atoms_core_states_gaussian()
-  end select
+  ncore = get_ncore_g()
 
   if(has_auxil_basis) then
     call calculate_eri_3center_mo(c_matrix)

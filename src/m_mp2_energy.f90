@@ -13,7 +13,7 @@ module m_mp2_energy
   use m_cart_to_pure
   use m_basis_set
   use m_eri_ao_mo
-  use m_inputparam, only: nspin, spin_fact, ncoreg, nvirtualg, frozencore, kappa_hybrid
+  use m_inputparam, only: nspin, spin_fact, nvirtualg, kappa_hybrid, get_ncore_g
   use m_hamiltonian_tools, only: h_ao_to_mo
   use m_selfenergy_tools, only: nhomo_G, ncore_G, nvirtual_G
 
@@ -266,14 +266,7 @@ subroutine mp2_energy_ri_x2c(nstate, nocc, energy, c_matrix_rel, emp2, exx)
 
   write(stdout, '(/,a)') ' X2C RI-MP2 correlation calculation'
 
-  ncore = ncoreg
-  select case(TRIM(frozencore))
-  case('MOLGW', 'YES')
-    if( ncore == 0) ncore = atoms_core_states()
-  case('GAUSSIAN')
-    if( ncore == 0) ncore = atoms_core_states_gaussian()
-  end select
-  ncore = 2*ncore
+  ncore = 2*get_ncore_g()
 
   nstate_mp2 = MIN( 2*nvirtualg-1, nstate )
 
@@ -358,13 +351,7 @@ subroutine mp3_energy_ri(occupation, energy, c_matrix, emp3)
 
   if( nspin > 1 ) call die('MP3 not implemented for unrestricted calculations')
 
-  ncore = ncoreg
-  select case(TRIM(frozencore))
-  case('MOLGW', 'YES')
-    if( ncore == 0) ncore = atoms_core_states()
-  case('GAUSSIAN')
-    if( ncore == 0) ncore = atoms_core_states_gaussian()
-  end select
+  ncore = get_ncore_g()
 
   call calculate_eri_3center_mo(c_matrix, ncore+1, nstate, ncore+1, nstate)
 
@@ -501,12 +488,13 @@ subroutine mp2_energy(occupation, c_matrix, energy, emp2)
   real(dp), allocatable       :: tmp_iajx(:), tmp_ixja(:)
   real(dp), allocatable       :: tmp_ixjx(:, :)
   real(dp), allocatable       :: tmp_ixxx(:, :, :)
-  integer                    :: nocc
+  integer                    :: nocc, ncore
   !=====
 
   call timer_mp2_energy%start()
 
   nstate = SIZE(energy, DIM=1)
+  ncore  = get_ncore_g()
   nbf = SIZE(c_matrix(:, :, :), DIM=1)
 
   write(stdout, *) 'starting the MP2 calculation'
@@ -525,17 +513,17 @@ subroutine mp2_energy(occupation, c_matrix, energy, emp2)
   do iaspin=1, nspin
     !
     ! First, set up the list of occupied states
-    nocc = ncoreg
-    do istate=ncoreg+1, nstate
+    nocc = ncore
+    do istate=ncore+1, nstate
       if( occupation(istate, iaspin) < completely_empty ) cycle
       nocc = istate
     end do
 
 
-    do istate=ncoreg+1, nocc
+    do istate=ncore+1, nocc
 
 
-      write(stdout, '(i4,2x,i4,a,i4)') iaspin, istate-ncoreg, ' / ', nocc
+      write(stdout, '(i4,2x,i4,a,i4)') iaspin, istate-ncore, ' / ', nocc
 
       tmp_ixxx(:, :, :) = 0.0_dp
       do bbf=1, nbf
@@ -552,7 +540,7 @@ subroutine mp2_energy(occupation, c_matrix, energy, emp2)
       end do
 
       do jbspin=1, nspin
-        do jstate=ncoreg+1, nstate
+        do jstate=ncore+1, nstate
           if( occupation(jstate, jbspin) < completely_empty ) cycle
 
           tmp_ixjx(:, :) = 0.0_dp

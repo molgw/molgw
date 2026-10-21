@@ -760,7 +760,7 @@ program molgw
       call calculate_eri_4center_mo_uks(c_matrix, 1, MIN(nstate, nvirtualg-1))  ! TODO set the nstate_min to a more finely tuned value
     end if
 
-    call prepare_ci(basis, MIN(nstate, nvirtualg-1), ncoreg, c_matrix)
+    call prepare_ci(basis, MIN(nstate, nvirtualg-1), get_ncore_g(), c_matrix)
 
     call full_ci_nelectrons(0, NINT(electrons), ci_spin_multiplicity-1, en_gks%nuc_nuc)
 
