@@ -51,7 +51,7 @@ MOLGW implements the following schemes:
 - Interface with CC4S (export and import of Coulomb integrals and HF eigenvalues)
 
 The Python3 package `molgw` is available for automation in `~molgw/utils/molgw/`.
-Install it with `pip install -e utils/molgw/`
+Install it with `pip install -e "utils/molgw/[plot]"` (`[plot]` adds matplotlib)
 When installed outside of the source tree, set `MOLGW_EXE` (executable) and `MOLGW_ROOT` (source folder).
 
 ## Installation
