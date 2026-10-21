@@ -19,6 +19,7 @@
 #   DFT              DFT with local or semi-local functional (LDA, GGA)
 #   hybrid           Hybrid DFT (fixed fraction or range-separated HF exchange)
 #   GW               GW, QSGW, or COHSEX self-energy
+#   scGW             Finite-temperature fully self-consistent GW or GF2 (IR/sparse-ir)
 #   vertex           Vertex corrections beyond GW (SOSEX, SOX, G3W2, sigma_TDHF)
 #   MP2              MP2, MP3, PT2/PT3, or double-hybrid DFT
 #   RPA              Random phase approximation correlation energy
@@ -40,6 +41,7 @@
 #   HAVE_FORCES      Atomic forces
 #   HAVE_LIBCINT     LIBCINT integral library
 #   HAVE_FFTW3       FFTW3 fast Fourier transform library
+#   HAVE_SPARSE_IR   sparse-ir library (IR / sparse sampling, scGW)
 #
 
 he.in:
@@ -4162,6 +4164,31 @@ co2_gw_dm_cederbaum.in:
     -   GW HOMO energy:
             reference: -12.015375
             tolerance: 0.0001
+co2_idpt2_dm.in:
+    description: CO2 MP2 density-matrix
+    keywords: [GW, HF, density-matrix]
+    checks:
+    -   SCF Total Energy:
+            reference: -187.4495378734
+            tolerance: 1.0e-07
+    -   Kinetic Energy:
+            reference: 187.1068985336
+            tolerance: 1.0e-07
+    -   Nucleus Energy:
+            reference: -548.8749834705
+            tolerance: 1.0e-07
+    -   Hartree Energy:
+            reference: 142.9727941016
+            tolerance: 1.0e-07
+    -   Exchange Energy:
+            reference: -21.0548046761
+            tolerance: 1.0e-07
+    -   Hartree  HOMO expectation:
+            reference: 291.425633
+            tolerance: 0.0001
+    -   Exchange HOMO expectation:
+            reference: -24.426127
+            tolerance: 0.0001
 co2_mp2_dm.in:
     description: CO2 MP2 density-matrix
     keywords: [GW, HF, density-matrix]
@@ -4236,8 +4263,286 @@ co_rpa_dm@pbe0.in:
     -   Exchange Energy:
             reference: -13.19756408  
             tolerance: 1.0e-07
-    -    Dipole (a.u.):  
+    -    Dipole (a.u.):
             reference: 0.092030
             tolerance: 1.0e-07
             column: 2
+he_scgw.in:
+    description: scGW helium atom cc-pVTZ with RI
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8611875291
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -2.9197150432
+            tolerance: 1.0e-06
+    -   Kinetic Energy:
+            reference: 2.9159635070
+            tolerance: 1.0e-05
+    -   scGW EKT HOMO energy:
+            reference: -24.424389
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -24.409332
+            tolerance: 1.0e-04
+he_scgw_lw.in:
+    description: scGW helium atom cc-pVTZ with RI from a PBEh(0.50) starting point, 1 cycle, Klein and Luttinger-Ward energies
+    keywords: [scGW, hybrid]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8972336522
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -2.9846704239
+            tolerance: 1.0e-06
+    -   scGW Klein energy:
+            reference: -2.92677943
+            tolerance: 1.0e-06
+    -   scGW LW energy:
+            reference: -2.91886226
+            tolerance: 1.0e-06
+    -   LW Phi_c:
+            reference: -0.06571839
+            tolerance: 1.0e-06
+he_scgf2.in:
+    description: scGF2 helium atom cc-pVTZ with RI
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8611875291
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -2.8942114486
+            tolerance: 1.0e-06
+    -   Kinetic Energy:
+            reference: 2.8930096831
+            tolerance: 1.0e-05
+    -   scGF2 EKT HOMO energy:
+            reference: -24.445060
+            tolerance: 1.0e-04
+    -   scGF2 AC HOMO energy:
+            reference: -24.435688
+            tolerance: 1.0e-04
+he_scgf2_lw.in:
+    description: scGF2 helium atom cc-pVTZ with RI, 1 cycle, Klein energy = MP2 total energy
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8611875291
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -2.9274552165
+            tolerance: 1.0e-06
+    -   scGF2 Klein energy:
+            reference: -2.89432137
+            tolerance: 1.0e-06
+    -   scGF2 LW energy:
+            reference: -2.89417131
+            tolerance: 1.0e-06
+    -   LW Phi_c:
+            reference: -0.03313384
+            tolerance: 1.0e-06
+he_scgw@pbe0.in:
+    description: scGW helium atom cc-pVTZ with RI from a PBE0 starting point, beta=50
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8945750619
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -2.9197100578
+            tolerance: 1.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -24.424424
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -24.402991
+            tolerance: 1.0e-04
+he_scgf2@pbe0.in:
+    description: scGF2 helium atom cc-pVTZ with RI from a PBE0 starting point, beta=50
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8945750619
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -2.8942055971
+            tolerance: 1.0e-06
+    -   Kinetic Energy:
+            reference: 2.8930103079
+            tolerance: 1.0e-05
+    -   scGF2 EKT HOMO energy:
+            reference: -24.445189
+            tolerance: 1.0e-04
+    -   scGF2 AC HOMO energy:
+            reference: -24.429558
+            tolerance: 1.0e-04
+lih_scgw.in:
+    description: scGW LiH molecule cc-pVDZ with RI
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -7.9836148058
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -8.0210442447
+            tolerance: 5.0e-06
+    -   Kinetic Energy:
+            reference: 8.0143527462
+            tolerance: 5.0e-05
+    -   scGW EKT HOMO energy:
+            reference:  -7.777131
+            tolerance: 5.0e-04
+    -   scGW AC HOMO energy:
+            reference:  -7.748522
+            tolerance: 1.0e-04
+co_scgw_frozen.in:
+    description: scGW CO molecule cc-pVDZ with filtered RI, frozen core and frozen virtuals (active states 3 to 19)
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -112.7579339235
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -112.9365905291
+            tolerance: 5.0e-06
+    -   Kinetic Energy:
+            reference: 112.5305765932
+            tolerance: 5.0e-05
+    -   scGW Klein energy:
+            reference: -112.93659227
+            tolerance: 5.0e-06
+    -   scGW LW energy:
+            reference: -112.93659227
+            tolerance: 5.0e-06
+    -   LW Phi_c:
+            reference: -0.18199463
+            tolerance: 5.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -13.801355
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -13.253413
+            tolerance: 1.0e-04
+co_scgf2_frozen_lw.in:
+    description: scGF2 CO molecule cc-pVDZ, frozen core and frozen virtuals, 1 cycle, Klein energy = frozen MP2 total energy
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -112.7579339235
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -113.1055159146
+            tolerance: 1.0e-06
+    -   scGF2 Klein energy:
+            reference: -112.93172544
+            tolerance: 1.0e-06
+    -   scGF2 LW energy:
+            reference: -112.93713005
+            tolerance: 1.0e-06
+    -   LW Phi_c:
+            reference: -0.17379152
+            tolerance: 1.0e-06
+co_scgw.in:
+    description: scGW CO molecule cc-pVDZ with filtered RI, Klein and Luttinger-Ward energies
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -112.7579339235
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -113.0685606126
+            tolerance: 5.0e-06
+    -   Kinetic Energy:
+            reference: 112.7430903986
+            tolerance: 5.0e-05
+    -    GM correlation:
+            reference: -0.54905816
+            tolerance: 5.0e-06
+    -   scGW Klein energy:
+            reference: -113.06855836
+            tolerance: 5.0e-06
+    -   scGW LW energy:
+            reference: -113.06855836
+            tolerance: 5.0e-06
+    -   LW Phi_c:
+            reference: -0.31262397
+            tolerance: 5.0e-06
+    -   scGW EKT HOMO energy:
+            reference: -14.135163
+            tolerance: 1.0e-04
+    -   scGW AC HOMO energy:
+            reference: -13.543961
+            tolerance: 1.0e-04
+h2o_g0w0@hf.in:
+    description: G0W0@HF H2O molecule cc-pVDZ with frozen core, reference for scGW with scgw_nscf=1
+    keywords: [HF, GW]
+    checks:
+    -   SCF Total Energy:
+            reference: -76.0268682203
+            tolerance: 1.0e-07
+    -   GW HOMO energy:
+            reference: -12.153417
+            tolerance: 1.0e-04
+    -   1/2 Tr[ Sig_c * G ]:
+            reference: -0.4077253247
+            tolerance: 1.0e-07
+h2o_g0w0@hf_scgw.in:
+    description: scGW H2O molecule cc-pVDZ with frozen core, 1 cycle, must reproduce G0W0@HF of h2o_g0w0@hf.in
+    keywords: [scGW]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -76.0268682203
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -76.4345935491
+            tolerance: 1.0e-06
+    -   GM correlation:
+            reference: -0.4077253245
+            tolerance: 1.0e-06
+    -   scGW AC HOMO energy:
+            reference: -12.153417
+            tolerance: 1.0e-04
+h2o_g0w0@pbe0.in:
+    description: G0W0@PBE0 H2O molecule cc-pVDZ with frozen core, reference for scGW with scgw_nscf=1
+    keywords: [GW, hybrid]
+    checks:
+    -   SCF Total Energy:
+            reference: -76.3392015422
+            tolerance: 1.0e-07
+    -   GW HOMO energy:
+            reference: -11.521573
+            tolerance: 1.0e-04
+    -   1/2 Tr[ Sig_c * G ]:
+            reference: -0.4888134152
+            tolerance: 1.0e-07
+h2o_g0w0@pbe0_scgw.in:
+    description: scGW H2O molecule cc-pVDZ with frozen core from a PBE0 starting point, 1 cycle, must reproduce G0W0@PBE0 of h2o_g0w0@pbe0.in
+    keywords: [scGW, hybrid]
+    requirements: [HAVE_SPARSE_IR]
+    checks:
+    -   SCF Total Energy:
+            reference: -76.3392015422
+            tolerance: 1.0e-07
+    -   GM Total Energy:
+            reference: -76.5134138870
+            tolerance: 1.0e-06
+    -   GM correlation:
+            reference: -0.4888134152
+            tolerance: 1.0e-06
+    -   scGW AC HOMO energy:
+            reference: -11.521599
+            tolerance: 1.0e-04
 ...

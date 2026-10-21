@@ -64,6 +64,7 @@ program molgw
   use m_linear_response
   use m_acfd
   use m_mp2_energy
+  use m_scgw
   use m_force
 #if defined(HAVE_ELPA)
   use elpa
@@ -676,6 +677,17 @@ program molgw
     write(stdout, '(8(2x,f14.6))') occupation(:, 1)
     write(stdout, '(1x,a,f14.6)') 'Trace:', SUM(occupation(:, 1))
     write(stdout, *)
+
+  end if
+
+  !
+  ! Do scGW (finite-temperature self-consistent GW)
+  !
+  if( calc_type%is_scgw ) then
+
+    en_mbpt = en_gks
+    call calculate_scgw(basis, occupation, energy, c_matrix, hamiltonian_kinetic, hamiltonian_nucleus, hamiltonian_fock, &
+                        en_mbpt)
 
   end if
 

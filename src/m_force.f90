@@ -647,7 +647,7 @@ subroutine force_twobody_ri(basis, auxil_basis, occupation, c_matrix, p_matrix)
   nkept = 0
   v_inv(:, :) = 0.0_dp
   do iauxil=1, nauxil
-    if( eigval(iauxil) <= TOO_LOW_EIGENVAL ) cycle
+    if( eigval(iauxil) <= eri3_filter_tolerance ) cycle
     nkept = nkept + 1
     call DSYR('L', nauxil, 1.0_dp / eigval(iauxil), eigvec(:, iauxil), 1, v_inv, nauxil)
   end do

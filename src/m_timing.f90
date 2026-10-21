@@ -133,6 +133,32 @@ module m_timing
   type(timer), target :: timer_mbpt_dm
   type(timer), target :: timer_ec_singles
 
+  ! scGW
+  type(timer), target :: timer_scgw
+  type(timer), target :: timer_scgw_setup
+  type(timer), target :: timer_scgw_dyson
+  type(timer), target :: timer_scgw_dyson_linalg
+  type(timer), target :: timer_scgw_dyson_reduction
+  type(timer), target :: timer_scgw_polarizability
+  type(timer), target :: timer_scgw_pol_dgemm
+  type(timer), target :: timer_scgw_pol_transpose
+  type(timer), target :: timer_scgw_pol_sparseir
+  type(timer), target :: timer_scgw_screened_w
+  type(timer), target :: timer_scgw_wc_linalg
+  type(timer), target :: timer_scgw_wc_transpose
+  type(timer), target :: timer_scgw_wc_sparseir
+  type(timer), target :: timer_scgw_selfenergy
+  type(timer), target :: timer_scgw_self_linalg
+  type(timer), target :: timer_scgw_self_reduction
+  type(timer), target :: timer_scgw_self_sparseir
+  type(timer), target :: timer_scgw_sox
+  type(timer), target :: timer_scgw_energy
+  type(timer), target :: timer_scgw_lw
+  ! scGW: cross-cutting operation totals, accumulated over every scGW phase above
+  type(timer), target :: timer_scgw_sparseir
+  type(timer), target :: timer_scgw_veff
+  type(timer), target :: timer_scgw_tau_from_coeffs
+
   ! CI
   type(timer), target :: timer_full_ci
   type(timer), target :: timer_ci_config
@@ -290,6 +316,34 @@ subroutine init_timers()
   call timer_mp2_energy%init('MP2 energy')
   call timer_mbpt_dm%init('MBPT density matrix')
   call timer_ec_singles%init('Singles correlation energy')
+
+  ! scGW
+  call timer_scgw%init('scGW calculation')
+  call timer_scgw_setup%init('IR basis and sampling setup')
+  call timer_scgw_dyson%init('Chemical potential and Dyson equation')
+  call timer_scgw_dyson_linalg%init('Matmul and inversion')
+  call timer_scgw_dyson_reduction%init('Final reduction')
+
+  call timer_scgw_polarizability%init('Polarizability chi_0')
+  call timer_scgw_pol_dgemm%init('Matmuls')
+  call timer_scgw_pol_transpose%init('Data transposition')
+  call timer_scgw_pol_sparseir%init('SPARSE-IR calls')
+
+  call timer_scgw_screened_w%init('Screened interaction Wc')
+  call timer_scgw_wc_linalg%init('Matmuls and inversion')
+  call timer_scgw_wc_transpose%init('Data transposition')
+  call timer_scgw_wc_sparseir%init('SPARSE-IR calls')
+
+  call timer_scgw_selfenergy%init('Self-energy Sigma_c')
+  call timer_scgw_self_linalg%init('Matmuls')
+  call timer_scgw_self_reduction%init('MPI reduction')
+  call timer_scgw_self_sparseir%init('SPARSE-IR calls')
+  call timer_scgw_sox%init('GF2 exchange')
+  call timer_scgw_energy%init('Total energy')
+  call timer_scgw_lw%init('Luttinger-Ward functional')
+  call timer_scgw_sparseir%init('sparse-ir calls')
+  call timer_scgw_veff%init('Effective potential veff')
+  call timer_scgw_tau_from_coeffs%init('IR reconstruction')
 
   ! CI
   call timer_full_ci%init('Full CI for few electrons')
@@ -539,6 +593,31 @@ subroutine output_timers()
   call timer_vertex_selfenergy%print(1)
   call timer_mp2_energy%print(1)
   call timer_ec_singles%print(1)
+
+  ! scGW
+  call timer_scgw%print(1)
+  call timer_scgw_setup%print(2)
+  call timer_scgw_dyson%print(2)
+  call timer_scgw_dyson_linalg%print(3)
+  call timer_scgw_dyson_reduction%print(3)
+  call timer_scgw_polarizability%print(2)
+  call timer_scgw_pol_dgemm%print(3)
+  call timer_scgw_pol_transpose%print(3)
+  call timer_scgw_pol_sparseir%print(3)
+  call timer_scgw_screened_w%print(2)
+  call timer_scgw_wc_linalg%print(3)
+  call timer_scgw_wc_transpose%print(3)
+  call timer_scgw_wc_sparseir%print(3)
+  call timer_scgw_selfenergy%print(2)
+  call timer_scgw_self_linalg%print(3)
+  call timer_scgw_self_reduction%print(3)
+  call timer_scgw_self_sparseir%print(3)
+  call timer_scgw_sox%print(3)
+  call timer_scgw_energy%print(2)
+  call timer_scgw_lw%print(2)
+  call timer_scgw_sparseir%print(3)
+  call timer_scgw_veff%print(3)
+  call timer_scgw_tau_from_coeffs%print(2)
 
   ! CI
   call timer_full_ci%print(1)

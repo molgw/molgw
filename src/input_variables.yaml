@@ -151,6 +151,17 @@ ecp_type:
     basis set should have ecp_type='PP', so that MOLGW looks for the file Au_PP in
     the basis_path folder.
 
+eri3_filter_tolerance:
+  family: general
+  datatype: real
+  mandatory: 'no'
+  experimental: 'no'
+  default: 1.0e-6
+  comment: Sets the threshold below which an eigenvalue of the 2-center Coulomb integral matrix
+           is considered too small (genuine linear dependency in the auxiliary basis) and the
+           corresponding auxiliary basis function is discarded when building the 3-center
+           electron repulsion integrals.
+
 eri3_genuine:
   family: general
   datatype: yes/no
@@ -1282,6 +1293,98 @@ rdm_filtering_no:
   experimental: 'yes'
   default: 0
   comment: Number of natural orbitals in addition to the fixed `rdm_filtering_mo` when creating CC4S-compatible files. Default 0 means skip it.
+
+scgw_beta:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 200.0
+  comment: Sets the inverse temperature beta (in Ha^-1) of the finite-temperature Green's
+    function used in the self-consistent GW (scGW) calculation. A larger value gets closer
+    to the T=0 limit, but requires beta times the HOMO-LUMO gap to remain much larger than
+    1 for the intermediate representation (IR) sparse sampling to stay well-conditioned.
+
+scgw_e_tol:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-8
+  comment: Sets the total energy convergence criterion (in Hartree) of the self-consistent
+    GW (scGW) cycle.
+
+scgw_ir_eps:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-7
+  comment: Sets the accuracy of the intermediate representation (IR) basis used to compress
+    the imaginary-time and Matsubara Green's functions in the self-consistent GW (scGW)
+    calculation.
+
+scgw_diis_history:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 3
+  comment: Sets the number of previous iterations kept in the DIIS (Pulay) extrapolation of the
+    correlation self-energy Sigma_c and of the static potential dF in the self-consistent GW (scGW)
+    calculation. scgw_mixing is used as the damping factor of the DIIS step. A value of 1 (or lower)
+    switches back to plain linear mixing.
+
+scgw_lw:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 'no'
+  comment: Evaluates the Klein and the Luttinger-Ward functionals (Omega + mu N) at each iteration
+    of the self-consistent GW (scGW) calculation, as a diagnostic alongside the Galitskii-Migdal
+    total energy. Being stationary, they are only second-order in the self-consistency error and
+    they coincide at self-consistency. It is costly, hence switched off by default.
+
+scgw_mixing:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 0.7
+  comment: Sets the linear mixing parameter used to update the correlation self-energy
+    Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW)
+    calculation.
+
+scgw_nscf:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 60
+  comment: Sets the maximum number of self-consistency iterations in the self-consistent
+    GW (scGW) calculation.
+
+scgw_save_memory:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 'yes'
+  comment: Selects how the distributed arrays of the self-consistent GW (scGW) calculation are
+    redistributed among the MPI tasks. 'yes' uses the SCALAPACK routine PDTRAN, which needs no
+    extra buffer. 'no' uses a single MPI_ALLTOALLV, which is faster but requires two extra
+    buffers of the size of the local slice of the redistributed array.
+
+scgw_wmax_fact:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 3.0
+  comment: Sets the maximum real frequency of the intermediate representation (IR) basis,
+    as scgw_wmax_fact times the spectral spread (maximum minus minimum) of the HF orbital
+    energies, in the self-consistent GW (scGW) calculation.
 
 scissor:
   family: post

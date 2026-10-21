@@ -37,12 +37,32 @@ jobs:
           cmake -DWITH_RANGE_COULOMB=1 -DBUILD_SHARED_LIBS=0 -DPYPZPX=1 ..
           make
 
+      - name: Cache sparse-ir library
+        id: cache-sparse-ir
+        uses: actions/cache@v4
+        with:
+          path: sparse-ir-rs
+          key: sparse-ir-rs-${{ runner.os }}-x86-64-fc66ed53025ce711a3804462629c94aa9c6276b0
+
+      - name: Download and build sparse-ir library
+        if: steps.cache-sparse-ir.outputs.cache-hit != 'true'
+        env:
+          # override target-cpu=native from sparse-ir-rs/.cargo/config.toml: the cache may be restored on another CPU
+          RUSTFLAGS: -C target-cpu=x86-64
+        run: |
+          git clone https://github.com/SpM-lab/sparse-ir-rs.git
+          cd sparse-ir-rs/
+          git checkout fc66ed53025ce711a3804462629c94aa9c6276b0
+          cd sparse-ir-capi/
+          cargo build --release
+
       - name: Make
         run: |
           echo "LIBCINT=../libcint-6.1.2/build/libcint.a" > my_machine.arch
           echo "FCFLAGS=-cpp -O1 -fcheck=all" >> my_machine.arch
-          echo "CPPFLAGS=-DHAVE_FFTW3" >> my_machine.arch
+          echo "CPPFLAGS=-DHAVE_FFTW3 -DHAVE_SPARSE_IR" >> my_machine.arch
           echo "FFTW3=-lfftw3" >> my_machine.arch
+          echo "SPARSEIR_ROOT=${{ github.workspace }}/sparse-ir-rs" >> my_machine.arch
           make -j 4
 
       - name: Run the test suite

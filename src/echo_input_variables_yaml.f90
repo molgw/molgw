@@ -58,6 +58,7 @@
  write(unit_yaml, '(4x,a,14x,es16.8)') 'electric_field_x:', electric_field_x 
  write(unit_yaml, '(4x,a,14x,es16.8)') 'electric_field_y:', electric_field_y 
  write(unit_yaml, '(4x,a,14x,es16.8)') 'electric_field_z:', electric_field_z 
+ write(unit_yaml, '(4x,a,9x,es16.8)') 'eri3_filter_tolerance:', eri3_filter_tolerance 
  write(unit_yaml, '(4x,a,18x,a)') 'eri3_genuine:', yesno_to_TrueFalse(eri3_genuine) 
  write(unit_yaml, '(4x,a,19x,i8)') 'eri3_nbatch:', eri3_nbatch 
  write(unit_yaml, '(4x,a,20x,i8)') 'eri3_npcol:', eri3_npcol 
@@ -213,6 +214,15 @@
  write(unit_yaml, '(4x,a,27x,a)') 'scf:', TRIM(scf) 
  write(unit_yaml, '(4x,a,14x,a)') 'scf_diago_flavor:', TRIM(scf_diago_flavor) 
  write(unit_yaml, '(4x,a,14x,es16.8)') 'scf_energy_shift:', scf_energy_shift 
+ write(unit_yaml, '(4x,a,21x,es16.8)') 'scgw_beta:', scgw_beta 
+ write(unit_yaml, '(4x,a,13x,i8)') 'scgw_diis_history:', scgw_diis_history 
+ write(unit_yaml, '(4x,a,20x,es16.8)') 'scgw_e_tol:', scgw_e_tol 
+ write(unit_yaml, '(4x,a,19x,es16.8)') 'scgw_ir_eps:', scgw_ir_eps 
+ write(unit_yaml, '(4x,a,23x,a)') 'scgw_lw:', yesno_to_TrueFalse(scgw_lw) 
+ write(unit_yaml, '(4x,a,19x,es16.8)') 'scgw_mixing:', scgw_mixing 
+ write(unit_yaml, '(4x,a,21x,i8)') 'scgw_nscf:', scgw_nscf 
+ write(unit_yaml, '(4x,a,14x,a)') 'scgw_save_memory:', yesno_to_TrueFalse(scgw_save_memory) 
+ write(unit_yaml, '(4x,a,16x,es16.8)') 'scgw_wmax_fact:', scgw_wmax_fact 
  write(unit_yaml, '(4x,a,23x,es16.8)') 'scissor:', scissor 
  write(unit_yaml, '(4x,a,10x,i8)') 'selfenergy_state_max:', selfenergy_state_max 
  write(unit_yaml, '(4x,a,10x,i8)') 'selfenergy_state_min:', selfenergy_state_min 

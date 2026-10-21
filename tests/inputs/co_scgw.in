@@ -1,0 +1,23 @@
+&molgw
+ scf='HF'
+ postscf='SCGW'
+ nspin=1
+ tolscf=1.0e-10
+
+ basis='cc-pVDZ'
+ auxil_basis='pauto'
+
+ eri3_filter_tolerance=5.0e-2
+
+ scgw_beta=101.
+ scgw_mixing=0.75
+ scgw_e_tol=1.0e-6
+ selfenergy_state_range=2
+
+ natom=2
+ mpi_poorman='yes'
+ scgw_lw='yes'
+ scgw_save_memory='no'
+/
+O           .000000     .000000     .493003
+C           .000000     .000000    -.657337

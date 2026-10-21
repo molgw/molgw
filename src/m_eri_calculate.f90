@@ -16,7 +16,7 @@ module m_eri_calculate
   use m_basis_set
   use m_timing
   use m_cart_to_pure
-  use m_inputparam, only: scalapack_block_min, incore_, eri3_nbatch, eri3_genuine_
+  use m_inputparam, only: scalapack_block_min, incore_, eri3_nbatch, eri3_genuine_, eri3_filter_tolerance
   use m_eri
   use m_libint_tools
 
@@ -1156,7 +1156,7 @@ subroutine calculate_inverse_sqrt_eri_2center_scalapack(auxil_basis, rcut)
     !
     ! Skip the too small eigenvalues if not genuine
     !
-    nauxil_kept = COUNT( eigval(:) > TOO_LOW_EIGENVAL )
+    nauxil_kept = COUNT( eigval(:) > eri3_filter_tolerance )
 
   else
     nauxil_kept    = 0
@@ -1294,7 +1294,7 @@ subroutine calculate_inverse_sqrt_eri_2center_scalapack(auxil_basis, rcut)
   write(stdout, '(/,1x,a)')      'All 2-center integrals have been calculated, diagonalized and stored'
   write(stdout, '(1x,a,es16.6)') 'Lowest eigenvalue: ', MINVAL(eigval(:))
   write(stdout, '(1x,a,i6)')     'Some have been eliminated due to too large overlap ', nauxil_neglect
-  write(stdout, '(1x,a,es16.6)') 'because their eigenvalue was lower than:', TOO_LOW_EIGENVAL
+  write(stdout, '(1x,a,es16.6)') 'because their eigenvalue was lower than:', eri3_filter_tolerance
 
   call clean_deallocate('2-center integrals eigenvectors', eri_2center_eigvec)
   call clean_deallocate('2-center integrals', eri_2center)

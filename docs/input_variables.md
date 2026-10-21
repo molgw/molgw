@@ -45,6 +45,7 @@
 [ecp_elements](#ecp_elements)
 [ecp_quality](#ecp_quality)
 [ecp_type](#ecp_type)
+[eri3_filter_tolerance](#eri3_filter_tolerance)
 [eri3_genuine](#eri3_genuine)
 [even_tempered_alpha](#even_tempered_alpha)
 [even_tempered_beta](#even_tempered_beta)
@@ -137,6 +138,15 @@
 [rcut_mbpt](#rcut_mbpt)
 [rdm_filtering_mo](#rdm_filtering_mo)
 [rdm_filtering_no](#rdm_filtering_no)
+[scgw_beta](#scgw_beta)
+[scgw_e_tol](#scgw_e_tol)
+[scgw_ir_eps](#scgw_ir_eps)
+[scgw_diis_history](#scgw_diis_history)
+[scgw_lw](#scgw_lw)
+[scgw_mixing](#scgw_mixing)
+[scgw_nscf](#scgw_nscf)
+[scgw_save_memory](#scgw_save_memory)
+[scgw_wmax_fact](#scgw_wmax_fact)
 [scissor](#scissor)
 [selfenergy_state_max](#selfenergy_state_max)
 [selfenergy_state_min](#selfenergy_state_min)
@@ -1123,6 +1133,22 @@ Sets the magnitude of the electric field along y
 **Description:**
 
 Sets the magnitude of the electric field along z
+
+
+---
+### eri3_filter_tolerance
+
+*Optional*
+
+**Family:** general
+
+**Type:** real
+
+**Default:** 1e-06
+
+**Description:**
+
+Sets the threshold below which an eigenvalue of the 2-center Coulomb integral matrix is considered too small (genuine linear dependency in the auxiliary basis) and the corresponding auxiliary basis function is discarded when building the 3-center electron repulsion integrals.
 
 
 ---
@@ -3617,6 +3643,168 @@ Selects the LAPACK/ScaLAPACK diagonalization routines in the SCF cycles. Current
 **Description:**
 
 Shifts the energy of the projectile to tune its occupation. A positive value would depopulate the projectile (=creates a positive ion).
+
+
+---
+### scgw_beta
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 200.0
+
+**Description:**
+
+Sets the inverse temperature beta (in Ha^-1) of the finite-temperature Green's function used in the self-consistent GW (scGW) calculation. A larger value gets closer to the T=0 limit, but requires beta times the HOMO-LUMO gap to remain much larger than 1 for the intermediate representation (IR) sparse sampling to stay well-conditioned.
+
+
+---
+### scgw_diis_history
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** integer
+
+**Default:** 3
+
+**Description:**
+
+Sets the number of previous iterations kept in the DIIS (Pulay) extrapolation of the correlation self-energy Sigma_c and of the static potential dF in the self-consistent GW (scGW) calculation. scgw_mixing is used as the damping factor of the DIIS step. A value of 1 (or lower) switches back to plain linear mixing.
+
+
+---
+### scgw_e_tol
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 1e-08
+
+**Description:**
+
+Sets the total energy convergence criterion (in Hartree) of the self-consistent GW (scGW) cycle.
+
+
+---
+### scgw_ir_eps
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 1e-07
+
+**Description:**
+
+Sets the accuracy of the intermediate representation (IR) basis used to compress the imaginary-time and Matsubara Green's functions in the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_lw
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** yes/no
+
+**Default:** no
+
+**Description:**
+
+Evaluates the Klein and the Luttinger-Ward functionals (Omega + mu N) at each iteration of the self-consistent GW (scGW) calculation, as a diagnostic alongside the Galitskii-Migdal total energy. Being stationary, they are only second-order in the self-consistency error and they coincide at self-consistency. It is costly, hence switched off by default.
+
+
+---
+### scgw_mixing
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 0.7
+
+**Description:**
+
+Sets the linear mixing parameter used to update the correlation self-energy Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_nscf
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** integer
+
+**Default:** 60
+
+**Description:**
+
+Sets the maximum number of self-consistency iterations in the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_save_memory
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** yes/no
+
+**Default:** yes
+
+**Description:**
+
+Selects how the distributed arrays of the self-consistent GW (scGW) calculation are redistributed among the MPI tasks. 'yes' uses the SCALAPACK routine PDTRAN, which needs no extra buffer. 'no' uses a single MPI_ALLTOALLV, which is faster but requires two extra buffers of the size of the local slice of the redistributed array.
+
+
+---
+### scgw_wmax_fact
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 3.0
+
+**Description:**
+
+Sets the maximum real frequency of the intermediate representation (IR) basis, as scgw_wmax_fact times the spectral spread (maximum minus minimum) of the HF orbital energies, in the self-consistent GW (scGW) calculation.
 
 
 ---

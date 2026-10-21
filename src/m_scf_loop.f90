@@ -423,7 +423,8 @@ subroutine scf_loop(is_restart, &
   if( scf_has_converged  .AND. (.NOT. pbc_) &
    .AND. ( print_bigrestart_  &
           .OR. TRIM(pt_density_matrix) /= 'NO'   &
-          .OR. calc_type%selfenergy_approx > 0  )  ) then
+          .OR. calc_type%selfenergy_approx > 0  &
+          .OR. calc_type%is_scgw )  ) then
     call get_fock_operator(basis, p_matrix, c_matrix, occupation, en_gks, &
                           hamiltonian, hamiltonian_xc, hamiltonian_exx, hamiltonian_fock)
   end if

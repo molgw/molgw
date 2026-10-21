@@ -17,6 +17,7 @@
  character(len=256), protected :: ecp_elements
  character(len=256), protected :: ecp_quality
  character(len=256), protected :: ecp_type
+ real(dp), protected :: eri3_filter_tolerance
  character(len=3), protected :: eri3_genuine
  logical, protected :: eri3_genuine_
  real(dp), protected :: even_tempered_alpha
@@ -201,6 +202,17 @@
  real(dp), protected :: rcut_mbpt
  integer, protected :: rdm_filtering_mo
  integer, protected :: rdm_filtering_no
+ real(dp), protected :: scgw_beta
+ real(dp), protected :: scgw_e_tol
+ real(dp), protected :: scgw_ir_eps
+ integer, protected :: scgw_diis_history
+ character(len=3), protected :: scgw_lw
+ logical, protected :: scgw_lw_
+ real(dp), protected :: scgw_mixing
+ integer, protected :: scgw_nscf
+ character(len=3), protected :: scgw_save_memory
+ logical, protected :: scgw_save_memory_
+ real(dp), protected :: scgw_wmax_fact
  real(dp), protected :: scissor
  integer, protected :: selfenergy_state_max
  integer, protected :: selfenergy_state_min

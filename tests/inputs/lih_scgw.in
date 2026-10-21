@@ -1,0 +1,21 @@
+&molgw
+ scf='HF'
+ postscf='SCGW'
+ nspin=1
+ tolscf=1.0e-10
+
+ basis='cc-pVDZ'
+ auxil_basis='cc-pVDZ-RI'
+
+ scgw_mixing=0.75
+ scgw_e_tol=1.0-7
+ scgw_beta=100.
+ scgw_diis_history=5
+ selfenergy_state_range=1
+ mpi_poorman='yes'
+
+ natom=2
+ length_unit='bohr'
+/
+Li   0.000000   0.0  1.50
+H    0.000000   0.0 -1.50

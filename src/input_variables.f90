@@ -19,6 +19,7 @@
     ecp_elements,       &
     ecp_quality,       &
     ecp_type,       &
+    eri3_filter_tolerance,       &
     eri3_genuine,       &
     even_tempered_alpha,       &
     even_tempered_beta,       &
@@ -145,6 +146,15 @@
     rcut_mbpt,       &
     rdm_filtering_mo,       &
     rdm_filtering_no,       &
+    scgw_beta,       &
+    scgw_e_tol,       &
+    scgw_ir_eps,       &
+    scgw_diis_history,       &
+    scgw_lw,       &
+    scgw_mixing,       &
+    scgw_nscf,       &
+    scgw_save_memory,       &
+    scgw_wmax_fact,       &
     scissor,       &
     selfenergy_state_max,       &
     selfenergy_state_min,       &
@@ -271,6 +281,7 @@
  ecp_elements = ''
  ecp_quality = 'high'
  ecp_type = ''
+ eri3_filter_tolerance = 1e-06_dp 
  eri3_genuine = 'no'
  even_tempered_alpha = 1.0_dp 
  even_tempered_beta = 0.5_dp 
@@ -397,6 +408,15 @@
  rcut_mbpt = 1.0_dp 
  rdm_filtering_mo = 0
  rdm_filtering_no = 0
+ scgw_beta = 200.0_dp 
+ scgw_e_tol = 1e-08_dp 
+ scgw_ir_eps = 1e-07_dp 
+ scgw_diis_history = 3
+ scgw_lw = 'no'
+ scgw_mixing = 0.7_dp 
+ scgw_nscf = 60
+ scgw_save_memory = 'yes'
+ scgw_wmax_fact = 3.0_dp 
  scissor = 0.0_dp 
  selfenergy_state_max = 100000
  selfenergy_state_min = 1

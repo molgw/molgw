@@ -34,6 +34,7 @@ class TestCase:
     need_forces: bool = False
     need_libcint: bool = False
     need_fftw3: bool = False
+    need_sparse_ir: bool = False
     command: str = ""
     keywords: list = field(default_factory=list)
     dependence: list = field(default_factory=list)
@@ -280,6 +281,7 @@ def parse_testsuite_yaml(path: Path) -> list[TestCase]:
             need_forces='HAVE_FORCES' in reqs,
             need_libcint='HAVE_LIBCINT' in reqs,
             need_fftw3='HAVE_FFTW3' in reqs,
+            need_sparse_ir='HAVE_SPARSE_IR' in reqs,
             command=entry.get('command', ''),
             keywords=entry.get('keywords', []),
             dependence=deps,
@@ -467,6 +469,7 @@ def main():
     is_libcint         = 'Code compiled with LIBCINT support' in fake_content
     have_hdf5          = 'Running with HDF5' in fake_content
     have_fftw3         = 'Running with FFTW3' in fake_content
+    have_sparse_ir     = 'Running with SPARSE-IR' in fake_content
 
     print('MOLGW compilation details:')
     print(f'              MOLGW version: {version}')
@@ -476,6 +479,7 @@ def main():
     print(f'                      LIBXC: {have_libxc}')
     print(f'                       HDF5: {have_hdf5}')
     print(f'                      FFTW3: {have_fftw3}')
+    print(f'                  SPARSE-IR: {have_sparse_ir}')
     print(f'                  integrals: {"LIBCINT" if is_libcint else "LIBINT"}')
     print(f'           1-body integrals: {have_onebody}')
     print(f'        gradients integrals: {have_gradients}')
@@ -534,6 +538,8 @@ def main():
                 skip_msg = 'this compilation of MOLGW does not have LIBCINT'
             elif test.need_fftw3 and not have_fftw3:
                 skip_msg = 'this compilation of MOLGW does not have FFTW3'
+            elif test.need_sparse_ir and not have_sparse_ir:
+                skip_msg = 'this compilation of MOLGW does not have sparse-ir'
             elif test.need_scalapack and not have_scalapack:
                 skip_msg = 'this compilation of MOLGW does not have SCALAPACK'
             elif test.need_gradients and not have_gradients:

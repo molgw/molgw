@@ -58,6 +58,7 @@
   write(stdout, '(1x,a32,2x,es16.8)') 'electric_field_x', electric_field_x 
   write(stdout, '(1x,a32,2x,es16.8)') 'electric_field_y', electric_field_y 
   write(stdout, '(1x,a32,2x,es16.8)') 'electric_field_z', electric_field_z 
+  write(stdout, '(1x,a32,2x,es16.8)') 'eri3_filter_tolerance', eri3_filter_tolerance 
   write(stdout, '(1x,a32,6x,a)') 'eri3_genuine', eri3_genuine 
   write(stdout, '(1x,a32,2x,i8)') 'eri3_nbatch', eri3_nbatch 
   write(stdout, '(1x,a32,2x,i8)') 'eri3_npcol', eri3_npcol 
@@ -213,6 +214,15 @@
   write(stdout, '(1x,a32,6x,a)') 'scf', TRIM(scf) 
   write(stdout, '(1x,a32,6x,a)') 'scf_diago_flavor', TRIM(scf_diago_flavor) 
   write(stdout, '(1x,a32,2x,es16.8)') 'scf_energy_shift', scf_energy_shift 
+  write(stdout, '(1x,a32,2x,es16.8)') 'scgw_beta', scgw_beta 
+  write(stdout, '(1x,a32,2x,i8)') 'scgw_diis_history', scgw_diis_history 
+  write(stdout, '(1x,a32,2x,es16.8)') 'scgw_e_tol', scgw_e_tol 
+  write(stdout, '(1x,a32,2x,es16.8)') 'scgw_ir_eps', scgw_ir_eps 
+  write(stdout, '(1x,a32,6x,a)') 'scgw_lw', scgw_lw 
+  write(stdout, '(1x,a32,2x,es16.8)') 'scgw_mixing', scgw_mixing 
+  write(stdout, '(1x,a32,2x,i8)') 'scgw_nscf', scgw_nscf 
+  write(stdout, '(1x,a32,6x,a)') 'scgw_save_memory', scgw_save_memory 
+  write(stdout, '(1x,a32,2x,es16.8)') 'scgw_wmax_fact', scgw_wmax_fact 
   write(stdout, '(1x,a32,2x,es16.8)') 'scissor', scissor 
   write(stdout, '(1x,a32,2x,i8)') 'selfenergy_state_max', selfenergy_state_max 
   write(stdout, '(1x,a32,2x,i8)') 'selfenergy_state_min', selfenergy_state_min 

@@ -27,6 +27,10 @@ module m_eri_ao_mo
 
   real(dp), protected, allocatable :: eri_3center_mo(:, :, :, :)
 
+  ! Same content as eri_3center_mo, but stored with the auxiliary basis index
+  ! LAST instead of first: eri_3center_mo_t(p, q, P, spin). 
+  real(dp), protected, allocatable :: eri_3center_mo_t(:, :, :, :)
+
   real(dp), protected, allocatable :: eri_3center_mo_lr(:, :, :, :)
 
   real(dp), protected, allocatable :: eri_4center_mo_uks(:, :, :, :)
@@ -582,6 +586,142 @@ subroutine calculate_eri_3center_mo(c_matrix, mstate_min, mstate_max, nstate_min
 end subroutine calculate_eri_3center_mo
 
 
+!=========================================================================
+! Same transform as calculate_eri_3center_mo, but stored in
+! eri_3center_mo_t(p,q,P,spin): the auxiliary basis index is LAST, not
+! first, so that eri_3center_mo_t(:,:,iaux,ispin) is a contiguous
+! (nstate,nstate) submatrix (see the eri_3center_mo_t declaration above).
+!=========================================================================
+subroutine calculate_eri_3center_mo_t(c_matrix, mstate_min, mstate_max, nstate_min, nstate_max, timing, verbose, &
+                                      only_one_spin)
+  real(dp), intent(in)         :: c_matrix(:, :, :)
+  integer, optional, intent(in) :: mstate_min, mstate_max, nstate_min, nstate_max
+  type(timer), optional, intent(inout) :: timing
+  logical, optional, intent(in) :: verbose, only_one_spin
+  !=====
+  logical              :: verbose_
+  integer              :: nbf, nstate, nspin_
+  integer              :: mstate_min_, mstate_max_, nstate_min_, nstate_max_
+  integer              :: mstate_count_, nstate_count_
+  integer              :: kbf, lbf, iauxil
+  integer              :: klspin
+  real(dp), allocatable :: tmp1(:, :), tmp2(:, :), c_t(:, :)
+  integer              :: ipair
+  !=====
+
+  nspin_ = nspin
+
+  if( PRESENT(only_one_spin) ) then
+    if( only_one_spin ) nspin_ = 1
+  end if
+
+  ! eri_3center_mo_t is already allocated, then assume that you know what you are doing
+  if( ALLOCATED(eri_3center_mo_t) ) then
+    return
+  end if
+
+  if( PRESENT(timing) ) then
+    call timing%start()
+  else
+    call timer_eri_3center_ao2mo%start()
+  end if
+
+  if(PRESENT(verbose)) then
+    verbose_ = verbose
+  else
+    verbose_ = .TRUE.
+  end if
+  if(verbose_) then
+    write(stdout, '(/,a)') ' Calculate 3-center integrals on molecular orbitals: AO -> MO transform (aux-last order)'
+  end if
+
+  nbf    = SIZE(c_matrix, DIM=1)
+  nstate = SIZE(c_matrix, DIM=2)
+
+  if( PRESENT(mstate_min) ) then
+    mstate_min_ = mstate_min
+  else
+    mstate_min_ = 1
+  end if
+
+  if( PRESENT(mstate_max) ) then
+    mstate_max_ = mstate_max
+  else
+    mstate_max_ = nstate
+  end if
+
+  if( PRESENT(nstate_min) ) then
+    nstate_min_ = nstate_min
+  else
+    nstate_min_ = 1
+  end if
+
+  if( PRESENT(nstate_max) ) then
+    nstate_max_ = nstate_max
+  else
+    nstate_max_ = nstate
+  end if
+
+  mstate_count_ = mstate_max_ - mstate_min_ + 1
+  nstate_count_ = nstate_max_ - nstate_min_ + 1
+
+  call clean_allocate('3-center MO integrals (t)', eri_3center_mo_t, mstate_min_, mstate_max_, &
+                     nstate_min_, nstate_max_, 1, nauxil_local, 1, nspin_, verbose_)
+  eri_3center_mo_t(:, :, :, :) = 0.0_dp
+
+  call clean_allocate('TMP 3-center ints', tmp1, nstate_min_, nstate_max_, 1, nbf, verbose_)
+  call clean_allocate('TMP 3-center ints', c_t , nstate_min_, nstate_max_, 1, nbf, verbose_)
+  call clean_allocate('TMP 3-center ints', tmp2, mstate_min_, mstate_max_, nstate_min_, nstate_max_, verbose_)
+
+  do klspin=1, nspin_
+
+    c_t(:, :)  = TRANSPOSE( c_matrix(:, nstate_min_:nstate_max_, klspin) )
+
+    do iauxil=1, nauxil_local
+      if( MODULO( iauxil - 1 , poorman%nproc ) /= poorman%rank ) cycle
+
+      tmp1(:, :) = 0.0_dp
+      !$OMP PARALLEL PRIVATE(kbf, lbf)
+      !$OMP DO REDUCTION(+:tmp1)
+      do ipair=1, npair
+        kbf = index_basis(1, ipair)
+        lbf = index_basis(2, ipair)
+        tmp1(:, kbf) = tmp1(:, kbf) +  c_t(:, lbf) * eri_3center(ipair, iauxil)
+        tmp1(:, lbf) = tmp1(:, lbf) +  c_t(:, kbf) * eri_3center(ipair, iauxil)
+      end do
+      !$OMP END DO
+      !$OMP END PARALLEL
+
+      ! Transformation of the second index
+      call DGEMM('T', 'T', mstate_count_, nstate_count_, nbf, &
+                 1.0d0, c_matrix(1, mstate_min_, klspin), nbf, &
+                       tmp1(nstate_min_, 1), nstate_count_,   &
+                 0.0d0, tmp2(mstate_min_, nstate_min_), mstate_count_)
+
+      ! Unlike calculate_eri_3center_mo, no (ij,P)->(P,ij) transposition
+      ! happens here: the auxiliary index P=iauxil stays last.
+      eri_3center_mo_t(mstate_min_:mstate_max_, nstate_min_:nstate_max_, iauxil, klspin) &
+                                  = tmp2(mstate_min_:mstate_max_, nstate_min_:nstate_max_)
+
+    end do !iauxil
+
+  end do !klspin
+
+  call clean_deallocate('TMP 3-center ints', tmp2, verbose_)
+  call clean_deallocate('TMP 3-center ints', c_t, verbose_)
+  call clean_deallocate('TMP 3-center ints', tmp1, verbose_)
+
+  call poorman%sum(eri_3center_mo_t)
+
+  if( PRESENT(timing) ) then
+    call timing%stop()
+  else
+    call timer_eri_3center_ao2mo%stop()
+  end if
+
+end subroutine calculate_eri_3center_mo_t
+
+
 !=================================================================
 ! Calculate LR Coulomb integrals and place them in eri_3center_mo
 subroutine calculate_eri_3center_mo_lr(c_matrix, mstate_min, mstate_max, nstate_min, nstate_max, timing, verbose)
@@ -1045,6 +1185,28 @@ subroutine destroy_eri_3center_mo(verbose, long_range, force)
   end if
 
 end subroutine destroy_eri_3center_mo
+
+
+!=========================================================================
+subroutine destroy_eri_3center_mo_t(verbose)
+
+  logical, optional, intent(in) :: verbose
+  !=====
+  logical :: verbose_
+  !=====
+
+  if(PRESENT(verbose)) then
+    verbose_ = verbose
+  else
+    verbose_ = .TRUE.
+  end if
+
+  if( ALLOCATED(eri_3center_mo_t) ) then
+    if(verbose_) write(stdout, '(/,a)') ' Destroy 3-center integrals on MO (aux-last order)'
+    call clean_deallocate('3-center MO integrals (t)', eri_3center_mo_t, verbose_)
+  end if
+
+end subroutine destroy_eri_3center_mo_t
 
 
 !=================================================================

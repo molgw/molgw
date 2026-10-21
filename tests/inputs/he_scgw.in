@@ -1,0 +1,20 @@
+&molgw
+ scf='HF'
+ nspin=1
+ tolscf=1.0e-10
+ alpha_mixing=0.5
+ mixing_scheme='simple'
+
+ basis='cc-pVTZ'
+ auxil_basis='cc-pVTZ-RI'
+
+ selfenergy_state_range=1
+
+ postscf='SCGW'
+ mpi_poorman='yes'
+ scgw_e_tol=1.0e-8
+ scgw_beta=100.
+
+ natom=1
+/
+He 0. 0. 0.

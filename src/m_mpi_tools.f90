@@ -50,6 +50,8 @@ module m_mpi_tools
     procedure :: mpic_bcast_dp
     procedure :: mpic_bcast_cdp
     procedure :: mpic_bcast_i
+    ! all-to-all with variable counts
+    procedure :: alltoallv => mpic_alltoallv_dp
   end type mpi_communicator
 
 #if !defined(HAVE_MPI)
@@ -358,6 +360,36 @@ subroutine mpic_bcast_cdp(mpic, rank, array)
 
 end subroutine mpic_bcast_cdp
 
+
+
+!=========================================================================
+! MPI_ALLTOALLV on real(dp) buffers: counts and displacements (in number
+! of elements, displacements starting from 0) are indexed by rank+1
+!=========================================================================
+subroutine mpic_alltoallv_dp(mpic, sendbuf, sendcounts, sdispls, recvbuf, recvcounts, rdispls)
+  class(mpi_communicator), intent(in) :: mpic
+  real(dp), intent(in)  :: sendbuf(:)
+  integer, intent(in)   :: sendcounts(:), sdispls(:)
+  real(dp), intent(out) :: recvbuf(:)
+  integer, intent(in)   :: recvcounts(:), rdispls(:)
+  !=====
+  integer :: ierror = MPI_SUCCESS
+  !=====
+
+  if( mpic%nproc == 1 ) then
+    recvbuf(rdispls(1)+1:rdispls(1)+recvcounts(1)) = sendbuf(sdispls(1)+1:sdispls(1)+sendcounts(1))
+    return
+  end if
+
+#if defined(HAVE_MPI)
+  call MPI_ALLTOALLV(sendbuf, sendcounts, sdispls, MPI_DOUBLE_PRECISION, &
+                     recvbuf, recvcounts, rdispls, MPI_DOUBLE_PRECISION, mpic%comm, ierror)
+#endif
+  if( ierror /= MPI_SUCCESS ) then
+    write(stdout, *) 'error in MPI_ALLTOALLV'
+  end if
+
+end subroutine mpic_alltoallv_dp
 
 
 end module m_mpi_tools
