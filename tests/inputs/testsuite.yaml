@@ -4008,25 +4008,25 @@ he8_lattice_gth_bcc_box.in:
     -   gKS HOMO energy:
             reference: -14.446915
             tolerance: 0.0001
-he16_lattice_gth_sc_box.in:
-    description: Sixteen-helium lattice in a periodic box
+he8_lattice_gth_sc_box.in:
+    description: Eight-helium lattice (cubic 2x2x1 supercell) in a periodic box
     keywords: [DFT, ECP, PBC]
     requirements: [HAVE_LIBCINT, HAVE_FFTW3]
     checks:
     -   SCF Total Energy:
-            reference: -45.307160585
+            reference: -22.6598865736
             tolerance: 1.0e-07
     -   Nucleus-Nucleus:
-            reference: -15.4064033273
+            reference: -7.7032701705
             tolerance: 1.0e-07
     -   Kinetic Energy:
-            reference: 43.3596142961
+            reference: 21.6522602924
             tolerance: 1.0e-07
     -   Nucleus Energy:
-            reference: -75.2053738200
+            reference: -37.5738208706
             tolerance: 1.0e-07
     -   gKS HOMO energy:
-            reference: -14.447441
+            reference: -14.467966
             tolerance: 0.0001
 diamond_gth_08.in:
     description: 8-atom cell of diamond
