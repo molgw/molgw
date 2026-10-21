@@ -42,10 +42,13 @@ jobs:
         uses: actions/cache@v4
         with:
           path: sparse-ir-rs
-          key: sparse-ir-rs-${{ runner.os }}-fc66ed53025ce711a3804462629c94aa9c6276b0
+          key: sparse-ir-rs-${{ runner.os }}-x86-64-fc66ed53025ce711a3804462629c94aa9c6276b0
 
       - name: Download and build sparse-ir library
         if: steps.cache-sparse-ir.outputs.cache-hit != 'true'
+        env:
+          # override target-cpu=native from sparse-ir-rs/.cargo/config.toml: the cache may be restored on another CPU
+          RUSTFLAGS: -C target-cpu=x86-64
         run: |
           git clone https://github.com/SpM-lab/sparse-ir-rs.git
           cd sparse-ir-rs/
