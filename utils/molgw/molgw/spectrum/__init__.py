@@ -10,7 +10,7 @@
 ##################################################
 
 import numpy as np
-from . import __version__, Ha_eV
+from .. import Ha_eV
 
 
 def evaluate(input_file="dipole_time.dat", output_file=None,

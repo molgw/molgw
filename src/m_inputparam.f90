@@ -921,6 +921,16 @@ subroutine read_inputfile_namelist()
     call die('pt3_a_diagram input variable can only be yes, no, or only')
   end select
 
+  select case(TRIM(frozencore))
+  case('MANUAL')
+  case('NO')
+    if( ncoreg > 0 .OR. ncorew > 0 ) call die('frozencore=no is incompatible with non-zero ncoreg or ncorew')
+  case('YES', 'MOLGW', 'GAUSSIAN')
+    if( ncoreg > 0 .OR. ncorew > 0 ) call issue_warning('ncoreg and ncorew are ignored unless frozencore=manual')
+  case default
+    call die('frozencore input variable can only be manual, no, yes, molgw, or gaussian')
+  end select
+
   !
   ! A few consistency checks
   !
@@ -1093,6 +1103,51 @@ subroutine read_inputfile_namelist()
 
 
 end subroutine read_inputfile_namelist
+
+
+!=========================================================================
+! Number of frozen core states in G (MP2, GW self-energy, CI) according to frozencore
+function get_ncore_g() result(ncore)
+
+  integer :: ncore
+  !=====
+
+  ncore = frozen_core_states(ncoreg)
+
+end function get_ncore_g
+
+
+!=========================================================================
+! Number of frozen core states in W (RPA, TD-DFT, BSE) according to frozencore
+function get_ncore_w() result(ncore)
+
+  integer :: ncore
+  !=====
+
+  ncore = frozen_core_states(ncorew)
+
+end function get_ncore_w
+
+
+!=========================================================================
+function frozen_core_states(ncore_manual) result(ncore)
+
+  integer, intent(in) :: ncore_manual
+  integer            :: ncore
+  !=====
+
+  select case(TRIM(frozencore))
+  case('MANUAL')
+    ncore = ncore_manual
+  case('MOLGW', 'YES')
+    ncore = atoms_core_states()
+  case('GAUSSIAN')
+    ncore = atoms_core_states_gaussian()
+  case default
+    ncore = 0
+  end select
+
+end function frozen_core_states
 
 
 !=========================================================================

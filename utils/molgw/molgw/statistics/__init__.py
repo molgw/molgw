@@ -10,9 +10,6 @@
 ##################################################
 
 import numpy as np
-import json
-import matplotlib.pyplot as plt
-from molgw import __version__, Molecule
 
 
 ########################################################################
@@ -23,7 +20,7 @@ def diff(data1, data2):
     errors = dict()
     shared_keys = set(data1.keys()) & set(data2.keys())
     for cas in shared_keys:
-        errors[cas] = data1[cas] - data2[cas]
+        errors[cas] = data2[cas] - data1[cas]
     return errors
 
 ########################################################################
@@ -41,6 +38,8 @@ def mae_mse_max(data1, data2):
 
 ########################################################################
 def correlation_plot(data1, data2, labels=False):
+    import matplotlib.pyplot as plt
+
     fig = plt.figure(figsize=(6, 6))
     xxx = []
     yyy = []

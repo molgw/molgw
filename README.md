@@ -52,6 +52,7 @@ MOLGW implements the following schemes:
 
 The Python3 package `molgw` is available for automation in `~molgw/utils/molgw/`.
 Install it with `pip install -e utils/molgw/`
+When installed outside of the source tree, set `MOLGW_EXE` (executable) and `MOLGW_ROOT` (source folder).
 
 ## Installation
 
