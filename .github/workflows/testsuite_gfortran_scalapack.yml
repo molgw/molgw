@@ -6,6 +6,10 @@ on:
   pull_request:
     branches: [ "master" ]
 
+# unbuffered python output so that the timestamps in the log are accurate
+env:
+  PYTHONUNBUFFERED: 1
+
 jobs:
   build:
 
@@ -21,6 +25,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          lscpu
           sudo apt-get update
           sudo apt-get install -y gcc g++ gfortran cmake libblas-dev liblapack-dev libxc-dev openmpi-bin libopenmpi-dev libscalapack-openmpi-dev
           echo "Show mpifort mpirun details"
@@ -31,18 +36,26 @@ jobs:
         run: |
           ls ${{ github.workspace }}
 
+      - name: Cache libcint library
+        id: cache-libcint
+        uses: actions/cache@v4
+        with:
+          path: libcint-6.2.0
+          key: libcint-6.2.0-${{ runner.os }}-gcc-rangecoulomb-pypzpx
+
       - name: Download and build libcint library
+        if: steps.cache-libcint.outputs.cache-hit != 'true'
         run: |
-          wget https://github.com/sunqm/libcint/archive/refs/tags/v6.1.2.tar.gz
-          tar -xzvf v6.1.2.tar.gz
-          cd libcint-6.1.2/
+          wget https://github.com/sunqm/libcint/archive/refs/tags/v6.2.0.tar.gz
+          tar -xzvf v6.2.0.tar.gz
+          cd libcint-6.2.0/
           mkdir build && cd build
           cmake -DWITH_RANGE_COULOMB=1 -DBUILD_SHARED_LIBS=0 -DPYPZPX=1 ..
           make
 
       - name: Make
         run: |
-          echo "LIBCINT=../libcint-6.1.2/build/libcint.a" > my_machine.arch
+          echo "LIBCINT=../libcint-6.2.0/build/libcint.a" > my_machine.arch
           echo "FC=mpifort" >> my_machine.arch
           echo "SCALAPACK=-lscalapack-openmpi" >> my_machine.arch
           echo "LAPACK=-lblas -llapack" >> my_machine.arch
