@@ -205,8 +205,9 @@ fft_coulomb_exchange:
   mandatory: 'no'
   experimental: 'no'
   default: 'spherical'
-  comment: Selects the Coulomb interaction treatment in the exchange when using PBC.
-           So far, only 'bare' and 'spherical' (for spherical cutoff) exist.
+  comment: Selects the Coulomb interaction treatment in the exchange (and in the CC4S Coulomb vertex) when using PBC.
+           Possible values are 'bare' (G=0 term dropped), 'spherical' (for spherical cutoff),
+           and 'mpb' (Massidda-Posternak-Baldereschi treatment of the G=0 term, PRB 48, 5058 (1993)).
            Check out `fft_coulomb_cutoff` for the sphere radius.
 
 fft_coulomb_hartree:

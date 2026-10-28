@@ -4241,6 +4241,26 @@ he_gth_box_hf.in:
     -   gKS HOMO energy:
             reference: -24.891108
             tolerance: 0.0001
+he_gth_box_hf_mpb.in:
+    description: He atom within HF with PBC and Massidda-Posternak-Baldereschi exchange
+    keywords: [ECP, HF, PBC, noRI]
+    requirements: [HAVE_LIBCINT, HAVE_FFTW3]
+    checks:
+    -   Nucleus-Nucleus:
+            reference: -0.4568908243
+            tolerance: 1.0e-07
+    -   Hartree Energy:
+            reference: 1.5549888621
+            tolerance: 1.0e-07
+    -   Exchange Energy:
+            reference: -1.0277335209
+            tolerance: 1.0e-07
+    -   SCF Total Energy:
+            reference: -2.8212654814
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -24.995281
+            tolerance: 0.0001
 diamond_gth_08_hf.in:
     description: 8-atom cell of diamond within HF
     keywords: [ECP, HF, PBC, noRI]

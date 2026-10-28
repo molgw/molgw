@@ -41,7 +41,9 @@ module m_hamiltonian_periodic
                                                  ! 1 -> 1/r * ϴ(Rc-r) ! spherical cutoff
   integer, private :: coulomb_type_exchange = 0  ! 0 -> 1/r
                                                  ! 1 -> 1/r * ϴ(Rc-r) ! spherical cutoff
+                                                 ! 2 -> 1/r with Massidda-Posternak-Baldereschi G=0 term
   real(dp), private :: fft_rcut
+  real(dp), private :: vcoulg0_mpb = 0.0_dp
 
   integer(C_INT), private :: nfft1
   integer(C_INT), private :: nfft2
@@ -158,12 +160,32 @@ subroutine set_fft_grid(basis)
   call calculate_basis_functions_periodic(basis)
   call DESCINIT(desc_bfr, basis%nbf, nfft_global, 1, 1, first_row, first_col, cntxt_cd, basis%nbf, info)
 
-  coulomb_type_hartree  = MERGE(1, 0, TRIM(capitalize(fft_coulomb_hartree))  == 'SPHERICAL')
-  coulomb_type_exchange = MERGE(1, 0, TRIM(capitalize(fft_coulomb_exchange)) == 'SPHERICAL')
+  select case(TRIM(capitalize(fft_coulomb_hartree)))
+  case('BARE')
+    coulomb_type_hartree = 0
+  case('SPHERICAL')
+    coulomb_type_hartree = 1
+  case default
+    call die('set_fft_grid: fft_coulomb_hartree value not recognized: ' // TRIM(fft_coulomb_hartree))
+  end select
+  select case(TRIM(capitalize(fft_coulomb_exchange)))
+  case('BARE')
+    coulomb_type_exchange = 0
+  case('SPHERICAL')
+    coulomb_type_exchange = 1
+  case('MPB')
+    coulomb_type_exchange = 2
+  case default
+    call die('set_fft_grid: fft_coulomb_exchange value not recognized: ' // TRIM(fft_coulomb_exchange))
+  end select
 
   write(stdout, '(1x,a,a)') 'Coulomb Hartree  method: ', TRIM(capitalize(fft_coulomb_hartree))
   write(stdout, '(1x,a,a)') 'Coulomb Exchange method: ', TRIM(capitalize(fft_coulomb_exchange))
-  if( coulomb_type_hartree + coulomb_type_exchange > 0 ) then
+  if( coulomb_type_exchange == 2 ) then
+    vcoulg0_mpb = coulomb_g0_mpb()
+    write(stdout, '(1x,a,es16.8)') 'MPB Coulomb interaction at G=0 (bohr**2): ', vcoulg0_mpb
+  end if
+  if( coulomb_type_hartree == 1 .OR. coulomb_type_exchange == 1 ) then
     if( fft_rcut < 1.0e-8_dp ) then
       ! Spencer-Alavi recipe
       fft_rcut = ( 3.0_dp / (4.0_dp * pi) * volume )**(1.0_dp/3.0_dp)
@@ -1069,7 +1091,7 @@ subroutine setup_exchange_periodic(basis, p_matrix, c_matrix, occupation, ex, h_
   integer :: ng_local_mpi(grid%nproc)
   integer :: irank, info
   integer :: ibf, ispin, nocc, istate, ng_global, ng_local
-  integer :: ig1, ig2, ig3, ig_local, ig_global
+  integer :: ig_local, ig_global
   integer :: nbf_local, ibf_local
   real(dp), allocatable :: phiphir_global(:)
   real(dp), allocatable :: phi_i(:), phi_i_global(:)
@@ -1104,19 +1126,7 @@ subroutine setup_exchange_periodic(basis, p_matrix, c_matrix, occupation, ex, h_
   end do
   ng_local = ng_local_mpi(grid%rank + 1)
 
-  allocate(vg_sqrt(nfft1 / 2 + 1, nfft2, nfft3))
-  do ig3=1, nfft3
-    do ig2=1, nfft2
-      do ig1=1, nfft1/2+1
-        select case(coulomb_type_exchange)
-        case(0)
-          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg(ig1, ig2, ig3))
-        case(1)
-          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg_cutoff(ig1, ig2, ig3))
-        end select
-      end do
-    end do
-  end do
+  call setup_vg_sqrt_exchange(vg_sqrt)
 
   ! Transpose bfr -> bfrt
   call transpose_bfr(bfrt, desct)
@@ -1302,19 +1312,7 @@ subroutine calculate_coulombvertex_periodic(c_matrix, rootname)
 
   call prepare_cc4s_vertex_writing()
 
-  allocate(vg_sqrt(nfft1 / 2 + 1, nfft2, nfft3))
-  do ig3=1, nfft3
-    do ig2=1, nfft2
-      do ig1=1, nfft1/2+1
-        select case(coulomb_type_exchange)
-        case(0)
-          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg(ig1, ig2, ig3))
-        case(1)
-          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg_cutoff(ig1, ig2, ig3))
-        end select
-      enddo
-    enddo
-  enddo
+  call setup_vg_sqrt_exchange(vg_sqrt)
 
   !
   ! Prepare all phi_i(r) at once
@@ -1617,19 +1615,7 @@ subroutine calculate_coulombvertex_periodic_legacy(c_matrix)
   write(stdout,'(1x,a,i9,a,i9)') 'which retains ', ng_global, ' plane-waves out of ', (nfft1/2+1) * nfft2 * nfft3
   write(stdout,'(1x,a,i9,a)') 'which induces  ', nauxil_global_periodic, ' real auxiliary basis functions'
 
-  allocate(vg_sqrt(nfft1 / 2 + 1, nfft2, nfft3))
-  do ig3=1, nfft3
-    do ig2=1, nfft2
-      do ig1=1, nfft1/2+1
-        select case(coulomb_type_exchange)
-        case(0)
-          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg(ig1, ig2, ig3))
-        case(1)
-          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg_cutoff(ig1, ig2, ig3))
-        end select
-      end do
-    end do
-  end do
+  call setup_vg_sqrt_exchange(vg_sqrt)
 
   ! 2 * ng_local: because each G brings 1 complex number, so 2 real components.
   call clean_allocate('3-center integrals in PW auxiliary basis', eri_3center_mo_periodic, 2 * ng_local, nstate, nstate, nspin)
@@ -1776,6 +1762,83 @@ pure function vcoulg(ig1, ig2, ig3)
   end if
 
 end function vcoulg
+
+
+!=========================================================================
+! Square root of the Coulomb interaction used in exchange and in Coulomb vertices
+!
+subroutine setup_vg_sqrt_exchange(vg_sqrt)
+
+  real(dp), allocatable, intent(out) :: vg_sqrt(:, :, :)
+  !=====
+  integer :: ig1, ig2, ig3
+  !=====
+
+  allocate(vg_sqrt(nfft1 / 2 + 1, nfft2, nfft3))
+  do ig3=1, nfft3
+    do ig2=1, nfft2
+      do ig1=1, nfft1/2+1
+        select case(coulomb_type_exchange)
+        case(0, 2)
+          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg(ig1, ig2, ig3))
+        case(1)
+          vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg_cutoff(ig1, ig2, ig3))
+        end select
+      end do
+    end do
+  end do
+  if( coulomb_type_exchange == 2 ) vg_sqrt(1, 1, 1) = SQRT(vcoulg0_mpb)
+
+end subroutine setup_vg_sqrt_exchange
+
+
+!=========================================================================
+! Massidda-Posternak-Baldereschi G=0 term of the Coulomb interaction (PRB 48, 5058 (1993))
+!   v(G=0) = lim_{α→0} [ Ω/(2π)^3 ∫ d^3q 4π exp(-αq^2)/q^2 - ∑_{G≠0} 4π exp(-αG^2)/G^2 ] = -Ω φ_Madelung
+!   φ_Madelung is obtained with an Ewald summation
+!
+function coulomb_g0_mpb() result(vg0)
+
+  real(dp) :: vg0
+  !=====
+  real(dp), parameter :: tol_ewald = 36.0_dp  ! exp(-36) ~ 2e-16
+  integer  :: n1, n2, n3, nmax(3)
+  real(dp) :: eta, rmax, gmax, rr, g2, phi_madelung
+  !=====
+
+  eta  = SQRT(pi) / volume**(1.0_dp/3.0_dp)
+  rmax = SQRT(tol_ewald) / eta
+  gmax = 2.0_dp * eta * SQRT(tol_ewald)
+
+  phi_madelung = -2.0_dp * eta / SQRT(pi) - pi / ( eta**2 * volume )
+
+  ! Real-space sum
+  nmax(:) = CEILING( rmax * NORM2(bprim(:, :), DIM=1) / ( 2.0_dp * pi ) )
+  do n3=-nmax(3), nmax(3)
+    do n2=-nmax(2), nmax(2)
+      do n1=-nmax(1), nmax(1)
+        if( n1 == 0 .AND. n2 == 0 .AND. n3 == 0 ) cycle
+        rr = NORM2( MATMUL(aprim(:, :), [n1, n2, n3]) )
+        phi_madelung = phi_madelung + ERFC(eta * rr) / rr
+      end do
+    end do
+  end do
+
+  ! Reciprocal-space sum
+  nmax(:) = CEILING( gmax * NORM2(aprim(:, :), DIM=1) / ( 2.0_dp * pi ) )
+  do n3=-nmax(3), nmax(3)
+    do n2=-nmax(2), nmax(2)
+      do n1=-nmax(1), nmax(1)
+        if( n1 == 0 .AND. n2 == 0 .AND. n3 == 0 ) cycle
+        g2 = SUM( MATMUL(bprim(:, :), [n1, n2, n3])**2 )
+        phi_madelung = phi_madelung + 4.0_dp * pi / volume * EXP( -g2 / ( 4.0_dp * eta**2 ) ) / g2
+      end do
+    end do
+  end do
+
+  vg0 = -volume * phi_madelung
+
+end function coulomb_g0_mpb
 
 
 !=========================================================================
