@@ -37,11 +37,11 @@ module m_hamiltonian_periodic
   implicit none
 
   integer, private :: nx                ! local copy of input variable fft_neighbors
-  integer, private :: coulomb_type_hartree  = 0  ! 0 -> 1/r
-                                                 ! 1 -> 1/r * ϴ(Rc-r) ! spherical cutoff
-  integer, private :: coulomb_type_exchange = 0  ! 0 -> 1/r
-                                                 ! 1 -> 1/r * ϴ(Rc-r) ! spherical cutoff
-                                                 ! 2 -> 1/r with Massidda-Posternak-Baldereschi G=0 term
+  integer, parameter, private :: COULOMB_BARE      = 1  ! 1/r
+  integer, parameter, private :: COULOMB_SPHERICAL = 2  ! 1/r * ϴ(Rc-r) spherical cutoff
+  integer, parameter, private :: COULOMB_MPB       = 3  ! 1/r with Massidda-Posternak-Baldereschi G=0 term
+  integer, private :: coulomb_type_hartree  = COULOMB_BARE
+  integer, private :: coulomb_type_exchange = COULOMB_BARE
   real(dp), private :: fft_rcut
   real(dp), private :: vcoulg0_mpb = 0.0_dp
 
@@ -162,30 +162,30 @@ subroutine set_fft_grid(basis)
 
   select case(TRIM(capitalize(fft_coulomb_hartree)))
   case('BARE')
-    coulomb_type_hartree = 0
+    coulomb_type_hartree = COULOMB_BARE
   case('SPHERICAL')
-    coulomb_type_hartree = 1
+    coulomb_type_hartree = COULOMB_SPHERICAL
   case default
     call die('set_fft_grid: fft_coulomb_hartree value not recognized: ' // TRIM(fft_coulomb_hartree))
   end select
   select case(TRIM(capitalize(fft_coulomb_exchange)))
   case('BARE')
-    coulomb_type_exchange = 0
+    coulomb_type_exchange = COULOMB_BARE
   case('SPHERICAL')
-    coulomb_type_exchange = 1
+    coulomb_type_exchange = COULOMB_SPHERICAL
   case('MPB')
-    coulomb_type_exchange = 2
+    coulomb_type_exchange = COULOMB_MPB
   case default
     call die('set_fft_grid: fft_coulomb_exchange value not recognized: ' // TRIM(fft_coulomb_exchange))
   end select
 
   write(stdout, '(1x,a,a)') 'Coulomb Hartree  method: ', TRIM(capitalize(fft_coulomb_hartree))
   write(stdout, '(1x,a,a)') 'Coulomb Exchange method: ', TRIM(capitalize(fft_coulomb_exchange))
-  if( coulomb_type_exchange == 2 ) then
+  if( coulomb_type_exchange == COULOMB_MPB ) then
     vcoulg0_mpb = coulomb_g0_mpb()
     write(stdout, '(1x,a,es16.8)') 'MPB Coulomb interaction at G=0 (bohr**2): ', vcoulg0_mpb
   end if
-  if( coulomb_type_hartree == 1 .OR. coulomb_type_exchange == 1 ) then
+  if( coulomb_type_hartree == COULOMB_SPHERICAL .OR. coulomb_type_exchange == COULOMB_SPHERICAL ) then
     if( fft_coulomb_cutoff < 1.0e-8_dp ) then
       ! Spencer-Alavi recipe
       fft_rcut = ( 3.0_dp / (4.0_dp * pi) * volume )**(1.0_dp/3.0_dp)
@@ -1779,15 +1779,15 @@ subroutine setup_vg_sqrt_exchange(vg_sqrt)
     do ig2=1, nfft2
       do ig1=1, nfft1/2+1
         select case(coulomb_type_exchange)
-        case(0, 2)
+        case(COULOMB_BARE, COULOMB_MPB)
           vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg(ig1, ig2, ig3))
-        case(1)
+        case(COULOMB_SPHERICAL)
           vg_sqrt(ig1, ig2, ig3) = SQRT(vcoulg_cutoff(ig1, ig2, ig3))
         end select
       end do
     end do
   end do
-  if( coulomb_type_exchange == 2 ) vg_sqrt(1, 1, 1) = SQRT(vcoulg0_mpb)
+  if( coulomb_type_exchange == COULOMB_MPB ) vg_sqrt(1, 1, 1) = SQRT(vcoulg0_mpb)
 
 end subroutine setup_vg_sqrt_exchange
 
@@ -2559,7 +2559,7 @@ subroutine poisson_solver_fft(rhor, vcoulr)
   call C_F_POINTER(pvg, vg_fftw, [(nfft1/2+1), nfft2, nfft3])
 
   select case(coulomb_type_hartree)
-  case(0)
+  case(COULOMB_BARE)
     do ig3=1, nfft3
       do ig2=1, nfft2
         do ig1=1, nfft1/2+1
@@ -2567,7 +2567,7 @@ subroutine poisson_solver_fft(rhor, vcoulr)
         end do
       end do
     end do
-  case(1)
+  case(COULOMB_SPHERICAL)
     do ig3=1, nfft3
       do ig2=1, nfft2
         do ig1=1, nfft1/2+1
