@@ -27,6 +27,7 @@ class TestCase:
     input_file: str
     name: str
     checks: list = field(default_factory=list)
+    checks_yaml: list = field(default_factory=list)
     restart: bool = False
     parallel: bool = True
     need_scalapack: bool = False
@@ -63,6 +64,8 @@ FILES_TO_CLEAN = [
     'RESTART', 'ENERGY_QP', 'SCREENED_COULOMB',
     'RESTART_TDDFT', 'EIGVEC_CI_0', 'EIGVEC_CI_P', 'EIGVEC_CI_M',
 ]
+YAML_OUTPUT = 'molgw.yaml'
+YAML_LOADER = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
 
 
 # ---------------------------------------------------------------------------
@@ -78,6 +81,39 @@ def read_fake_out(path: Path) -> str:
     return path.read_text(encoding='utf-8', errors='replace')
 
 
+STATUS_TAGS = {
+    'OK':        '[ \033[92m\033[1mOK\033[0m ]',
+    'FAIL':      '[\033[91m\033[1mFAIL\033[0m]',
+    'NOT FOUND': '[\033[91m\033[1mNOT FOUND\033[0m]',
+}
+
+
+def print_check(label: str, source: str, status: str):
+    """Print one check line: label, source file of the value (out or yaml), status."""
+    print(label.rjust(34) + f'  {source:<4}' + STATUS_TAGS[status].rjust(24))
+
+
+def get_yaml_value(data, path: list):
+    """Follow path (list of keys) into nested YAML data. Raise KeyError if not found."""
+    node = data
+    for key in path:
+        if isinstance(node, dict):
+            if key in node:
+                node = node[key]
+            elif key.lstrip('-').isdigit() and int(key) in node:
+                node = node[int(key)]
+            else:
+                raise KeyError(key)
+        elif isinstance(node, list) and key.lstrip('-').isdigit():
+            try:
+                node = node[int(key)]
+            except IndexError:
+                raise KeyError(key) from None
+        else:
+            raise KeyError(key)
+    return node
+
+
 # ---------------------------------------------------------------------------
 # Core functions
 # ---------------------------------------------------------------------------
@@ -89,6 +125,8 @@ def clean_run(test: TestCase, tmpfolder: Path, mpirun: str, nprocs: int, debug: 
     if not test.restart:
         for fname in FILES_TO_CLEAN:
             (tmpfolder / fname).unlink(missing_ok=True)
+    # Never check a YAML file left over by a previous test
+    (tmpfolder / YAML_OUTPUT).unlink(missing_ok=True)
 
     if test.command:
         subprocess.run(test.command.split(), check=False)
@@ -135,17 +173,37 @@ def check_output(test: TestCase, tmpfolder: Path, stats: RunStats,
             val = float(ln.split(':')[1].split()[0])
             diff = val - mem_ref
             if abs(diff) < mem_tol:
-                print('No memory leak'.rjust(30) + '[ \033[92m\033[1mOK\033[0m ]'.rjust(30))
+                print_check('No memory leak', 'out', 'OK')
                 stats.success += 1
                 success_in_file += 1
                 fdiff.write(f"{stats.tested:6d}{'Memory leak':>30}{val:>30}{mem_ref:>30}{diff:>30}  OK  \n")
             else:
-                print('No memory leak'.rjust(30) + '[\033[91m\033[1mFAIL\033[0m]'.rjust(30))
+                print_check('No memory leak', 'out', 'FAIL')
                 fdiff.write(f"{stats.tested:6d}{'Memory leak':>30}{val:>30}{mem_ref:>30}{diff:>30} FAIL \n")
             break
 
     if not mem_found:
-        print('No memory leak'.rjust(30) + '[\033[91m\033[1mNOT FOUND\033[0m]'.rjust(30))
+        print_check('No memory leak', 'out', 'NOT FOUND')
+
+    # --- Valid YAML output check ---
+    stats.tested += 1
+    yaml_path = tmpfolder / YAML_OUTPUT
+    yaml_data = None
+    if yaml_path.is_file():
+        try:
+            with yaml_path.open('r', encoding='utf-8', errors='replace') as fyaml:
+                yaml_data = yaml.load(fyaml, Loader=YAML_LOADER)
+            print_check('Valid YAML output', 'yaml', 'OK')
+            stats.success += 1
+            success_in_file += 1
+            fdiff.write(f"{stats.tested:6d}{'Valid YAML output':>30}{'':>30}{'':>30}{'':>30}  OK  \n")
+        except yaml.YAMLError as err:
+            print_check('Valid YAML output', 'yaml', 'FAIL')
+            fdiff.write(f"{stats.tested:6d}{'Valid YAML output':>30}{'':>30}{'':>30}{'':>30} FAIL \n")
+            if verbose:
+                print(err)
+    else:
+        print_check('Valid YAML output', 'yaml', 'NOT FOUND')
 
     # --- Per-quantity checks ---
     for check in test.checks:
@@ -173,19 +231,45 @@ def check_output(test: TestCase, tmpfolder: Path, stats: RunStats,
                 diff = val - ref
 
                 if abs(diff) < tol:
-                    print(key.rjust(30) + '[ \033[92m\033[1mOK\033[0m ]'.rjust(30))
+                    print_check(key, 'out', 'OK')
                     stats.success += 1
                     success_in_file += 1
                     fdiff.write(f"{stats.tested:6d}{key:>30}{val:>30}{ref:>30}{diff:>30}  OK  \n")
                 else:
-                    print(key.rjust(30) + '[\033[91m\033[1mFAIL\033[0m]'.rjust(30))
+                    print_check(key, 'out', 'FAIL')
                     fdiff.write(f"{stats.tested:6d}{key:>30}{val:>30}{ref:>30}{diff:>30} FAIL \n")
                 break
 
         if not key_found:
-            print(key.rjust(30) + '[\033[91m\033[1mNOT FOUND\033[0m]'.rjust(30))
+            print_check(key, 'out', 'NOT FOUND')
 
-    failures_in_file = len(test.checks) + 1 - success_in_file
+    # --- Per-quantity checks in the YAML file ---
+    for key, path, ref, tol in test.checks_yaml:
+        stats.tested += 1
+        try:
+            val = get_yaml_value(yaml_data, path)
+        except KeyError:
+            print_check(key, 'yaml', 'NOT FOUND')
+            continue
+
+        # bool and str are compared exactly, numbers within the tolerance
+        if isinstance(ref, (bool, str)) or isinstance(val, (bool, str)):
+            diff = ''
+            ok = val == ref
+        else:
+            diff = float(val) - float(ref)
+            ok = abs(diff) < tol
+
+        if ok:
+            print_check(key, 'yaml', 'OK')
+            stats.success += 1
+            success_in_file += 1
+            fdiff.write(f"{stats.tested:6d}{key:>30}{val!s:>30}{ref!s:>30}{diff!s:>30}  OK  \n")
+        else:
+            print_check(key, 'yaml', 'FAIL')
+            fdiff.write(f"{stats.tested:6d}{key:>30}{val!s:>30}{ref!s:>30}{diff!s:>30} FAIL \n")
+
+    failures_in_file = len(test.checks) + len(test.checks_yaml) + 2 - success_in_file
 
     if failures_in_file == 0:
         stats.files_success += 1
@@ -232,6 +316,8 @@ def parse_args():
                              '           spin-unrestricted ECP PBC stopping\n'
                              '           density-matrix\n'
                              'Example: --keyword GW BSE')
+    parser.add_argument('-y', '--yaml-checks', action='store_true',
+                        help='Only run tests that have checks on the YAML output (checks_yaml)')
     parser.add_argument('-d', '--debug', action='store_true',
                         help='Output debug information for this script')
     parser.add_argument('-l', '--list', action='store_true',
@@ -270,10 +356,20 @@ def parse_testsuite_yaml(path: Path) -> list[TestCase]:
                     str(vals.get('column', 0)),
                     str(vals['tolerance']),
                 ])
+        checks_yaml = []
+        for check_dict in entry.get('checks_yaml', []):
+            for key, vals in check_dict.items():
+                checks_yaml.append([
+                    key,
+                    [part.strip() for part in key.split('/')],
+                    vals['reference'],
+                    float(vals.get('tolerance', 0.0)),
+                ])
         tests.append(TestCase(
             input_file=filename,
             name=entry.get('description', ''),
             checks=checks_raw,
+            checks_yaml=checks_yaml,
             restart=bool(deps),
             parallel='HAVE_SCALAPACK' not in entry.get('conflicts', []),
             need_scalapack='HAVE_SCALAPACK' in reqs,
@@ -340,6 +436,21 @@ def apply_keyword_filter(tests: list[TestCase], keywords: list[str],
                  f'noRI spin-unrestricted ECP PBC stopping density-matrix')
 
     print(f'\nRunning tests with keyword(s): {", ".join(keywords)}\n')
+    return resolve_dependencies(selected, all_tests)
+
+
+def apply_yaml_checks_filter(tests: list[TestCase], yaml_checks: bool,
+                             all_tests: list[TestCase]) -> list[TestCase]:
+    """Keep tests that have at least one check on the YAML output."""
+    if not yaml_checks:
+        return tests
+
+    selected = [t for t in tests if t.checks_yaml]
+
+    if not selected:
+        sys.exit('No tests found with checks on the YAML output (checks_yaml)')
+
+    print('\nRunning tests with checks on the YAML output\n')
     return resolve_dependencies(selected, all_tests)
 
 
@@ -495,6 +606,7 @@ def main():
     # Apply filters (before --list so listing respects filters)
     tests = apply_param_filter(all_tests, args.input_parameter, all_tests)
     tests = apply_keyword_filter(tests, args.keyword, all_tests)
+    tests = apply_yaml_checks_filter(tests, args.yaml_checks, all_tests)
     tests = apply_selection(tests, args.input, args.exclude)
 
     # --list-keywords

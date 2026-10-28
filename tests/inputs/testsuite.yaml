@@ -13,6 +13,10 @@
 #               reference: <float>   # expected numerical value
 #               tolerance: <float>   # absolute tolerance
 #               column: <int>        # word index on matched output line (default: 0)
+#       checks_yaml:                 # optional; checks on the values of molgw.yaml
+#       -   "section/subsection/key":  # path in molgw.yaml, '/'-separated (integers index lists)
+#               reference: <value>   # float, or bool/string compared exactly
+#               tolerance: <float>   # absolute tolerance (for floats only)
 #
 # Available keywords:
 #   HF               Hartree-Fock (no exchange-correlation)
@@ -55,6 +59,16 @@ he.in:
             reference: -24.969849
             tolerance: 0.0001
     -   gKS LUMO energy:
+            reference: 17.323932
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -2.8611533447
+            tolerance: 1.0e-07
+    -   gks energies/spin channel 1/1:
+            reference: -24.969849
+            tolerance: 0.0001
+    -   gks energies/spin channel 1/2:
             reference: 17.323932
             tolerance: 0.0001
 he_auxil.in:
@@ -146,6 +160,16 @@ ne_pbe_autori.in:
     -   gKS LUMO energy:
             reference: 22.337191
             tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -128.8459979064
+            tolerance: 1.0e-07
+    -   gks energies/spin channel 1/5:
+            reference: -12.87536
+            tolerance: 0.0001
+    -   gks energies/spin channel 1/6:
+            reference: 22.337191
+            tolerance: 0.0001
 k2_lda_autori.in:
     description: LDA K2 cc-pVDZ with auto RI
     keywords: [DFT]
@@ -193,6 +217,19 @@ nh3_genuine_ri.in:
             reference: -5.591748
             tolerance: 0.0001
     -   gKS LUMO energy:
+            reference: 0.022631
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -56.4954295025
+            tolerance: 1.0e-07
+    -   scf energy/hartree:
+            reference: 38.424417882
+            tolerance: 1.0e-07
+    -   gks energies/spin channel 1/5:
+            reference: -5.591748
+            tolerance: 0.0001
+    -   gks energies/spin channel 1/6:
             reference: 0.022631
             tolerance: 0.0001
 na2_lda.in:
@@ -318,6 +355,16 @@ h2_guess_mix.in:
     -   gKS LUMO energy:
             reference: 1.996172
             tolerance: 0.0002
+    checks_yaml:
+    -   scf energy/total:
+            reference: -0.9985575214
+            tolerance: 1.0e-05
+    -   gks energies/spin channel 1/1:
+            reference: -13.586058
+            tolerance: 0.0001
+    -   gks energies/spin channel 1/2:
+            reference: 1.996172
+            tolerance: 0.0002
 h2_basis_nori.in:
     description: LDA H2 molecule with an atom-dependent basis set
     keywords: [DFT, noRI]
@@ -370,6 +417,25 @@ o2_rsh.in:
             reference: -3.007564
             tolerance: 0.0001
             column: 1
+    checks_yaml:
+    -   scf energy/total:
+            reference: -150.1671750256
+            tolerance: 1.0e-07
+    -   scf energy/exchange-correlation:
+            reference: -13.0323509136
+            tolerance: 1.0e-07
+    -   gks energies/spin channel 1/9:
+            reference: -8.324037
+            tolerance: 0.0001
+    -   gks energies/spin channel 2/7:
+            reference: -12.31639
+            tolerance: 0.0001
+    -   gks energies/spin channel 1/10:
+            reference: 5.557588
+            tolerance: 0.0001
+    -   gks energies/spin channel 2/8:
+            reference: -3.007564
+            tolerance: 0.0001
 ne_fraccharge.in:
     description: Neon atoms with two fractional charges
     keywords: [DFT]
@@ -408,6 +474,22 @@ lih_ghost.in:
     -   SCF Total Energy:
             reference: -7.8855109768
             tolerance: 1.0e-07
+    checks_yaml:
+    -   scf energy/kinetic:
+            reference: 8.3706450131
+            tolerance: 1.0e-07
+    -   scf energy/electron-nucleus:
+            reference: -21.8154519211
+            tolerance: 1.0e-07
+    -   scf energy/hartree:
+            reference: 6.1980439217
+            tolerance: 1.0e-07
+    -   scf energy/exchange:
+            reference: -2.2262796016
+            tolerance: 1.0e-07
+    -   scf energy/total:
+            reference: -7.8855109768
+            tolerance: 1.0e-07
 be_ghost_bsse.in:
     description: Be atom with addition basis functions on a ghost atom
     keywords: [DFT]
@@ -425,6 +507,22 @@ be_ghost_bsse.in:
             reference: -2.7227945659
             tolerance: 1.0e-07
     -   SCF Total Energy:
+            reference: -14.6279805707
+            tolerance: 1.0e-07
+    checks_yaml:
+    -   scf energy/kinetic:
+            reference: 14.5578650555
+            tolerance: 1.0e-07
+    -   scf energy/electron-nucleus:
+            reference: -33.6357518059
+            tolerance: 1.0e-07
+    -   scf energy/hartree:
+            reference: 7.1727007457
+            tolerance: 1.0e-07
+    -   scf energy/exchange-correlation:
+            reference: -2.7227945659
+            tolerance: 1.0e-07
+    -   scf energy/total:
             reference: -14.6279805707
             tolerance: 1.0e-07
 b_temperature.in:
@@ -468,6 +566,16 @@ zn_ecp.in:
             reference: -8.086232
             tolerance: 0.0001
     -   gKS LUMO energy:
+            reference: 1.864607
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -225.9509886619
+            tolerance: 1.0e-07
+    -   gks energies/spin channel 1/10:
+            reference: -8.086232
+            tolerance: 0.0001
+    -   gks energies/spin channel 1/11:
             reference: 1.864607
             tolerance: 0.0001
 zn2_ecp.in:
@@ -1023,6 +1131,13 @@ h2o_b2plyp.in:
     -   MP2 Total Energy:
             reference: -76.4074345014
             tolerance: 1.0e-07
+    checks_yaml:
+    -   mbpt energy/mp2 correlation:
+            reference: -0.0812625983
+            tolerance: 1.0e-07
+    -   mbpt energy/total:
+            reference: -76.4074345014
+            tolerance: 1.0e-07
 h2o_pbeqidh.in:
     description: PBE-QIDH double hybrid functional with RI
     keywords: [MP2]
@@ -1128,6 +1243,16 @@ h2_even_tempered.in:
     -   GW HOMO energy:
             reference: -16.036617
             tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -1.1307346964
+            tolerance: 1.0e-07
+    -   gks energies/spin channel 1/1:
+            reference: -15.702396
+            tolerance: 0.0001
+    -   gw energies/spin channel 1/1:
+            reference: -16.036617
+            tolerance: 0.0001
 co2.in:
     description: GW@LDA CO2 without RI with 6-31G
     keywords: [DFT, GW, noRI]
@@ -1205,6 +1330,16 @@ sih4_dftcore.in:
             reference: -12.305926
             tolerance: 0.0001
     -   GW LUMO energy:
+            reference: 4.000047
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -291.7541352166
+            tolerance: 1.0e-07
+    -   gw energies/spin channel 1/9:
+            reference: -12.305926
+            tolerance: 0.0001
+    -   gw energies/spin channel 1/10:
             reference: 4.000047
             tolerance: 0.0001
 ar_camb3lyp_gw.in:
@@ -2487,6 +2622,22 @@ h2o_gw_pade.in:
             reference: -12.131041
             tolerance: 0.0001
     -   GW LUMO energy:
+            reference: 0.883074
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -76.3797751143
+            tolerance: 1.0e-07
+    -   mbpt energy/rpa correlation:
+            reference: -0.3839751863
+            tolerance: 1.0e-07
+    -   mbpt energy/total:
+            reference: -76.4392995158
+            tolerance: 1.0e-07
+    -   gw energies/spin channel 1/5:
+            reference: -12.131041
+            tolerance: 0.0001
+    -   gw energies/spin channel 1/6:
             reference: 0.883074
             tolerance: 0.0001
 h2o_gw_polynomial.in:
