@@ -186,7 +186,7 @@ subroutine set_fft_grid(basis)
     write(stdout, '(1x,a,es16.8)') 'MPB Coulomb interaction at G=0 (bohr**2): ', vcoulg0_mpb
   end if
   if( coulomb_type_hartree == 1 .OR. coulomb_type_exchange == 1 ) then
-    if( fft_rcut < 1.0e-8_dp ) then
+    if( fft_coulomb_cutoff < 1.0e-8_dp ) then
       ! Spencer-Alavi recipe
       fft_rcut = ( 3.0_dp / (4.0_dp * pi) * volume )**(1.0_dp/3.0_dp)
     else

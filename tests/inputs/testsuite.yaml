@@ -4230,16 +4230,16 @@ he_gth_box_hf.in:
             reference: -0.4568908243
             tolerance: 1.0e-07
     -   Hartree Energy:
-            reference: 1.5568791138
+            reference: 1.5569604553
             tolerance: 1.0e-07
     -   Exchange Energy:
-            reference: -1.0253242172
+            reference: -1.0252410023
             tolerance: 1.0e-07
     -   SCF Total Energy:
-            reference: -2.8179084628
+            reference: -2.8177843496
             tolerance: 1.0e-07
     -   gKS HOMO energy:
-            reference: -24.891108
+            reference: -24.887180
             tolerance: 0.0001
 he_gth_box_hf_mpb.in:
     description: He atom within HF with PBC and Massidda-Posternak-Baldereschi exchange
