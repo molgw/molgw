@@ -1105,7 +1105,8 @@ subroutine read_inputfile_namelist()
     write(unit_yaml, '(4x,a)') 'basis list:'
     do icenter=1, ncenter_basis
       write(unit_yaml, '(8x,a,"[ ",a2,", ",a,", ",a,"]")') '- ', &
-              element_name(zbasis(icenter)), TRIM(basis_name(icenter)), TRIM(auxil_basis_name(icenter))
+              element_name(zbasis(icenter)), yaml_single_quoted(TRIM(basis_name(icenter))), &
+              yaml_single_quoted(TRIM(auxil_basis_name(icenter)))
     end do
 
   end if

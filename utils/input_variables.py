@@ -202,7 +202,7 @@ for key, value in sorted_var_dict.items():
     fortran_format = '\'(4x,a,' + right_spaces + 'x,i8)\''
 
   elif 'characters' in value['datatype']:
-    key_modif = 'TRIM(' + key_modif + ')'
+    key_modif = 'yaml_single_quoted(TRIM(' + key_modif + '))'
     fortran_format = '\'(4x,a,' + right_spaces + 'x,a)\''
 
   elif 'yes' in value['datatype']:

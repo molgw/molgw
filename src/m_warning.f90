@@ -67,11 +67,34 @@ subroutine output_all_warnings(unit_yaml)
   if( PRESENT(unit_yaml) ) then
     write(unit_yaml, '(/,a)')  'warnings:'
     do iwarning=1, nwarning
-      write(unit_yaml, '(4x,a,a)') '- ', warning_list(iwarning)
+      write(unit_yaml, '(4x,a,a)') '- ', yaml_single_quoted(TRIM(warning_list(iwarning)))
     end do
   end if
 
 end subroutine output_all_warnings
+
+
+!=========================================================================
+! Wrap a string in single quotes for YAML, doubling the inner single quotes
+!
+pure function yaml_single_quoted(str) result(quoted)
+  character(len=*), intent(in)  :: str
+  character(len=:), allocatable :: quoted
+  !=====
+  integer :: ichar
+  !=====
+
+  quoted = "'"
+  do ichar=1, LEN(str)
+    if( str(ichar:ichar) == "'" ) then
+      quoted = quoted // "''"
+    else
+      quoted = quoted // str(ichar:ichar)
+    end if
+  end do
+  quoted = quoted // "'"
+
+end function yaml_single_quoted
 
 
 !=========================================================================
