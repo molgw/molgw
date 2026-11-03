@@ -998,6 +998,10 @@ subroutine read_inputfile_namelist()
 
   call init_excitation_type()
   nprojectile = MERGE(1, 0, excit_type%form==EXCIT_PROJECTILE_WO_BASIS .OR. excit_type%form == EXCIT_PROJECTILE_W_BASIS)
+  ! The projectile basis functions are identified by their non-zero velocity (see split_basis_set)
+  if( excit_type%form == EXCIT_PROJECTILE_W_BASIS .AND. ALL( ABS(vel_projectile(:)) <= 1.0e-4_dp ) ) then
+    call die('read_inputfile_namelist: excit_name=''ION'' requires a non-zero vel_projectile (one component larger than 1.0e-4)')
+  end if
 
   select case(move_nuclei)
   case('no', 'relax', 'force')

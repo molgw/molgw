@@ -670,10 +670,10 @@ subroutine calculate_eri_ri(basis, auxil_basis, rcut)
     allocate(mask_auxil(auxil_basis%nshell))
 
     do ishell = 1, basis%nshell
-      mask(ishell) = ANY( basis%shell(ishell)%v0 > 1.0e-6_dp )
+      mask(ishell) = ANY( ABS(basis%shell(ishell)%v0) > 1.0e-6_dp )
     end do
     do iauxil_shell = 1, auxil_basis%nshell
-      mask_auxil(iauxil_shell) = ANY( auxil_basis%shell(iauxil_shell)%v0 > 1.0e-6_dp )
+      mask_auxil(iauxil_shell) = ANY( ABS(auxil_basis%shell(iauxil_shell)%v0) > 1.0e-6_dp )
     end do
     !mask(:)       = ( basis%shell(:)%icenter       == MAXVAL(basis%shell(:)%icenter) )
     !mask_auxil(:) = ( auxil_basis%shell(:)%icenter == MAXVAL(auxil_basis%shell(:)%icenter) )

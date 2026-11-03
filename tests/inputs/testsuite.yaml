@@ -3997,6 +3997,16 @@ Kr_He_ecp_etf.in:
     -   RT-TDDFT Total Energy:
             reference: -449.8690759443
             tolerance: 1.0e-06
+Kr_He_ecp_etf_negv.in:
+    description: Mirror image of Kr_He_ecp_etf.in with a negative projectile velocity (must give the same energies)
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -464.9493999253
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -449.8690759443
+            tolerance: 1.0e-06
 h2_gth.in:
     description: H2 molecule with analytical pseudo in GTH formalism
     keywords: [DFT, ECP]
