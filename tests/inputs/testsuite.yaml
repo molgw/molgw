@@ -614,6 +614,16 @@ ne_psp8.in:
     -   gKS HOMO energy:
             reference: -13.532263
             tolerance: 0.0001
+ne2_psp8.in:
+    description: LDA Ne2 far apart with numerical pseudo in ONCVPSP psp8 format (non-local part summed over atoms)
+    keywords: [DFT, ECP]
+    checks:
+    -   SCF Total Energy:
+            reference: -66.7733590176
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -13.532263
+            tolerance: 0.0001
 ar_psp8.in:
     description: LDA Ar atom with numerical pseudo in ONCVPSP psp8 format with NLCC
     keywords: [DFT, ECP, noRI]

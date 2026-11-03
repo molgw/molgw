@@ -2494,7 +2494,6 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
     ! non-local numerical grid contribution
     select case(ecp(ie)%ecp_format)
     case(ECP_PSP6, ECP_PSP8)
-      hamiltonian_kb(:, :) = (0.0_dp, 0.0_dp)
       call world%sum(kb)
       iproj = 0
       do iecp=1, necp

@@ -1,0 +1,14 @@
+&molgw
+ scf='lda'
+
+ basis_path='../data_for_tests/'
+ ecp_basis='test'
+ auxil_basis='AUTO'
+
+ ecp_elements='Ne'
+ ecp_type='pseudodojo.psp8'
+
+ natom=2
+/
+Ne          .000000     .000000     .000000
+Ne          .000000     .000000   20.000000
