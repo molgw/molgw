@@ -68,10 +68,10 @@ module m_inputparam
 
   !
   ! TDDFT variables
-  integer, parameter :: EXCIT_NO                 = 501
-  integer, parameter :: EXCIT_LIGHT              = 502
-  integer, parameter :: EXCIT_PROJECTILE         = 503
-  integer, parameter :: EXCIT_PROJECTILE_W_BASIS = 504
+  integer, parameter :: EXCIT_NO                  = 501
+  integer, parameter :: EXCIT_LIGHT               = 502
+  integer, parameter :: EXCIT_PROJECTILE_WO_BASIS = 503
+  integer, parameter :: EXCIT_PROJECTILE_W_BASIS  = 504
 
   integer, protected           :: unit_yaml
 
@@ -414,7 +414,7 @@ subroutine init_excitation_type()
     case("ION", "ANTIION")
       excit_type%form = EXCIT_PROJECTILE_W_BASIS
     case("NUCLEUS", "ANTINUCLEUS")
-      excit_type%form = EXCIT_PROJECTILE
+      excit_type%form = EXCIT_PROJECTILE_WO_BASIS
     case("NO")
       excit_type%form = EXCIT_NO
     case("GAU", "HSW","STEP","DEL")
@@ -997,7 +997,7 @@ subroutine read_inputfile_namelist()
 #endif
 
   call init_excitation_type()
-  nprojectile = MERGE(1, 0, excit_type%form==EXCIT_PROJECTILE .OR. excit_type%form == EXCIT_PROJECTILE_W_BASIS)
+  nprojectile = MERGE(1, 0, excit_type%form==EXCIT_PROJECTILE_WO_BASIS .OR. excit_type%form == EXCIT_PROJECTILE_W_BASIS)
 
   select case(move_nuclei)
   case('no', 'relax', 'force')
@@ -1312,7 +1312,7 @@ subroutine setup_nuclei(inputfile, basis, auxil_basis, small_basis, ecp_basis, e
           end if
         else
           ! when excitation is a bare projectile, assume the last atom has no basis functions
-          if( excit_type%form == EXCIT_PROJECTILE .AND. iatom == natom_read) then
+          if( excit_type%form == EXCIT_PROJECTILE_WO_BASIS .AND. iatom == natom_read) then
             nucleus_wo_basis(iatom) = .TRUE.
           else
             ncenter_basis = ncenter_basis + 1

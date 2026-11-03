@@ -3977,6 +3977,16 @@ Kr_Kr_ecp.in:
     -   RT-TDDFT Total Energy:
             reference: -893.692402361
             tolerance: 1.0e-06
+Kr_He_ecp_etf.in:
+    description: Kr->He collision with the electron translation factor in the projectile pseudo potential
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -464.9493999253
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -449.8690759443
+            tolerance: 1.0e-06
 h2_gth.in:
     description: H2 molecule with analytical pseudo in GTH formalism
     keywords: [DFT, ECP]

@@ -167,6 +167,15 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
 
   call echo_tddft_variables()
 
+  if( include_etf_in_ecp_ ) then
+    if( excit_type%form /= EXCIT_PROJECTILE_W_BASIS ) &
+      call die('realtime_tddft_propagation: include_etf_in_ecp requires a projectile with basis functions (excit_name=ION)')
+    ! exp(i v.r) increases the angular momentum content of the integrand
+    if( nelement_ecp > 0 .AND. NORM2(vel_nuclei(:, ncenter_nuclei)) > 1.0_dp .AND. nangular_ecp < 110 ) then
+      call issue_warning('include_etf_in_ecp with a fast projectile: consider ecp_quality=''very high''')
+    end if
+  end if
+
   call clean_allocate('Overlap matrix S for TDDFT', s_matrix, basis%nbf, basis%nbf)
   call clean_allocate('Time derivative matrix D for TDDFT', d_matrix, basis%nbf, basis%nbf)
   call clean_allocate('Kinetic operator T for TDDFT', hamiltonian_kinetic, basis%nbf, basis%nbf)
@@ -705,6 +714,7 @@ subroutine echo_tddft_variables()
   write(stdout, '(2x,a32,2x,es16.8)') 'Time step:', time_step
   write(stdout, '(2x,a32,2x,i8)') 'Number of time steps:', NINT((time_sim)/time_step)
   write(stdout, '(2x,a32,6x,l1)') 'Moving basis:', moving_basis
+  write(stdout, '(2x,a32,6x,l1)') 'ETF in projectile ECP:', include_etf_in_ecp_
   write(stdout, '(2x,a32,6x,a)')  'Initial wavefunctions:', TRIM(tddft_wfn_t0)
   write(stdout, '(2x,a32,2x,f14.6)') 'Charge:', tddft_charge
   write(stdout, '(2x,a32,6x,a)')      'Predictor-corrector:', TRIM(tddft_predictor_corrector)
@@ -1775,7 +1785,7 @@ subroutine print_in_tddft_files(time_cur, itau)
   end if
 
   select case(excit_type%form)
-  case(EXCIT_PROJECTILE, EXCIT_PROJECTILE_W_BASIS)
+  case(EXCIT_PROJECTILE_WO_BASIS, EXCIT_PROJECTILE_W_BASIS)
     write(file_time_data, "(f10.4,*(2x,es16.8e3))") &
        time_cur, en_tddft%total, xatom(:, ncenter_nuclei), en_tddft%nuc_nuc, en_tddft%nucleus, &
        en_tddft%kinetic, en_tddft%hartree, en_tddft%exx_hyb, en_tddft%xc, &
@@ -1817,7 +1827,7 @@ subroutine open_tddft_files()
 
 
   select case(excit_type%form)
-  case(EXCIT_PROJECTILE, EXCIT_PROJECTILE_W_BASIS)
+  case(EXCIT_PROJECTILE_WO_BASIS, EXCIT_PROJECTILE_W_BASIS)
     write(file_time_data, "(a10,14(a18))") &
             "# time(au)", "e_total", "x_proj", "y_proj", "z_proj", "enuc_nuc", "enuc_wo_proj", "ekin", "ehart", &
             "eexx_hyb", "exc", "enuc_proj", "e_iD", "work_proj_noncnsrv", "work_proj_cnsrv"
@@ -2679,6 +2689,7 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
   complex(dp)          :: p_matrix_cmplx(basis%nbf, basis%nbf, nspin)
   integer              :: projectile_list(1), fixed_atom_list(ncenter_nuclei-nprojectile)
   real(dp), allocatable :: hamiltonian_projectile(:, :)
+  complex(dp), allocatable :: h_ecp_projectile_cmplx(:, :)
   !=====
 
   call timer_tddft_hamiltonian%start()
@@ -2726,7 +2737,7 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
       end do
     end if
 
-  case(EXCIT_PROJECTILE)
+  case(EXCIT_PROJECTILE_WO_BASIS)
     !
     ! Projectile excitation
 
@@ -2778,13 +2789,30 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
     projectile_list(1) = ncenter_nuclei
     allocate(hamiltonian_projectile(basis%nbf, basis%nbf))
     call setup_nucleus(basis, hamiltonian_projectile, projectile_list)
-    call setup_nucleus_ecp(basis, hamiltonian_projectile, projectile_list)
+    if( include_etf_in_ecp_ ) then
+      ! Traveling pseudopotential: the projectile non-local ECP is complex
+      allocate(h_ecp_projectile_cmplx(basis%nbf, basis%nbf))
+      h_ecp_projectile_cmplx(:, :) = (0.0_dp, 0.0_dp)
+      call setup_nucleus_ecp_etf(basis, h_ecp_projectile_cmplx, projectile_list)
+    else
+      call setup_nucleus_ecp(basis, hamiltonian_projectile, projectile_list)
+    end if
 
     do ispin=1, nspin
       hamiltonian_cmplx(:, :, ispin) = hamiltonian_cmplx(:, :, ispin) + hamiltonian_projectile(:, :)
     end do
     en_tddft%excit = REAL( SUM( hamiltonian_projectile(:, :) * SUM(p_matrix_cmplx(:, :, :), DIM=3) ), dp)
     deallocate(hamiltonian_projectile)
+
+    if( ALLOCATED(h_ecp_projectile_cmplx) ) then
+      do ispin=1, nspin
+        hamiltonian_cmplx(:, :, ispin) = hamiltonian_cmplx(:, :, ispin) + h_ecp_projectile_cmplx(:, :)
+      end do
+      ! Tr[H P] with P hermitian
+      en_tddft%excit = en_tddft%excit &
+                      + REAL( SUM( h_ecp_projectile_cmplx(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp)
+      deallocate(h_ecp_projectile_cmplx)
+    end if
 
   end select
 

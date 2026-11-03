@@ -2185,6 +2185,57 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
   real(dp), intent(inout)     :: hamiltonian_nucleus(:, :)
   integer, intent(in), optional :: atom_list(:)
   !=====
+  complex(dp), allocatable :: hamiltonian_cmplx(:, :)
+  !=====
+
+  allocate(hamiltonian_cmplx(basis%nbf, basis%nbf))
+  hamiltonian_cmplx(:, :) = (0.0_dp, 0.0_dp)
+  call setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_list=atom_list)
+  hamiltonian_nucleus(:, :) = hamiltonian_nucleus(:, :) + REAL(hamiltonian_cmplx(:, :), dp)
+  deallocate(hamiltonian_cmplx)
+
+end subroutine setup_nucleus_ecp_quadrature
+
+
+!=========================================================================
+! Calculate ( \alpha | V_ecp - Z/r | \beta ) for moving nuclei:
+! the non-local projectors carry the electron translation factor exp(i v.r)
+! (traveling pseudopotentials, Stengel, Royo, Artacho PRL 136, 196401 (2026))
+!
+subroutine setup_nucleus_ecp_etf(basis, hamiltonian_cmplx, atom_list)
+  type(basis_set), intent(in) :: basis
+  complex(dp), intent(inout)  :: hamiltonian_cmplx(:, :)
+  integer, intent(in)         :: atom_list(:)
+  !=====
+  !=====
+
+  if( nelement_ecp == 0 ) return
+
+  if( ANY(ecp(:)%ecp_format == ECP_GTH) ) then
+    call die('setup_nucleus_ecp_etf: electron translation factor not implemented for GTH pseudopotentials')
+  end if
+
+  write(stdout, '(1x,a)') 'Setup pseudopotential (ECP) part with electron translation factor'
+
+  call timer_ecp%start()
+  call setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_list=atom_list, etf=.TRUE.)
+  call timer_ecp%stop()
+
+end subroutine setup_nucleus_ecp_etf
+
+
+!=========================================================================
+! Calculate ( \alpha | V_ecp - Z/r | \beta ) with a real space quadrature
+! and add it to a complex matrix.
+! When etf is true, the non-local projectors of atom icenter are multiplied by exp(i v.(r-R))
+! with v = vel_nuclei(:, icenter)
+!
+subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_list, etf)
+  type(basis_set), intent(in)   :: basis
+  complex(dp), intent(inout)    :: hamiltonian_cmplx(:, :)
+  integer, intent(in), optional :: atom_list(:)
+  logical, intent(in), optional :: etf
+  !=====
   integer              :: ibf, jbf
   integer              :: icenter
   integer              :: iecp
@@ -2192,24 +2243,29 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
   integer              :: mm
   real(dp)             :: rr(3)
   real(dp)             :: basis_function_r(basis%nbf)
+  complex(dp)          :: basis_function_phase(basis%nbf)
+  complex(dp)          :: phase
+  logical              :: etf_
   integer              :: iradial
   integer              :: i1, n1
   real(dp)             :: xtmp, phi, cos_theta
   real(dp)             :: wxa(nradial_ecp), xa(nradial_ecp)
   real(dp)             :: w1(nangular_ecp), x1(nangular_ecp), y1(nangular_ecp), z1(nangular_ecp)
-  real(dp), allocatable :: int_fixed_r(:, :)
+  complex(dp), allocatable :: int_fixed_r(:, :)
   real(dp), external    :: real_spherical_harmonics
   integer              :: necp, ie
   logical              :: element_has_ecp
   real(dp), allocatable :: vr(:), ur(:)
-  real(dp), allocatable :: kb(:, :)
-!  real(dp)             :: hamiltonian_ecp(basis%nbf, basis%nbf)
-  real(dp), allocatable :: hamiltonian_ecp(:, :)
-  real(dp), allocatable :: hamiltonian_kb(:, :)
+  complex(dp), allocatable :: kb(:, :)
+  complex(dp), allocatable :: hamiltonian_ecp(:, :)
+  complex(dp), allocatable :: hamiltonian_kb(:, :)
   !=====
 
+  etf_ = .FALSE.
+  if( PRESENT(etf) ) etf_ = etf
+
   allocate(hamiltonian_ecp(basis%nbf, basis%nbf))
-  hamiltonian_ecp(:, :) = 0.0_dp
+  hamiltonian_ecp(:, :) = (0.0_dp, 0.0_dp)
 
   write(stdout, *) 'setup_nucleus_ecp_quadrature'
 
@@ -2253,7 +2309,7 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
   if( ANY(ecp(:)%ecp_format==ECP_PSP6) .OR. ANY(ecp(:)%ecp_format==ECP_PSP8) ) then
     if( .NOT. allocated(hamiltonian_kb) ) then
       allocate(hamiltonian_kb(basis%nbf, basis%nbf))
-      hamiltonian_kb(:, :) = 0.0_dp
+      hamiltonian_kb(:, :) = (0.0_dp, 0.0_dp)
     end if
   end if
 
@@ -2303,11 +2359,11 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
     case(ECP_PSP6)
       allocate(vr(necp), ur(necp))
       allocate(kb(basis%nbf, nproj))
-      kb(:, :) = 0.0_dp
+      kb(:, :) = (0.0_dp, 0.0_dp)
     case(ECP_PSP8)
       allocate(vr(necp))
       allocate(kb(basis%nbf, nproj))
-      kb(:, :) = 0.0_dp
+      kb(:, :) = (0.0_dp, 0.0_dp)
     case(ECP_NWCHEM)
       allocate(int_fixed_r(basis%nbf, nproj))
     end select
@@ -2333,12 +2389,20 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
         end do
       end select
 
-      if( ALLOCATED(int_fixed_r) ) int_fixed_r(:, :) = 0.0_dp
+      if( ALLOCATED(int_fixed_r) ) int_fixed_r(:, :) = (0.0_dp, 0.0_dp)
       do i1=1, nangular_ecp
         rr(1) = xa(iradial) * x1(i1) + xatom(1, icenter)
         rr(2) = xa(iradial) * y1(i1) + xatom(2, icenter)
         rr(3) = xa(iradial) * z1(i1) + xatom(3, icenter)
         call calculate_basis_functions_r(basis, rr, basis_function_r)
+
+        ! projectors | p > are replaced by exp(i v.(r-R)) | p >
+        if( etf_ ) then
+          phase = EXP( -im * DOT_PRODUCT(vel_nuclei(:, icenter), rr(:) - xatom(:, icenter)) )
+        else
+          phase = (1.0_dp, 0.0_dp)
+        end if
+        basis_function_phase(:) = basis_function_r(:) * phase
 
         cos_theta = z1(i1)
         phi       = ATAN2(y1(i1), x1(i1))
@@ -2379,14 +2443,14 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
             case(ECP_NWCHEM)
               do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
                 iproj = iproj + 1
-                int_fixed_r(:, iproj) = int_fixed_r(:, iproj) + basis_function_r(:) &
+                int_fixed_r(:, iproj) = int_fixed_r(:, iproj) + basis_function_phase(:) &
                                           * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
                                              * w1(i1) * 4.0_dp * pi
               end do
             case(ECP_PSP6)
               do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
                 iproj = iproj + 1
-                kb(:, iproj) = kb(:, iproj) + basis_function_r(:) &
+                kb(:, iproj) = kb(:, iproj) + basis_function_phase(:) &
                                   * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
                                      * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
                                          * vr(iecp) * ur(iecp)
@@ -2394,7 +2458,7 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
             case(ECP_PSP8)
               do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
                 iproj = iproj + 1
-                kb(:, iproj) = kb(:, iproj) + basis_function_r(:) &
+                kb(:, iproj) = kb(:, iproj) + basis_function_phase(:) &
                                   * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
                                      * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
                                          * vr(iecp)
@@ -2415,7 +2479,7 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
               do jbf=1, basis%nbf
                 do ibf=1, basis%nbf
                   hamiltonian_ecp(ibf, jbf) = hamiltonian_ecp(ibf, jbf)  &
-                      + int_fixed_r(ibf, iproj) * int_fixed_r(jbf, iproj) * wxa(iradial) * xa(iradial)**2  &
+                      + CONJG(int_fixed_r(ibf, iproj)) * int_fixed_r(jbf, iproj) * wxa(iradial) * xa(iradial)**2  &
                          * ecp(ie)%dk(iecp) * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2)
                 end do
               end do
@@ -2430,18 +2494,18 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
     ! non-local numerical grid contribution
     select case(ecp(ie)%ecp_format)
     case(ECP_PSP6, ECP_PSP8)
-      hamiltonian_kb(:, :) = 0.0_dp
+      hamiltonian_kb(:, :) = (0.0_dp, 0.0_dp)
       call world%sum(kb)
       iproj = 0
       do iecp=1, necp
         if( ecp(ie)%lk(iecp) /= -1 ) then
           do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
             iproj = iproj + 1
-            ! One should use DSYRK below instead
+            ! One should use ZHERK below instead
             do jbf=1, basis%nbf
               do ibf=1, basis%nbf
                 hamiltonian_kb(ibf, jbf) =  hamiltonian_kb(ibf, jbf)  &
-                    + kb(ibf, iproj) * kb(jbf, iproj) * ecp(ie)%ekb(iecp)
+                    + CONJG(kb(ibf, iproj)) * kb(jbf, iproj) * ecp(ie)%ekb(iecp)
               end do
             end do
           end do
@@ -2459,19 +2523,19 @@ subroutine setup_nucleus_ecp_quadrature(basis, hamiltonian_nucleus, atom_list)
 
   call world%sum(hamiltonian_ecp)
 
-  hamiltonian_ecp = 0.5_dp * (hamiltonian_ecp + transpose(hamiltonian_ecp))
+  hamiltonian_ecp = 0.5_dp * (hamiltonian_ecp + CONJG(TRANSPOSE(hamiltonian_ecp)))
   if (allocated(hamiltonian_kb)) then
-    hamiltonian_kb = 0.5_dp * (hamiltonian_kb + transpose(hamiltonian_kb))
+    hamiltonian_kb = 0.5_dp * (hamiltonian_kb + CONJG(TRANSPOSE(hamiltonian_kb)))
   end if
 
-  hamiltonian_nucleus(:, :) = hamiltonian_nucleus(:, :) + hamiltonian_ecp(:, :)
+  hamiltonian_cmplx(:, :) = hamiltonian_cmplx(:, :) + hamiltonian_ecp(:, :)
   deallocate(hamiltonian_ecp)
   if( ALLOCATED(hamiltonian_kb) ) then
-    hamiltonian_nucleus(:, :) = hamiltonian_nucleus(:, :) + hamiltonian_kb(:, :)
+    hamiltonian_cmplx(:, :) = hamiltonian_cmplx(:, :) + hamiltonian_kb(:, :)
     deallocate(hamiltonian_kb)
   end if
 
-end subroutine setup_nucleus_ecp_quadrature
+end subroutine setup_nucleus_ecp_quadrature_cmplx
 
 
 !=========================================================================
