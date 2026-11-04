@@ -1,0 +1,23 @@
+&molgw
+  scf                            = 'lda'
+  gaussian_type                  = 'pure'
+  ecp_type                       = 'PP'
+  ecp_elements                   = 'Kr'
+  ecp_basis                      = 'boostDZ'
+  ecp_auxil_basis                = 'cc-pVDZ-PP-RI'
+  ecp_quality                    = 'high'
+  eri3_genuine                   = 'yes'
+  natom                          = 0
+  postscf                        = 'real_time'
+  tddft_predictor_corrector      = 'MB_PC1'
+  tddft_propagator               = 'CN'
+  tddft_wfn_t0                   = 'STATIONARY'
+  length_unit                    = 'bohr'
+  excit_name                     = 'ION'
+  vel_projectile                 = 0.0 0.0 1.0
+  include_etf_in_ecp             = 'yes'
+  time_step                      = 0.025
+  time_sim                       = 0.050
+  write_step                     = 0.025
+/
+Kr       0.0     0.8   -4.0

@@ -614,6 +614,16 @@ ne_psp8.in:
     -   gKS HOMO energy:
             reference: -13.532263
             tolerance: 0.0001
+Kr_boostDZ_rt_pure.in:
+    description: Isolated Kr projectile at v=1 with the boost-polarized basis boostDZ (l+1 shells and d->g) and the ETF in the ECP (energy must be conserved)
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -462.9326415598
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -451.0048125838
+            tolerance: 1.0e-06
 kr_cart_eri3_genuine.in:
     description: Kr atom with ECP, cartesian gaussians and genuine 3-center RI (nearly singular 2-center Coulomb matrix)
     keywords: [DFT, ECP, RI]
