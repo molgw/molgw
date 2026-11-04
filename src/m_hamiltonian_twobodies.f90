@@ -387,9 +387,10 @@ subroutine calculate_density_auxilbasis(p_matrix, rho_coeff)
   !=====
   integer              :: kbf, lbf
   integer              :: ipair, ispin
-  real(dp), allocatable :: x_vector(:)
+  real(dp), allocatable :: x_vector(:), y_vector(:), r_vector(:)
   type(timer), pointer  :: timer_xxdft_rhoauxil
   real(dp), allocatable :: pmat(:)
+  integer              :: nauxil_kept
   !=====
 
   select type(p_matrix)
@@ -406,9 +407,12 @@ subroutine calculate_density_auxilbasis(p_matrix, rho_coeff)
   write(stdout, *) 'Calculate Hartree term with Resolution-of-Identity'
 
   allocate(rho_coeff(nauxil_global, nspin))
+  rho_coeff(:, :) = 0.0_dp
 
+  nauxil_kept = SIZE(eri_2center_inv_factor, DIM=2)
   allocate(pmat(npair))
-  allocate(x_vector(nauxil_local))
+  allocate(x_vector(nauxil_local), r_vector(nauxil_local))
+  allocate(y_vector(nauxil_kept))
 
   do ispin=1, nspin
 
@@ -432,14 +436,21 @@ subroutine calculate_density_auxilbasis(p_matrix, rho_coeff)
     ! X_J = \sum_{\alpha \beta} P_{\alpha \beta} * ( \alpha \beta | J )
     call DGEMV('T', npair, nauxil_local, 1.0d0, eri_3center, npair, pmat, 1, 0.0d0, x_vector, 1)
 
-    ! R_I = \sum_I ( I | 1/r12 | J )^{-1} * X_J
-    call DGEMV('N', nauxil_global, nauxil_local, 1.0d0, eri_2center_inv, nauxil_global, x_vector, 1, 0.0d0, rho_coeff(:, ispin), 1)
+    ! R_I = \sum_J ( I | 1/r12 | J )^{-1} * X_J  with ( I | 1/r12 | J )^{-1} = W * W**T
+    ! y_k = \sum_J W_Jk * X_J
+    call DGEMV('T', nauxil_local, nauxil_kept, 1.0d0, eri_2center_inv_factor, MAX(1, nauxil_local), &
+               x_vector, 1, 0.0d0, y_vector, 1)
+    call world%sum(y_vector)
+    ! R_I = \sum_k W_Ik * y_k
+    call DGEMV('N', nauxil_local, nauxil_kept, 1.0d0, eri_2center_inv_factor, MAX(1, nauxil_local), &
+               y_vector, 1, 0.0d0, r_vector, 1)
+    rho_coeff(ibf_auxil_g(:), ispin) = r_vector(:)
 
   end do
 
   call world%sum(rho_coeff)
 
-  deallocate(x_vector, pmat)
+  deallocate(x_vector, y_vector, r_vector, pmat)
 
   call timer_xxdft_rhoauxil%stop()
 
@@ -1390,8 +1401,10 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
   integer              :: nbf, nstate
   integer              :: ibf, jbf, ispin, istate
   integer              :: nocc
-  real(dp), allocatable :: tmp(:, :, :), tmp2(:, :, :)
-  integer              :: ipair, iauxil_local, iauxil_global
+  real(dp), allocatable :: tmp(:, :, :), ymat(:, :, :)
+  real(dp), allocatable :: bmat(:, :), work(:, :), c_occ(:, :)
+  integer              :: ipair, iauxil_local
+  integer              :: nauxil_kept, kfirst, nk
   !=====
 
   call timer_exchange%start()
@@ -1408,42 +1421,71 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
   nbf    = SIZE(exchange_ao, DIM=1)
   nstate = SIZE(occupation(:, :), DIM=1)
 
-  !allocate(tmp(nocc,nbf,nauxil_local))
+  ! ( P | 1/r12 | Q )^{-1} = W * W**T
+  nauxil_kept = SIZE(eri_2center_inv_factor, DIM=2)
+  ! Each rank takes a share of the W columns in the final contraction
+  kfirst = ( world%rank * nauxil_kept ) / world%nproc + 1
+  nk     = ( ( world%rank + 1 ) * nauxil_kept ) / world%nproc - kfirst + 1
+
   allocate(tmp(nauxil_local, nbf, nocc))
-  allocate(tmp2(nauxil_global, nbf, nocc))
+  allocate(ymat(nauxil_kept, nbf, nocc))
+  allocate(c_occ(nbf, nocc))
 
   do ispin=1, nspin
 
-    tmp(:, :, :) = 0.0_dp
-    ! GUILLAUME
-    ! tmp_{i \alpha P} = \sum_\gamma C_\gamma i (\alpha \gamma | 1 / r12 | P )
+    ! tmp_{P \alpha i} = \sum_\gamma (\alpha \gamma | 1 / r12 | P ) * C_{\gamma i}
+    ! The packed ( \alpha \gamma | P ) is unpacked into a symmetric matrix (diagonal pairs include a factor 0.5)
+    c_occ(:, :) = c_matrix(:, 1:nocc, ispin)
+    !$OMP PARALLEL PRIVATE(ipair, ibf, jbf, bmat, work)
+    allocate(bmat(nbf, nbf), work(nbf, nocc))
+    !$OMP DO
     do iauxil_local=1, nauxil_local
-      !$OMP PARALLEL PRIVATE(ibf, jbf)
-      !$OMP DO REDUCTION(+:tmp)
+      bmat(:, :) = 0.0_dp
       do ipair=1, npair
         ibf = index_basis(1, ipair)
         jbf = index_basis(2, ipair)
-        tmp(iauxil_local, ibf, :) = tmp(iauxil_local, ibf, :) + c_matrix(jbf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
-        tmp(iauxil_local, jbf, :) = tmp(iauxil_local, jbf, :) + c_matrix(ibf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
+        bmat(ibf, jbf) = bmat(ibf, jbf) + eri_3center(ipair, iauxil_local)
+        bmat(jbf, ibf) = bmat(jbf, ibf) + eri_3center(ipair, iauxil_local)
       end do
-      !$OMP END DO
-      !$OMP END PARALLEL
+      call DGEMM('N', 'N', nbf, nocc, nbf, 1.0d0, bmat, nbf, c_occ, nbf, 0.0d0, work, nbf)
+      tmp(iauxil_local, :, :) = work(:, :)
     end do
+    !$OMP END DO
+    deallocate(bmat, work)
+    !$OMP END PARALLEL
 
-    do istate=1, nocc
-      tmp2(:, :, istate) = MATMUL( eri_2center_inv(:, :) , tmp(:, :, istate) )
-    end do
+    ! Former coding without BLAS:
+    ! tmp(:, :, :) = 0.0_dp
+    ! ! GUILLAUME
+    ! ! tmp_{i \alpha P} = \sum_\gamma C_\gamma i (\alpha \gamma | 1 / r12 | P )
+    ! do iauxil_local=1, nauxil_local
+    !   !$OMP PARALLEL PRIVATE(ibf, jbf)
+    !   !$OMP DO REDUCTION(+:tmp)
+    !   do ipair=1, npair
+    !     ibf = index_basis(1, ipair)
+    !     jbf = index_basis(2, ipair)
+    !     tmp(iauxil_local, ibf, :) = tmp(iauxil_local, ibf, :) + c_matrix(jbf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
+    !     tmp(iauxil_local, jbf, :) = tmp(iauxil_local, jbf, :) + c_matrix(ibf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
+    !   end do
+    !   !$OMP END DO
+    !   !$OMP END PARALLEL
+    ! end do
 
-    call world%sum(tmp2)
+    ! Y_{k \alpha i} = \sum_P W_Pk * tmp_{P \alpha i}
+    call DGEMM('T', 'N', nauxil_kept, nbf * nocc, nauxil_local, 1.0d0, eri_2center_inv_factor, MAX(1, nauxil_local), &
+               tmp, MAX(1, nauxil_local), 0.0d0, ymat, nauxil_kept)
+    call world%sum(ymat)
 
-    do jbf=1, nbf
+    ! \Sigma^x_{\alpha \beta} = - \sum_i f_i \sum_k Y_{k \alpha i} * Y_{k \beta i}
+    if( nk > 0 ) then
       do istate=1, nocc
-        do iauxil_local=1, nauxil_local
-          iauxil_global = ibf_auxil_g(iauxil_local)
-          exchange_ao(:, jbf, ispin) = exchange_ao(:, jbf, ispin) &
-                           - occupation(istate, ispin) / spin_fact * tmp(iauxil_local, :, istate) &
-                                  * tmp2(iauxil_global, jbf, istate)
-        end do
+        call DSYRK('L', 'T', nbf, nk, -occupation(istate, ispin) / spin_fact, ymat(kfirst, 1, istate), nauxil_kept, &
+                   1.0d0, exchange_ao(1, 1, ispin), nbf)
+      end do
+    end if
+    do jbf=1, nbf
+      do ibf=jbf+1, nbf
+        exchange_ao(jbf, ibf, ispin) = exchange_ao(ibf, jbf, ispin)
       end do
     end do
 
@@ -1452,7 +1494,7 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
 
   eexchange = 0.5_dp * SUM( exchange_ao(:, :, :) * p_matrix(:, :, :) )
 
-  deallocate(tmp, tmp2)
+  deallocate(tmp, ymat, c_occ)
 
   call timer_exchange%stop()
 
@@ -1470,8 +1512,12 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
   integer              :: nbf, nstate
   integer              :: ibf, jbf, ispin, istate
   integer              :: nocc
-  complex(dp), allocatable :: tmp(:, :, :), tmp2(:, :, :)
-  integer              :: ipair, iauxil_local, iauxil_global
+  complex(dp), allocatable :: tmp(:, :, :), ymat(:, :, :)
+  complex(dp), allocatable :: factor_cmplx(:, :)
+  real(dp), allocatable    :: bmat(:, :), work_re(:, :), work_im(:, :)
+  real(dp), allocatable    :: c_re(:, :), c_im(:, :)
+  integer              :: ipair, iauxil_local
+  integer              :: nauxil_kept, kfirst, nk
   !=====
 
   call timer_exchange%start()
@@ -1488,43 +1534,78 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
   nbf    = SIZE(exchange_ao, DIM=1)
   nstate = SIZE(occupation(:, :), DIM=1)
 
-  !allocate(tmp(nocc,nbf,nauxil_local))
+  ! ( P | 1/r12 | Q )^{-1} = W * W**T
+  nauxil_kept = SIZE(eri_2center_inv_factor, DIM=2)
+  ! Each rank takes a share of the W columns in the final contraction
+  kfirst = ( world%rank * nauxil_kept ) / world%nproc + 1
+  nk     = ( ( world%rank + 1 ) * nauxil_kept ) / world%nproc - kfirst + 1
+
+  allocate(factor_cmplx(nauxil_local, nauxil_kept))
+  factor_cmplx(:, :) = eri_2center_inv_factor(:, :)
   allocate(tmp(nauxil_local, nbf, nocc))
-  allocate(tmp2(nauxil_global, nbf, nocc))
+  allocate(ymat(nauxil_kept, nbf, nocc))
+  allocate(c_re(nbf, nocc), c_im(nbf, nocc))
 
   do ispin=1, nspin
 
-    tmp(:, :, :) = 0.0_dp
-    ! GUILLAUME
-    ! tmp_{i \alpha P} = \sum_\gamma C_\gamma i (\alpha \gamma | 1 / r12 | P )
+    ! tmp_{P \alpha i} = \sum_\gamma (\alpha \gamma | 1 / r12 | P ) * C_{\gamma i}
+    ! The packed ( \alpha \gamma | P ) is unpacked into a real symmetric matrix (diagonal pairs include a factor 0.5)
+    ! and multiplied with the real and imaginary parts of C
+    c_re(:, :) = REAL(c_matrix(:, 1:nocc, ispin), dp)
+    c_im(:, :) = AIMAG(c_matrix(:, 1:nocc, ispin))
+    !$OMP PARALLEL PRIVATE(ipair, ibf, jbf, bmat, work_re, work_im)
+    allocate(bmat(nbf, nbf), work_re(nbf, nocc), work_im(nbf, nocc))
+    !$OMP DO
     do iauxil_local=1, nauxil_local
-      !$OMP PARALLEL PRIVATE(ibf, jbf)
-      !$OMP DO REDUCTION(+:tmp)
+      bmat(:, :) = 0.0_dp
       do ipair=1, npair
         ibf = index_basis(1, ipair)
         jbf = index_basis(2, ipair)
-        tmp(iauxil_local, ibf, :) = tmp(iauxil_local, ibf, :) + c_matrix(jbf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
-        tmp(iauxil_local, jbf, :) = tmp(iauxil_local, jbf, :) + c_matrix(ibf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
+        bmat(ibf, jbf) = bmat(ibf, jbf) + eri_3center(ipair, iauxil_local)
+        bmat(jbf, ibf) = bmat(jbf, ibf) + eri_3center(ipair, iauxil_local)
       end do
-      !$OMP END DO
-      !$OMP END PARALLEL
+      call DGEMM('N', 'N', nbf, nocc, nbf, 1.0d0, bmat, nbf, c_re, nbf, 0.0d0, work_re, nbf)
+      call DGEMM('N', 'N', nbf, nocc, nbf, 1.0d0, bmat, nbf, c_im, nbf, 0.0d0, work_im, nbf)
+      tmp(iauxil_local, :, :) = CMPLX(work_re(:, :), work_im(:, :), dp)
     end do
+    !$OMP END DO
+    deallocate(bmat, work_re, work_im)
+    !$OMP END PARALLEL
 
-    do istate=1, nocc
-      tmp2(:, :, istate) = MATMUL( eri_2center_inv(:, :) , tmp(:, :, istate) )
-    end do
-    tmp2 = CONJG(tmp2)
+    ! Former coding without BLAS:
+    ! tmp(:, :, :) = 0.0_dp
+    ! ! GUILLAUME
+    ! ! tmp_{i \alpha P} = \sum_\gamma C_\gamma i (\alpha \gamma | 1 / r12 | P )
+    ! do iauxil_local=1, nauxil_local
+    !   !$OMP PARALLEL PRIVATE(ibf, jbf)
+    !   !$OMP DO REDUCTION(+:tmp)
+    !   do ipair=1, npair
+    !     ibf = index_basis(1, ipair)
+    !     jbf = index_basis(2, ipair)
+    !     tmp(iauxil_local, ibf, :) = tmp(iauxil_local, ibf, :) + c_matrix(jbf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
+    !     tmp(iauxil_local, jbf, :) = tmp(iauxil_local, jbf, :) + c_matrix(ibf, 1:nocc, ispin) * eri_3center(ipair, iauxil_local)
+    !   end do
+    !   !$OMP END DO
+    !   !$OMP END PARALLEL
+    ! end do
 
-    call world%sum(tmp2)
+    ! Y_{k \alpha i} = \sum_P W_Pk * tmp_{P \alpha i}
+    call ZGEMM('T', 'N', nauxil_kept, nbf * nocc, nauxil_local, (1.0d0, 0.0d0), factor_cmplx, MAX(1, nauxil_local), &
+               tmp, MAX(1, nauxil_local), (0.0d0, 0.0d0), ymat, nauxil_kept)
+    call world%sum(ymat)
 
-    do jbf=1, nbf
+    ! \Sigma^x_{\alpha \beta} = - \sum_i f_i \sum_k Y_{k \alpha i} * conjg(Y_{k \beta i})
+    !                    = - \sum_i f_i ( A**H * A )_{\alpha \beta}  with A = conjg(Y)
+    ymat(:, :, :) = CONJG(ymat(:, :, :))
+    if( nk > 0 ) then
       do istate=1, nocc
-        do iauxil_local=1, nauxil_local
-          iauxil_global = ibf_auxil_g(iauxil_local)
-          exchange_ao(:, jbf, ispin) = exchange_ao(:, jbf, ispin) &
-                           - occupation(istate, ispin) / spin_fact * tmp(iauxil_local, :, istate) &
-                                  * tmp2(iauxil_global, jbf, istate)
-        end do
+        call ZHERK('L', 'C', nbf, nk, -occupation(istate, ispin) / spin_fact, ymat(kfirst, 1, istate), nauxil_kept, &
+                   1.0d0, exchange_ao(1, 1, ispin), nbf)
+      end do
+    end if
+    do jbf=1, nbf
+      do ibf=jbf+1, nbf
+        exchange_ao(jbf, ibf, ispin) = CONJG(exchange_ao(ibf, jbf, ispin))
       end do
     end do
 
@@ -1533,7 +1614,7 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
 
   eexchange = 0.5_dp * REAL( SUM( exchange_ao(:, :, :) * CONJG( p_matrix(:, :, :) ) ) , dp)
 
-  deallocate(tmp, tmp2)
+  deallocate(tmp, ymat, factor_cmplx, c_re, c_im)
 
   call timer_exchange%stop()
 

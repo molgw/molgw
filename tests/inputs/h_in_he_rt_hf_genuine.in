@@ -1,0 +1,19 @@
+&molgw
+  scf                            = 'hf'
+  basis                          = 'cc-pVDZ'
+  auxil_basis                    = 'cc-pVDZ-RI'
+  eri3_genuine                   = 'yes'
+  charge                         = 1
+  natom                          = 1
+  postscf                        = 'real_time'
+  tddft_predictor_corrector      = 'MB_PC1'
+  tddft_propagator               = 'CN'
+  length_unit                    = 'bohr'
+  excit_name                     = 'ion'
+  vel_projectile                 = 0.0 0.0 1.0
+  time_step                      = 0.1
+  time_sim                       = 1.0
+  write_step                     = 0.1
+/
+He       0.000   0.000   0.000
+H        0.000   0.800  -1.500

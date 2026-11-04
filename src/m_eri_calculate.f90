@@ -24,7 +24,9 @@ module m_eri_calculate
   implicit none
 
   real(dp), protected, allocatable :: eri_2center(:, :)
-  real(dp), protected, allocatable :: eri_2center_inv(:, :)
+  ! Factor W of the pseudo-inverse of the 2-center integrals for genuine RI: (P|Q)^-1 = W * W**T
+  ! rows are the local auxiliary functions, columns the kept eigenvectors
+  real(dp), protected, allocatable :: eri_2center_inv_factor(:, :)
   real(dp), protected, allocatable :: eri_2center_sqrtinv(:, :)
   real(dp), protected, allocatable :: eri_2center_sqrt(:, :)
 
@@ -47,8 +49,8 @@ subroutine destroy_eri_3center()
   if(ALLOCATED(eri_2center)) then
     call clean_deallocate('2-center integrals', eri_2center)
   end if
-  if(ALLOCATED(eri_2center_inv)) then
-    call clean_deallocate('2-center integrals inverse', eri_2center_inv)
+  if(ALLOCATED(eri_2center_inv_factor)) then
+    call clean_deallocate('2-center integrals inverse factor', eri_2center_inv_factor)
   end if
   if(ALLOCATED(eri_2center_sqrtinv)) then
     call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
@@ -996,7 +998,7 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
   real(dp), allocatable         :: eri_2center_eigvec(:, :)
   real(dp)                     :: eigval(auxil_basis%nbf)
   integer                      :: mlocal, nlocal
-  integer                      :: jglobal, nauxil_neglect
+  integer                      :: jglobal, nauxil_neglect, nauxil_kept
   !=====
 
   if( TIMING_current_stage == TIMING_POSTSCF ) then
@@ -1011,6 +1013,8 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     call die('calculate_inverse_eri_2center_scalapack: eri3_genuine is not yet compatible' // &
              'with range-separated hybrids')
   end if
+  ! The inverse factor is gathered over all the ranks
+  if( poorman%nproc > 1 ) call die('calculate_inverse_eri_2center_scalapack: eri3_genuine not coded with poorman parallelization')
 
   if( .NOT. is_longrange ) then
 #if defined(HAVE_SCALAPACK)
@@ -1035,10 +1039,6 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     nlocal = SIZE(eri_2center, DIM=2)
 
     if( .NOT. is_longrange ) then
-      ! Deallocate first in case of a recalculation
-      call clean_deallocate('2-center integrals inverse', eri_2center_inv)
-      call clean_allocate('2-center integrals inverse', eri_2center_inv, mlocal, nlocal)
-      eri_2center_inv(:, :)    = eri_2center(:, :)
       nauxil_global = auxil_basis%nbf
       ! Only call if it is not a recalculation
       if( .NOT. ALLOCATED(ibf_auxil_g) ) call distribute_auxil_basis(nauxil_global)
@@ -1052,46 +1052,35 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     end if
 
     !
-    ! Pseudo-inverse of the 2-center integral matrix: sum_{lambda > tol} v v**T / lambda
-    ! Nearly linearly dependent auxiliary functions (e.g. cartesian shells) are filtered as in the non-genuine case
+    ! Factor of the pseudo-inverse of the 2-center integrals: (P|Q)^-1 = W * W**T
+    ! with W = V * lambda**-1/2 restricted to the eigenvalues lambda > eri3_filter_tolerance
+    ! W is applied on the fly: the noise amplification is in 1/sqrt(lambda) as in the non-genuine case
     !
-    ! eri_2center_inv contains the eigenvectors V
-    ! (the diagonalization only considers the lower triangle)
+    call clean_allocate('2-center integrals eigenvectors', eri_2center_tmp, mlocal, nlocal)
+    eri_2center_tmp(:, :) = eri_2center(:, :)
+    ! The diagonalization only considers the lower triangle
 #if defined(HAVE_SCALAPACK)
-    call diagonalize_sca(' ', eri_2center_inv, desc_2center, eigval)
+    call diagonalize_sca(' ', eri_2center_tmp, desc_2center, eigval)
 #else
-    call diagonalize_scalapack(' ', scalapack_block_min, eri_2center_inv, eigval)
+    call diagonalize_scalapack(' ', scalapack_block_min, eri_2center_tmp, eigval)
 #endif
+    ! Eigenvalues are sorted in ascending order
     nauxil_neglect = COUNT( eigval(:) <= eri3_filter_tolerance )
+    nauxil_kept    = auxil_basis%nbf - nauxil_neglect
 
-    ! eri_2center_tmp = V / lambda (filtered columns are zeroed)
-    call clean_allocate('2-center integrals tmp', eri_2center_tmp, mlocal, nlocal)
-    eri_2center_tmp(:, :) = eri_2center_inv(:, :)
-#if defined(HAVE_SCALAPACK)
-    do jglobal=1, auxil_basis%nbf
-      if( eigval(jglobal) > eri3_filter_tolerance ) then
-        call PDSCAL(auxil_basis%nbf, 1.0_dp / eigval(jglobal), eri_2center_tmp, 1, jglobal, desc_2center, 1)
-      else
-        call PDSCAL(auxil_basis%nbf, 0.0_dp, eri_2center_tmp, 1, jglobal, desc_2center, 1)
-      end if
+    ! Each rank keeps the rows of its local auxiliary functions
+    call clean_allocate('2-center integrals eigenvectors (global)', eri_2center_eigvec, auxil_basis%nbf, auxil_basis%nbf)
+    call gather_distributed_copy(desc_2center, eri_2center_tmp, eri_2center_eigvec)
+    call clean_deallocate('2-center integrals eigenvectors', eri_2center_tmp)
+
+    ! Deallocate first in case of a recalculation
+    call clean_deallocate('2-center integrals inverse factor', eri_2center_inv_factor)
+    call clean_allocate('2-center integrals inverse factor', eri_2center_inv_factor, nauxil_local, nauxil_kept)
+    do jglobal=1, nauxil_kept
+      eri_2center_inv_factor(:, jglobal) = eri_2center_eigvec(ibf_auxil_g(:), nauxil_neglect + jglobal) &
+                                             / SQRT( eigval(nauxil_neglect + jglobal) )
     end do
-    call clean_allocate('2-center integrals eigenvectors', eri_2center_eigvec, mlocal, nlocal)
-    eri_2center_eigvec(:, :) = eri_2center_inv(:, :)
-    call PDGEMM('N', 'T', auxil_basis%nbf, auxil_basis%nbf, auxil_basis%nbf, &
-                1.0_dp, eri_2center_tmp, 1, 1, desc_2center, eri_2center_eigvec, 1, 1, desc_2center, &
-                0.0_dp, eri_2center_inv, 1, 1, desc_2center)
-    call clean_deallocate('2-center integrals eigenvectors', eri_2center_eigvec)
-#else
-    do jglobal=1, auxil_basis%nbf
-      if( eigval(jglobal) > eri3_filter_tolerance ) then
-        eri_2center_tmp(:, jglobal) = eri_2center_tmp(:, jglobal) / eigval(jglobal)
-      else
-        eri_2center_tmp(:, jglobal) = 0.0_dp
-      end if
-    end do
-    eri_2center_inv(:, :) = MATMUL( eri_2center_tmp(:, :), TRANSPOSE(eri_2center_inv(:, :)) )
-#endif
-    call clean_deallocate('2-center integrals tmp', eri_2center_tmp)
+    call clean_deallocate('2-center integrals eigenvectors (global)', eri_2center_eigvec)
 
     write(stdout, '(1x,a,es16.6)') 'Lowest eigenvalue: ', MINVAL(eigval(:))
     write(stdout, '(1x,a,i6)')     'Some have been eliminated due to too large overlap ', nauxil_neglect

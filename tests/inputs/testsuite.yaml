@@ -655,8 +655,8 @@ kr_cart_eri3_genuine.in:
     keywords: [DFT, ECP, RI]
     checks:
     -   SCF Total Energy:
-            reference: -462.9410571
-            tolerance: 1.0e-06
+            reference: -462.9410573471
+            tolerance: 1.0e-07
     -   gKS HOMO energy:
             reference: -9.358052
             tolerance: 0.0001
@@ -3518,6 +3518,16 @@ h_in_he_rt_lda_MB_PC2B_nucleus_restart.in:
     -   RT-TDDFT Total Energy:
             reference: -2.7195375026
             tolerance: 1.0e-05
+h_in_he_rt_hf_genuine.in:
+    description: RT-TDDFT HF H+ -> He collision with moving basis and genuine RI (complex exchange)
+    keywords: [HF, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.9187964964
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -2.7253121438
+            tolerance: 1.0e-06
 h_in_he_rt_lda_MB_PC2B_ions.in:
     description: RT-TDDFT PC="MB_PC2B" projectile with basis
     keywords: [DFT, RT-TDDFT]
