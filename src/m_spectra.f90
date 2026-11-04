@@ -509,6 +509,13 @@ subroutine stopping_power(basis, c_matrix, chi, xpy_matrix, eigenvalue)
 
   call timer_stopping%start()
 
+  ! The stopping power is calculated for velocities proportional to vel_projectile
+  if( NORM2(vel_projectile(:)) < 1.0e-6_dp ) then
+    call issue_warning('stopping power: vel_projectile is zero. Skip the calculation')
+    call timer_stopping%stop()
+    return
+  end if
+
   nqradial = stopping_nq
   dqradial = stopping_dq
   nq = nqradial
@@ -720,6 +727,13 @@ subroutine stopping_power_3d(basis, c_matrix, chi, xpy_matrix, desc_x, eigenvalu
 
 
   call timer_stopping%start()
+
+  ! The stopping power is calculated for velocities proportional to vel_projectile
+  if( NORM2(vel_projectile(:)) < 1.0e-6_dp ) then
+    call issue_warning('stopping power: vel_projectile is zero. Skip the calculation')
+    call timer_stopping%stop()
+    return
+  end if
 
   write(stdout, '(/,a)') ' Calculate the stopping power for a 3d system'
   gt = get_gaussian_type_tag(basis%gaussian_type)

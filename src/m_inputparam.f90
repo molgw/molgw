@@ -1067,10 +1067,6 @@ subroutine read_inputfile_namelist()
   if( eri3_genuine_ .AND. calc_type%need_exchange_lr ) then
     call die('eri3_genuine does not work with long-range exact-exchange')
   end if
-  if( eri3_genuine_ .AND. calc_type%need_exchange ) then
-    !call die('eri3_genuine does not work with exact-exchange')
-    call issue_warning('eri3_genuine with exact-exchange is EXPERIMENTAL')
-  end if
   if( excit_type%form == EXCIT_PROJECTILE_W_BASIS .AND. .NOT.(eri3_genuine_) ) then
     call die('eri3_genuine is required for moving basis (=excit_name=ion)')
   end if

@@ -783,6 +783,9 @@ subroutine stationary_c_matrix(basis,               &
   complex(dp), allocatable       :: p_orth(:, :), mp_orth(:, :)
   real(dp), allocatable          :: a_matrix(:, :), alpha_diis(:)
   real(dp)                      :: rms
+  type(energy_contributions)    :: en_scf
+  real(dp), allocatable          :: h_ecp_static(:, :)
+  complex(dp), allocatable       :: h_ecp_etf(:, :)
   !====
 
   nstate = SIZE(occupation(:, :), DIM=1)
@@ -790,6 +793,20 @@ subroutine stationary_c_matrix(basis,               &
 
   call setup_density_matrix_cmplx(c_matrix_cmplx, occupation, p_matrix_cmplx)
   allocate( p_matrix_cmplx_hist, SOURCE = p_matrix_cmplx(:, :, :) )
+
+  ! Energies of the SCF state at t0, used as a reference for the boost diagnostic
+  en_scf = en_tddft
+  ! The reference is the static atom: remove the ETF contribution of the projectile ECP evaluated on the SCF density
+  if( include_etf_in_ecp_ .AND. nelement_ecp > 0 ) then
+    allocate(h_ecp_static(basis%nbf, basis%nbf), h_ecp_etf(basis%nbf, basis%nbf))
+    h_ecp_static(:, :) = 0.0_dp
+    h_ecp_etf(:, :)    = (0.0_dp, 0.0_dp)
+    call setup_nucleus_ecp(basis, h_ecp_static, [ncenter_nuclei])
+    call setup_nucleus_ecp_etf(basis, h_ecp_etf, [ncenter_nuclei])
+    en_scf%excit = en_scf%excit - REAL( SUM( h_ecp_etf(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp) &
+                                + SUM( h_ecp_static(:, :) * REAL(SUM(p_matrix_cmplx(:, :, :), DIM=3), dp) )
+    deallocate(h_ecp_static, h_ecp_etf)
+  end if
 
   allocate( m_matrix_small(nstate, nstate, nspin) )
   allocate( m_eigenvec_small(nstate, nstate, nspin) )
@@ -851,6 +868,7 @@ subroutine stationary_c_matrix(basis,               &
       write(stdout, '(1x,a,es14.6)') 'Changes in density matrix: ', rms
       if( rms < tolscf_tddft ) then
         write(stdout, '(1x,a,/)') "=== CONVERGENCE REACHED ==="
+        call stationary_boost_diagnostic(s_matrix, en_scf, en_tddft, p_matrix_cmplx)
         exit
       else
         if( icycle == ncycle_max ) call die("stationary_c_matrix: === TDDFT CONVERGENCE NOT REACHED ===")
@@ -904,6 +922,76 @@ subroutine stationary_c_matrix(basis,               &
   deallocate(m_matrix_small, m_eigenvec_small, m_hist, res_hist, p_orth, mp_orth)
 
 end subroutine stationary_c_matrix
+
+
+!=========================================================================
+! Compare the energy gained by the stationary state with respect to the SCF state
+! with the kinetic energy N_P v**2 / 2 of the electrons traveling with the projectile.
+! Without electron translation factor in the moving basis, only part of it can be recovered.
+! Meaningful only when the projectile starts far from the target.
+!
+subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx)
+  real(dp), intent(in)                   :: s_matrix(:, :)
+  type(energy_contributions), intent(in) :: en_scf, en_stat
+  complex(dp), intent(in)                :: p_matrix_cmplx(:, :, :)
+  !=====
+  real(dp)                 :: etot_scf, etot_stat, ekin_boost, ratio, vv, nelect_p
+  integer                  :: nbf_t
+  real(dp), allocatable    :: s_sqrt(:, :)
+  complex(dp), allocatable :: ps_sqrt(:, :)
+  character(len=200)       :: msg
+  !=====
+
+  vv = NORM2(vel_nuclei(:, ncenter_nuclei))
+
+  ! Lowdin population of the projectile basis functions: sum_{mu in P} ( S^1/2 P S^1/2 )_{mu mu}
+  nbf_t = basis_t%nbf
+  allocate(s_sqrt, MOLD=s_matrix)
+  call setup_sqrt_overlap(s_matrix, s_sqrt)
+  allocate(ps_sqrt(SIZE(p_matrix_cmplx, DIM=1), SIZE(p_matrix_cmplx, DIM=1) - nbf_t))
+  ps_sqrt(:, :) = MATMUL( SUM(p_matrix_cmplx(:, :, :), DIM=3), s_sqrt(:, nbf_t+1:) )
+  nelect_p = REAL( SUM( s_sqrt(:, nbf_t+1:) * ps_sqrt(:, :) ), dp)
+  deallocate(ps_sqrt, s_sqrt)
+
+  etot_scf  = en_scf%nucleus + en_scf%kinetic + en_scf%nuc_nuc + en_scf%hartree &
+             + en_scf%exx_hyb + en_scf%xc + en_scf%excit
+  etot_stat = en_stat%nucleus + en_stat%kinetic + en_stat%nuc_nuc + en_stat%hartree &
+             + en_stat%exx_hyb + en_stat%xc + en_stat%excit
+  ekin_boost = 0.5_dp * nelect_p * vv**2
+
+  write(stdout, '(1x,a)') '=== Stationary state of the moving projectile ==='
+  write(stdout, '(1x,a,f16.6)') 'Projectile velocity (a.u.):                      ', vv
+  write(stdout, '(1x,a,f16.6)') 'Electrons on the projectile (Lowdin):            ', nelect_p
+  write(stdout, '(1x,a,f16.6)') 'Energy change with respect to the SCF state (Ha):', etot_stat - etot_scf
+  write(stdout, '(1x,a,f16.6)') 'Kinetic energy of the traveling electrons (Ha):  ', ekin_boost
+  write(stdout, '(1x,a,f16.6)') 'XC energy change with respect to the SCF state:  ', en_stat%xc - en_scf%xc
+
+  ! No diagnostic for a bare projectile or a negligible boost
+  if( nelect_p < 0.5_dp .OR. ekin_boost < 1.0e-3_dp ) then
+    write(stdout, '(1x,a,/)') 'No boost diagnostic: negligible number of traveling electrons or velocity'
+    return
+  end if
+  ! Without the ETF, a non-local ECP on the projectile breaks the Galilean invariance:
+  ! the exact energy change is not N_P v**2 / 2 any more
+  if( nelement_ecp > 0 .AND. .NOT. include_etf_in_ecp_ ) then
+    if( ANY( ABS( element_ecp(:) - zatom(ncenter_nuclei) ) < 1.0e-5_dp ) ) then
+      write(stdout, '(1x,a,/)') 'No boost diagnostic for a projectile with ECP: requires include_etf_in_ecp=''yes'''
+      return
+    end if
+  end if
+
+  ratio = ( etot_stat - etot_scf ) / ekin_boost
+  write(stdout, '(1x,a,f16.6)') 'Ratio (1 for a complete basis):                  ', ratio
+  write(stdout, '(1x,a,/)') '(meaningful when the projectile starts far from the target)'
+
+  ! A ratio well above 1 rather signals that the target-projectile interaction dominates
+  if( ratio < 0.8_dp ) then
+    write(msg, '(a,i4,a)') 'stationary state: the basis recovers ', NINT(100.0_dp * ratio), &
+          '% of the kinetic energy of the electrons traveling with the projectile. Consider a boost-polarized basis'
+    call issue_warning(msg)
+  end if
+
+end subroutine stationary_boost_diagnostic
 
 
 !=========================================================================
