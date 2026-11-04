@@ -232,6 +232,32 @@ nh3_genuine_ri.in:
     -   gks energies/spin channel 1/6:
             reference: 0.022631
             tolerance: 0.0001
+nh3_genuine_ri_hf.in:
+    description: HF ammonia with genuine RI (exchange)
+    keywords: [HF]
+    checks:
+    -   SCF Total Energy:
+            reference: -56.1983088470
+            tolerance: 1.0e-07
+    -   Hartree Energy:
+            reference: 38.3437545730
+            tolerance: 1.0e-07
+    -   Exchange Energy:
+            reference: -7.5727093150
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -11.273827
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 3.564492
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -56.1983088470
+            tolerance: 1.0e-07
+    -   scf energy/exchange:
+            reference: -7.5727093150
+            tolerance: 1.0e-07
 na2_lda.in:
     description: LDA Na2 molecule without RI
     keywords: [DFT, noRI]
