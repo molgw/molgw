@@ -614,6 +614,16 @@ ne_psp8.in:
     -   gKS HOMO energy:
             reference: -13.532263
             tolerance: 0.0001
+kr_cart_eri3_genuine.in:
+    description: Kr atom with ECP, cartesian gaussians and genuine 3-center RI (nearly singular 2-center Coulomb matrix)
+    keywords: [DFT, ECP, RI]
+    checks:
+    -   SCF Total Energy:
+            reference: -462.9410571
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -9.358052
+            tolerance: 0.0001
 ne2_psp8.in:
     description: LDA Ne2 far apart with numerical pseudo in ONCVPSP psp8 format (non-local part summed over atoms)
     keywords: [DFT, ECP]

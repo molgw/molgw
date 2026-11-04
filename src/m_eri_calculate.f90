@@ -993,7 +993,10 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
   logical                      :: is_longrange
   integer                      :: ishell, kshell
   real(dp), allocatable         :: eri_2center_tmp(:, :)
+  real(dp), allocatable         :: eri_2center_eigvec(:, :)
+  real(dp)                     :: eigval(auxil_basis%nbf)
   integer                      :: mlocal, nlocal
+  integer                      :: jglobal, nauxil_neglect
   !=====
 
   if( TIMING_current_stage == TIMING_POSTSCF ) then
@@ -1049,29 +1052,50 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     end if
 
     !
-    ! Invert the 2-center integral matrix
+    ! Pseudo-inverse of the 2-center integral matrix: sum_{lambda > tol} v v**T / lambda
+    ! Nearly linearly dependent auxiliary functions (e.g. cartesian shells) are filtered as in the non-genuine case
     !
+    ! eri_2center_inv contains the eigenvectors V
+    ! (the diagonalization only considers the lower triangle)
 #if defined(HAVE_SCALAPACK)
-
-    ! I found a SCALAPACK equivalent to DSYTRF for real symmetric matrix: PDPOTRF/PDPOTRI
-    ! but it requires that the matrix is positive definite (Cholevski decomposition)
-    ! Coulomb 2-center integrals are positive definite in theory
-    ! This is just to say to be careful
-    ! call invert_chol_sca(desc_2center,eri_2center_inv)
-    ! call symmetrize_matrix_sca('L',nauxil_global,desc_2center,eri_2center_inv,desc_2center,eri_2center)
-
-    ! but in practice, some numerical noise occurs and the Cholevski decomposition fails
-    ! Use the slower but safer:
-    call symmetrize_matrix_sca('L', nauxil_global, desc_2center, eri_2center, desc_2center, eri_2center_inv)
-    call invert_sca(desc_2center, eri_2center, eri_2center_inv)
-
-
+    call diagonalize_sca(' ', eri_2center_inv, desc_2center, eigval)
 #else
-
-    call invert_symmetric(eri_2center_inv)
-    call matrix_lower_to_full_dp(eri_2center_inv)
-
+    call diagonalize_scalapack(' ', scalapack_block_min, eri_2center_inv, eigval)
 #endif
+    nauxil_neglect = COUNT( eigval(:) <= eri3_filter_tolerance )
+
+    ! eri_2center_tmp = V / lambda (filtered columns are zeroed)
+    call clean_allocate('2-center integrals tmp', eri_2center_tmp, mlocal, nlocal)
+    eri_2center_tmp(:, :) = eri_2center_inv(:, :)
+#if defined(HAVE_SCALAPACK)
+    do jglobal=1, auxil_basis%nbf
+      if( eigval(jglobal) > eri3_filter_tolerance ) then
+        call PDSCAL(auxil_basis%nbf, 1.0_dp / eigval(jglobal), eri_2center_tmp, 1, jglobal, desc_2center, 1)
+      else
+        call PDSCAL(auxil_basis%nbf, 0.0_dp, eri_2center_tmp, 1, jglobal, desc_2center, 1)
+      end if
+    end do
+    call clean_allocate('2-center integrals eigenvectors', eri_2center_eigvec, mlocal, nlocal)
+    eri_2center_eigvec(:, :) = eri_2center_inv(:, :)
+    call PDGEMM('N', 'T', auxil_basis%nbf, auxil_basis%nbf, auxil_basis%nbf, &
+                1.0_dp, eri_2center_tmp, 1, 1, desc_2center, eri_2center_eigvec, 1, 1, desc_2center, &
+                0.0_dp, eri_2center_inv, 1, 1, desc_2center)
+    call clean_deallocate('2-center integrals eigenvectors', eri_2center_eigvec)
+#else
+    do jglobal=1, auxil_basis%nbf
+      if( eigval(jglobal) > eri3_filter_tolerance ) then
+        eri_2center_tmp(:, jglobal) = eri_2center_tmp(:, jglobal) / eigval(jglobal)
+      else
+        eri_2center_tmp(:, jglobal) = 0.0_dp
+      end if
+    end do
+    eri_2center_inv(:, :) = MATMUL( eri_2center_tmp(:, :), TRANSPOSE(eri_2center_inv(:, :)) )
+#endif
+    call clean_deallocate('2-center integrals tmp', eri_2center_tmp)
+
+    write(stdout, '(1x,a,es16.6)') 'Lowest eigenvalue: ', MINVAL(eigval(:))
+    write(stdout, '(1x,a,i6)')     'Some have been eliminated due to too large overlap ', nauxil_neglect
+    write(stdout, '(1x,a,es16.6)') 'because their eigenvalue was lower than:', eri3_filter_tolerance
 
   end if
 
