@@ -3513,7 +3513,7 @@ he_in_h_ghost_rt_lda_MB_PC2B.in:
             reference: -2.8356240593
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -1.6095526306
+            reference: -1.6095643444
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 1.99959
@@ -3527,7 +3527,7 @@ benzene_he_rt-tddft.in:
             reference: -232.8924888075
             tolerance: 5.0e-05
     -   RT-TDDFT Total Energy:
-            reference: -230.4199238294
+            reference: -230.4174264212
             tolerance: 5.0e-05
     -   Number of electrons:
             reference: 42.0025941
@@ -3975,7 +3975,7 @@ Kr_He_ecp.in:
             reference: -464.9493999226
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -456.8233701487
+            reference: -456.8233629759
             tolerance: 1.0e-07
 Kr_Kr_ecp.in:
     description: Kr->He colision using a pseudo potential on both projectile and target
@@ -3985,7 +3985,7 @@ Kr_Kr_ecp.in:
             reference: -923.8534828159
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -893.692402361
+            reference: -894.0258614512
             tolerance: 1.0e-06
 Kr_He_ecp_etf.in:
     description: Kr->He collision with the electron translation factor in the projectile pseudo potential
@@ -3995,7 +3995,7 @@ Kr_He_ecp_etf.in:
             reference: -464.9493999253
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -449.8690759443
+            reference: -449.8688822761
             tolerance: 1.0e-06
 Kr_He_ecp_etf_negv.in:
     description: Mirror image of Kr_He_ecp_etf.in with a negative projectile velocity (must give the same energies)
@@ -4005,7 +4005,7 @@ Kr_He_ecp_etf_negv.in:
             reference: -464.9493999253
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -449.8690759443
+            reference: -449.8688822755
             tolerance: 1.0e-06
 h2_gth.in:
     description: H2 molecule with analytical pseudo in GTH formalism

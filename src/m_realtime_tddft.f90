@@ -773,13 +773,15 @@ subroutine stationary_c_matrix(basis,               &
   complex(dp), intent(inout)       :: h_small_cmplx(:, :, :)
   type(energy_contributions), intent(inout) :: en_tddft
   !====
-  integer, parameter             :: nhist=4
-  integer                       :: ihist, icycle, ncycle_max = 50
+  integer, parameter            :: nhist_diis = 6
+  integer                       :: ihist, nhist_current, icycle, ncycle_max = 50
   integer                       :: ispin, istate, nstate
   complex(dp), allocatable       :: p_matrix_cmplx(:, :, :)
   complex(dp), allocatable       :: m_matrix_small(:, :, :) ! M' = X**H * ( H - i*D ) * X
-  complex(dp), allocatable       :: m_eigenvec_small(:, :, :), m_eigenvector(:, :, :)
-  complex(dp), allocatable       :: m_tmp(:, :, :)
+  complex(dp), allocatable       :: m_eigenvec_small(:, :, :)
+  complex(dp), allocatable       :: m_hist(:, :, :, :), res_hist(:, :, :, :)
+  complex(dp), allocatable       :: p_orth(:, :), mp_orth(:, :)
+  real(dp), allocatable          :: a_matrix(:, :), alpha_diis(:)
   real(dp)                      :: rms
   !====
 
@@ -788,10 +790,15 @@ subroutine stationary_c_matrix(basis,               &
 
   call setup_density_matrix_cmplx(c_matrix_cmplx, occupation, p_matrix_cmplx)
   allocate( p_matrix_cmplx_hist, SOURCE = p_matrix_cmplx(:, :, :) )
-  allocate( h_hist_cmplx(basis%nbf, basis%nbf, nspin, nhist) )
-  do ihist=1, nhist
-    h_hist_cmplx(:, :, :, ihist) = h_cmplx(:, :, :)
-  end do
+
+  allocate( m_matrix_small(nstate, nstate, nspin) )
+  allocate( m_eigenvec_small(nstate, nstate, nspin) )
+  allocate( m_hist(nstate, nstate, nspin, nhist_diis) )
+  allocate( res_hist(nstate, nstate, nspin, nhist_diis) )
+  allocate( p_orth(nstate, nstate), mp_orth(nstate, nstate) )
+  nhist_current = 0
+
+  call setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_matrix_small)
 
   ! Self-consistency loop for C(t0)
   ! M = H - iD + mv**2*S is Hermitian at t0 if the projectile and the target do not overlap
@@ -801,30 +808,16 @@ subroutine stationary_c_matrix(basis,               &
     write(stdout, *) '=============== Stationary state iteration', icycle, '==============='
     write(stdout, '(/,1x,a)')
 
-    allocate( m_matrix_small, MOLD = h_small_cmplx )
-    allocate( m_eigenvec_small, MOLD = h_small_cmplx )
-    allocate( m_eigenvector(basis%nbf, nstate, nspin), m_eigenval(nstate, nspin) )
-    allocate( m_tmp(basis%nbf, basis%nbf, nspin))
+    allocate( m_eigenval(nstate, nspin) )
 
     do ispin=1, nspin
-      ! in ortho basis : M' = X**H * ( H-iD+(mv**2+ deltaE)*S ) * X
-      m_tmp(:, :, ispin)  = h_cmplx(:, :, ispin) - im * d_matrix(:, :)
-      !FBFB Why (1/2) m v**2 ?
-      m_tmp(basis_t%nbf + 1:, basis_t%nbf + 1:, ispin)  = m_tmp(basis_t%nbf + 1:, basis_t%nbf + 1:, ispin) &
-            + (0.5*SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * s_matrix(basis_t%nbf + 1:, basis_t%nbf + 1:)
-
-      m_eigenvector(:, :, ispin)  = MATMUL( m_tmp(:, :, ispin), x_matrix(:, :) )
-      m_matrix_small(:, :, ispin) = MATMUL( TRANSPOSE(x_matrix(:, :)), m_eigenvector(:, :, ispin) )
       ! diagonalize M'(t0) to get eigenstates C'(t0) for MB propagation
-
-      ! Diagonalization assumes Hermitianity of m_matrix_small
       call diagonalize( postscf_diago_flavor, m_matrix_small(:, :, ispin), &
                         m_eigenval(:, ispin), m_eigenvec_small(:, :, ispin) )
-      ! M = X * M'
-      m_eigenvector(:, :, ispin) = MATMUL( x_matrix(:, :) , m_eigenvec_small(:, :, ispin) )
+      ! C = X * C'
+      c_matrix_cmplx(:, 1:nocc, ispin) = MATMUL( x_matrix(:, :) , m_eigenvec_small(:, 1:nocc, ispin) )
     end do
 
-    c_matrix_cmplx(:, 1:nocc, :) = m_eigenvector(:, 1:nocc, :)
     c_matrix_orth_cmplx(:, 1:nocc, :) = m_eigenvec_small(:, 1:nocc, :)
     if( nspin > 1 ) then
       write(stdout, '(a30,3(2x,a10))') 'Propagator eigenvalues (eV)', ' ', 'occupation'
@@ -835,8 +828,6 @@ subroutine stationary_c_matrix(basis,               &
     do istate=1, MIN(nocc+5, nstate)
       write(stdout, '(4x,4(2x,f12.6))') m_eigenval(istate, :)*Ha_eV, occupation(istate, :)
     end do
-    deallocate(m_matrix_small)
-    deallocate(m_eigenvec_small, m_eigenvector, m_tmp)
     deallocate(m_eigenval)
 
     call setup_hamiltonian_cmplx(basis,                    &
@@ -856,7 +847,7 @@ subroutine stationary_c_matrix(basis,               &
     en_tddft%id = REAL( SUM( im*d_matrix(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp)
 
     if( icycle > 1 ) then
-      rms = SQRT( SUM(( p_matrix_cmplx(:, :, :) - p_matrix_cmplx_hist(:, :, :) )**2) ) * SQRT( REAL(nspin, dp) )
+      rms = SQRT( SUM( ABS( p_matrix_cmplx(:, :, :) - p_matrix_cmplx_hist(:, :, :) )**2 ) ) * SQRT( REAL(nspin, dp) )
       write(stdout, '(1x,a,es14.6)') 'Changes in density matrix: ', rms
       if( rms < tolscf_tddft ) then
         write(stdout, '(1x,a,/)') "=== CONVERGENCE REACHED ==="
@@ -865,22 +856,93 @@ subroutine stationary_c_matrix(basis,               &
         if( icycle == ncycle_max ) call die("stationary_c_matrix: === TDDFT CONVERGENCE NOT REACHED ===")
       end if
     end if
+    p_matrix_cmplx_hist(:, :, :) = p_matrix_cmplx(:, :, :)
 
     !
-    ! History mixing to damp the charge oscillations (poor man solution)
+    ! Pulay DIIS on M' with the commutator residual R = M' P' - P' M' (orthonormal basis)
     !
-    p_matrix_cmplx_hist(:, :, :) = p_matrix_cmplx(:, :, :)
-    do ihist=nhist, 2, -1
-      h_hist_cmplx(:, :, :, ihist) = h_hist_cmplx(:, :, :, ihist-1)
+    do ihist=nhist_diis, 2, -1
+      m_hist(:, :, :, ihist)   = m_hist(:, :, :, ihist-1)
+      res_hist(:, :, :, ihist) = res_hist(:, :, :, ihist-1)
     end do
-    h_hist_cmplx(:, :, :, 1) = h_cmplx(:, :, :)
-    ! Simple mixing of H over the last nhist iterations
-    h_cmplx = SUM( h_hist_cmplx(:, :, :, :) , DIM=4) / REAL(nhist, dp)
+    nhist_current = MIN(nhist_current + 1, nhist_diis)
+
+    call setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_hist(:, :, :, 1))
+    do ispin=1, nspin
+      p_orth(:, :) = MATMUL( c_matrix_orth_cmplx(:, 1:nocc, ispin) * SPREAD(occupation(1:nocc, ispin), 1, nstate), &
+                             CONJG(TRANSPOSE(c_matrix_orth_cmplx(:, 1:nocc, ispin))) )
+      mp_orth(:, :) = MATMUL( m_hist(:, :, ispin, 1), p_orth(:, :) )
+      ! M' and P' are hermitian: P' M' = ( M' P' )**H
+      res_hist(:, :, ispin, 1) = mp_orth(:, :) - CONJG(TRANSPOSE(mp_orth(:, :)))
+    end do
+
+    allocate(a_matrix(nhist_current+1, nhist_current+1), alpha_diis(nhist_current))
+    do ihist=1, nhist_current
+      a_matrix(ihist, 1:nhist_current) = [( REAL( SUM( CONJG(res_hist(:, :, :, ihist)) * res_hist(:, :, :, istate) ), dp ), &
+                                            istate=1, nhist_current )]
+    end do
+    write(stdout, '(1x,a,30(2x,es12.5))') 'DIIS residuals:', &
+                                          ( SQRT(a_matrix(ihist, ihist)), ihist=1, nhist_current )
+    ! Scale to reduce the conditioning issues when the residuals get small
+    a_matrix(1:nhist_current, 1:nhist_current) = a_matrix(1:nhist_current, 1:nhist_current) &
+                                                 / MAXVAL( [( a_matrix(ihist, ihist), ihist=1, nhist_current )] )
+    a_matrix(1:nhist_current, nhist_current+1) = -1.0_dp
+    a_matrix(nhist_current+1, 1:nhist_current) = -1.0_dp
+    a_matrix(nhist_current+1, nhist_current+1) =  0.0_dp
+    call invert(a_matrix)
+    alpha_diis(:) = -a_matrix(1:nhist_current, nhist_current+1)
+    write(stdout, '(1x,a,30(2x,f12.6))') 'Alpha DIIS:    ', alpha_diis(:)
+
+    m_matrix_small(:, :, :) = (0.0_dp, 0.0_dp)
+    do ihist=1, nhist_current
+      m_matrix_small(:, :, :) = m_matrix_small(:, :, :) + alpha_diis(ihist) * m_hist(:, :, :, ihist)
+    end do
+    deallocate(a_matrix, alpha_diis)
 
   end do
-  deallocate(p_matrix_cmplx, p_matrix_cmplx_hist, h_hist_cmplx)
+  deallocate(p_matrix_cmplx, p_matrix_cmplx_hist)
+  deallocate(m_matrix_small, m_eigenvec_small, m_hist, res_hist, p_orth, mp_orth)
 
 end subroutine stationary_c_matrix
+
+
+!=========================================================================
+! M' = X**T * ( H - i*D + (1/2 m v**2 + deltaE) * S_PP ) * X
+! made hermitian from its lower triangle (as read by the hermitian eigensolver)
+!
+subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_matrix_small)
+  complex(dp), intent(in)  :: h_cmplx(:, :, :)
+  real(dp), intent(in)     :: d_matrix(:, :)
+  real(dp), intent(in)     :: s_matrix(:, :)
+  real(dp), intent(in)     :: x_matrix(:, :)
+  complex(dp), intent(out) :: m_matrix_small(:, :, :)
+  !=====
+  integer                  :: ispin, nbf_t, istate, jstate
+  complex(dp), allocatable :: m_tmp(:, :)
+  !=====
+
+  nbf_t = basis_t%nbf
+  allocate(m_tmp, MOLD=h_cmplx(:, :, 1))
+
+  do ispin=1, SIZE(h_cmplx, DIM=3)
+    m_tmp(:, :)  = h_cmplx(:, :, ispin) - im * d_matrix(:, :)
+    !FBFB Why (1/2) m v**2 ?
+    m_tmp(nbf_t+1:, nbf_t+1:)  = m_tmp(nbf_t+1:, nbf_t+1:) &
+          + (0.5*SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * s_matrix(nbf_t+1:, nbf_t+1:)
+
+    m_matrix_small(:, :, ispin) = MATMUL( TRANSPOSE(x_matrix(:, :)), MATMUL( m_tmp(:, :), x_matrix(:, :) ) )
+
+    do jstate=1, SIZE(m_matrix_small, DIM=2)
+      m_matrix_small(jstate, jstate, ispin) = REAL(m_matrix_small(jstate, jstate, ispin), dp)
+      do istate=jstate+1, SIZE(m_matrix_small, DIM=1)
+        m_matrix_small(jstate, istate, ispin) = CONJG(m_matrix_small(istate, jstate, ispin))
+      end do
+    end do
+  end do
+
+  deallocate(m_tmp)
+
+end subroutine setup_stationary_operator
 
 
 !=========================================================================
