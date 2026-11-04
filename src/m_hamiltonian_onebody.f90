@@ -2223,12 +2223,13 @@ subroutine setup_nucleus_ecp_etf(basis, hamiltonian_cmplx, atom_list)
 
 end subroutine setup_nucleus_ecp_etf
 
-
 !=========================================================================
 ! Calculate ( \alpha | V_ecp - Z/r | \beta ) with a real space quadrature
 ! and add it to a complex matrix.
 ! When etf is true, the non-local projectors of atom icenter are multiplied by exp(i v.(r-R))
 ! with v = vel_nuclei(:, icenter)
+!
+! The quadrature is performed by blocks of angular points with BLAS level 3
 !
 subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_list, etf)
   type(basis_set), intent(in)   :: basis
@@ -2236,36 +2237,40 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
   integer, intent(in), optional :: atom_list(:)
   logical, intent(in), optional :: etf
   !=====
-  integer              :: ibf, jbf
+  integer              :: ibf, jbf, nbf
   integer              :: icenter
   integer              :: iecp
-  integer              :: iproj, nproj
+  integer              :: iproj, nproj, iproj0, nm
   integer              :: mm
-  real(dp)             :: rr(3)
-  real(dp)             :: basis_function_r(basis%nbf)
-  complex(dp)          :: basis_function_phase(basis%nbf)
-  complex(dp)          :: phase
-  logical              :: etf_
+  logical              :: etf_, positive_weights
   integer              :: iradial
   integer              :: i1, n1
-  real(dp)             :: xtmp, phi, cos_theta
+  real(dp)             :: xtmp, phi, cos_theta, theta_phase
+  real(dp)             :: weight_local
   real(dp)             :: wxa(nradial_ecp), xa(nradial_ecp)
   real(dp)             :: w1(nangular_ecp), x1(nangular_ecp), y1(nangular_ecp), z1(nangular_ecp)
+  real(dp)             :: rr(3, nangular_ecp)
+  real(dp), allocatable :: bf_r(:, :), bf_re(:, :), bf_im(:, :)
+  real(dp), allocatable :: ylm_w(:, :)
+  real(dp), allocatable :: proj_re(:, :), proj_im(:, :)
   complex(dp), allocatable :: int_fixed_r(:, :)
   real(dp), external    :: real_spherical_harmonics
   integer              :: necp, ie
   logical              :: element_has_ecp
   real(dp), allocatable :: vr(:), ur(:)
   complex(dp), allocatable :: kb(:, :)
-  complex(dp), allocatable :: hamiltonian_ecp(:, :)
+  real(dp), allocatable    :: hamiltonian_loc(:, :)
+  complex(dp), allocatable :: hamiltonian_nl(:, :)
   complex(dp), allocatable :: hamiltonian_kb(:, :)
   !=====
 
   etf_ = .FALSE.
   if( PRESENT(etf) ) etf_ = etf
+  nbf = basis%nbf
 
-  allocate(hamiltonian_ecp(basis%nbf, basis%nbf))
-  hamiltonian_ecp(:, :) = (0.0_dp, 0.0_dp)
+  allocate(hamiltonian_loc(nbf, nbf), hamiltonian_nl(nbf, nbf))
+  hamiltonian_loc(:, :) = 0.0_dp
+  hamiltonian_nl(:, :)  = (0.0_dp, 0.0_dp)
 
   write(stdout, *) 'setup_nucleus_ecp_quadrature'
 
@@ -2305,13 +2310,15 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
   if( PRESENT(atom_list) ) then
     write(stdout, '(1x,a,i5,a)') 'Only calculate the contribution from ', SIZE(atom_list), ' nucleus/nuclei'
   end if
+  positive_weights = ALL( w1(:) >= 0.0_dp )
 
   if( ANY(ecp(:)%ecp_format==ECP_PSP6) .OR. ANY(ecp(:)%ecp_format==ECP_PSP8) ) then
-    if( .NOT. allocated(hamiltonian_kb) ) then
-      allocate(hamiltonian_kb(basis%nbf, basis%nbf))
-      hamiltonian_kb(:, :) = (0.0_dp, 0.0_dp)
-    end if
+    allocate(hamiltonian_kb(nbf, nbf))
+    hamiltonian_kb(:, :) = (0.0_dp, 0.0_dp)
   end if
+
+  allocate(bf_r(nbf, nangular_ecp), bf_re(nbf, nangular_ecp))
+  if( etf_ ) allocate(bf_im(nbf, nangular_ecp))
 
   do icenter=1, ncenter_nuclei
     ! Skip the contribution if icenter is not contained in the list
@@ -2358,15 +2365,31 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
     select case(ecp(ie)%ecp_format)
     case(ECP_PSP6)
       allocate(vr(necp), ur(necp))
-      allocate(kb(basis%nbf, nproj))
+      allocate(kb(nbf, nproj))
       kb(:, :) = (0.0_dp, 0.0_dp)
     case(ECP_PSP8)
       allocate(vr(necp))
-      allocate(kb(basis%nbf, nproj))
+      allocate(kb(nbf, nproj))
       kb(:, :) = (0.0_dp, 0.0_dp)
     case(ECP_NWCHEM)
-      allocate(int_fixed_r(basis%nbf, nproj))
+      allocate(int_fixed_r(nbf, nproj))
     end select
+
+    ! Angular part of the projectors with the angular weights: Y_lm(Omega_i) * w_i * 4 pi
+    allocate(ylm_w(nangular_ecp, nproj))
+    allocate(proj_re(nbf, nproj), proj_im(nbf, nproj))
+    do i1=1, nangular_ecp
+      cos_theta = z1(i1)
+      phi       = ATAN2(y1(i1), x1(i1))
+      iproj = 0
+      do iecp=1, necp
+        if( ecp(ie)%lk(iecp) == -1 ) cycle
+        do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
+          iproj = iproj + 1
+          ylm_w(i1, iproj) = real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) * w1(i1) * 4.0_dp * pi
+        end do
+      end do
+    end do
 
 
     do iradial=1, nradial_ecp
@@ -2389,104 +2412,84 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
         end do
       end select
 
-      if( ALLOCATED(int_fixed_r) ) int_fixed_r(:, :) = (0.0_dp, 0.0_dp)
+      ! Basis functions on the whole angular shell
       do i1=1, nangular_ecp
-        rr(1) = xa(iradial) * x1(i1) + xatom(1, icenter)
-        rr(2) = xa(iradial) * y1(i1) + xatom(2, icenter)
-        rr(3) = xa(iradial) * z1(i1) + xatom(3, icenter)
-        call calculate_basis_functions_r(basis, rr, basis_function_r)
+        rr(1, i1) = xa(iradial) * x1(i1) + xatom(1, icenter)
+        rr(2, i1) = xa(iradial) * y1(i1) + xatom(2, icenter)
+        rr(3, i1) = xa(iradial) * z1(i1) + xatom(3, icenter)
+      end do
+      call calculate_basis_functions_r_batch(basis, rr, bf_r)
 
-        ! projectors | p > are replaced by exp(i v.(r-R)) | p >
-        if( etf_ ) then
-          phase = EXP( -im * DOT_PRODUCT(vel_nuclei(:, icenter), rr(:) - xatom(:, icenter)) )
+      !
+      ! Local potential: all the local components share the same angular shell
+      !
+      weight_local = 0.0_dp
+      do iecp=1, necp
+        if( ecp(ie)%lk(iecp) /= -1 ) cycle
+        select case(ecp(ie)%ecp_format)
+        case(ECP_NWCHEM)
+          weight_local = weight_local + 4.0_dp * pi * wxa(iradial) * xa(iradial)**2 &
+                     * ecp(ie)%dk(iecp) * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2)
+        case(ECP_PSP6, ECP_PSP8)
+          weight_local = weight_local + 4.0_dp * pi * wxa(iradial) * xa(iradial)**2 * vr(iecp)
+        end select
+      end do
+      if( ABS(weight_local) > 0.0_dp ) then
+        if( positive_weights ) then
+          do i1=1, nangular_ecp
+            bf_re(:, i1) = bf_r(:, i1) * SQRT(w1(i1))
+          end do
+          call DSYRK('L', 'N', nbf, nangular_ecp, weight_local, bf_re, nbf, 1.0_dp, hamiltonian_loc, nbf)
         else
-          phase = (1.0_dp, 0.0_dp)
+          do i1=1, nangular_ecp
+            bf_re(:, i1) = bf_r(:, i1) * w1(i1)
+          end do
+          call DGEMM('N', 'T', nbf, nbf, nangular_ecp, weight_local, bf_re, nbf, bf_r, nbf, 1.0_dp, hamiltonian_loc, nbf)
         end if
-        basis_function_phase(:) = basis_function_r(:) * phase
-
-        cos_theta = z1(i1)
-        phi       = ATAN2(y1(i1), x1(i1))
-
-        iproj = 0
-        do iecp=1, necp
-
-          !
-          ! Treat the local potential:
-          !
-          if( ecp(ie)%lk(iecp) == -1 ) then
-            select case(ecp(ie)%ecp_format)
-            case(ECP_NWCHEM)
-              do jbf=1, basis%nbf
-                do ibf=1, basis%nbf
-                  hamiltonian_ecp(ibf, jbf) = hamiltonian_ecp(ibf, jbf)  &
-                      + basis_function_r(ibf) * basis_function_r(jbf) * w1(i1) * 4.0_dp * pi  &
-                         * wxa(iradial) * xa(iradial)**2  &
-                         * ecp(ie)%dk(iecp) * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2)
-                end do
-              end do
-            case(ECP_PSP6, ECP_PSP8)
-              do jbf=1, basis%nbf
-                do ibf=1, basis%nbf
-                  hamiltonian_ecp(ibf, jbf) = hamiltonian_ecp(ibf, jbf)  &
-                      + basis_function_r(ibf) * basis_function_r(jbf) * w1(i1) * 4.0_dp * pi  &
-                         * wxa(iradial) * xa(iradial)**2  &
-                         * vr(iecp)
-                end do
-              end do
-            end select
-
-          else
-            !
-            ! non local case
-            !
-            select case(ecp(ie)%ecp_format)
-            case(ECP_NWCHEM)
-              do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-                iproj = iproj + 1
-                int_fixed_r(:, iproj) = int_fixed_r(:, iproj) + basis_function_phase(:) &
-                                          * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                             * w1(i1) * 4.0_dp * pi
-              end do
-            case(ECP_PSP6)
-              do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-                iproj = iproj + 1
-                kb(:, iproj) = kb(:, iproj) + basis_function_phase(:) &
-                                  * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                     * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
-                                         * vr(iecp) * ur(iecp)
-              end do
-            case(ECP_PSP8)
-              do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-                iproj = iproj + 1
-                kb(:, iproj) = kb(:, iproj) + basis_function_phase(:) &
-                                  * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                     * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
-                                         * vr(iecp)
-              end do
-            end select
-          end if
-
-        end do ! iecp
-      end do ! (theta, phi) points
-
-      ! non-local ECP contribution
-      if( ecp(ie)%ecp_format == ECP_NWCHEM ) then
-        iproj = 0
-        do iecp=1, necp
-          if( ecp(ie)%lk(iecp) /= -1 ) then
-            do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-              iproj = iproj + 1
-              do jbf=1, basis%nbf
-                do ibf=1, basis%nbf
-                  hamiltonian_ecp(ibf, jbf) = hamiltonian_ecp(ibf, jbf)  &
-                      + CONJG(int_fixed_r(ibf, iproj)) * int_fixed_r(jbf, iproj) * wxa(iradial) * xa(iradial)**2  &
-                         * ecp(ie)%dk(iecp) * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2)
-                end do
-              end do
-            end do
-          end if
-        end do
       end if
+
+      if( nproj == 0 ) cycle
+
+      !
+      ! Non-local projections < phi | exp(i v.(r-R)) p >  for all the projectors at once
+      !
+      if( etf_ ) then
+        ! projectors | p > are replaced by exp(i v.(r-R)) | p >
+        do i1=1, nangular_ecp
+          theta_phase = DOT_PRODUCT(vel_nuclei(:, icenter), rr(:, i1) - xatom(:, icenter))
+          bf_re(:, i1) =  bf_r(:, i1) * COS(theta_phase)
+          bf_im(:, i1) = -bf_r(:, i1) * SIN(theta_phase)
+        end do
+        call DGEMM('N', 'N', nbf, nproj, nangular_ecp, 1.0_dp, bf_re, nbf, ylm_w, nangular_ecp, 0.0_dp, proj_re, nbf)
+        call DGEMM('N', 'N', nbf, nproj, nangular_ecp, 1.0_dp, bf_im, nbf, ylm_w, nangular_ecp, 0.0_dp, proj_im, nbf)
+      else
+        call DGEMM('N', 'N', nbf, nproj, nangular_ecp, 1.0_dp, bf_r, nbf, ylm_w, nangular_ecp, 0.0_dp, proj_re, nbf)
+        proj_im(:, :) = 0.0_dp
+      end if
+
+      iproj0 = 0
+      do iecp=1, necp
+        if( ecp(ie)%lk(iecp) == -1 ) cycle
+        nm = number_basis_function_am('PURE', ecp(ie)%lk(iecp))
+        select case(ecp(ie)%ecp_format)
+        case(ECP_NWCHEM)
+          ! conjg(A) * A**T = conjg(A) * conjg(A)**H
+          int_fixed_r(:, iproj0+1:iproj0+nm) = CMPLX( proj_re(:, iproj0+1:iproj0+nm), -proj_im(:, iproj0+1:iproj0+nm), dp)
+          call ZHERK('L', 'N', nbf, nm, &
+                     wxa(iradial) * xa(iradial)**2 * ecp(ie)%dk(iecp) * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) &
+                       * xa(iradial)**(ecp(ie)%nk(iecp)-2), &
+                     int_fixed_r(:, iproj0+1:iproj0+nm), nbf, 1.0_dp, hamiltonian_nl, nbf)
+        case(ECP_PSP6)
+          kb(:, iproj0+1:iproj0+nm) = kb(:, iproj0+1:iproj0+nm) &
+                + CMPLX( proj_re(:, iproj0+1:iproj0+nm), proj_im(:, iproj0+1:iproj0+nm), dp) &
+                  * wxa(iradial) * xa(iradial) * vr(iecp) * ur(iecp)
+        case(ECP_PSP8)
+          kb(:, iproj0+1:iproj0+nm) = kb(:, iproj0+1:iproj0+nm) &
+                + CMPLX( proj_re(:, iproj0+1:iproj0+nm), proj_im(:, iproj0+1:iproj0+nm), dp) &
+                  * wxa(iradial) * xa(iradial) * vr(iecp)
+        end select
+        iproj0 = iproj0 + nm
+      end do
 
     end do  ! iradial
 
@@ -2495,20 +2498,15 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
     select case(ecp(ie)%ecp_format)
     case(ECP_PSP6, ECP_PSP8)
       call world%sum(kb)
-      iproj = 0
+      ! conjg(kb) * kb**T = conjg(kb) * conjg(kb)**H
+      kb(:, :) = CONJG(kb(:, :))
+      iproj0 = 0
       do iecp=1, necp
-        if( ecp(ie)%lk(iecp) /= -1 ) then
-          do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-            iproj = iproj + 1
-            ! One should use ZHERK below instead
-            do jbf=1, basis%nbf
-              do ibf=1, basis%nbf
-                hamiltonian_kb(ibf, jbf) =  hamiltonian_kb(ibf, jbf)  &
-                    + CONJG(kb(ibf, iproj)) * kb(jbf, iproj) * ecp(ie)%ekb(iecp)
-              end do
-            end do
-          end do
-        end if
+        if( ecp(ie)%lk(iecp) == -1 ) cycle
+        nm = number_basis_function_am('PURE', ecp(ie)%lk(iecp))
+        call ZHERK('L', 'N', nbf, nm, ecp(ie)%ekb(iecp), kb(:, iproj0+1:iproj0+nm), nbf, &
+                   1.0_dp, hamiltonian_kb, nbf)
+        iproj0 = iproj0 + nm
       end do
     end select
 
@@ -2517,22 +2515,28 @@ subroutine setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_cmplx, atom_lis
     if( ALLOCATED(int_fixed_r) ) deallocate(int_fixed_r)
     if( ALLOCATED(ur) ) deallocate(ur)
     if( ALLOCATED(vr) ) deallocate(vr)
+    deallocate(ylm_w, proj_re, proj_im)
 
   end do ! icenter
 
-  call world%sum(hamiltonian_ecp)
+  deallocate(bf_r, bf_re)
+  if( ALLOCATED(bf_im) ) deallocate(bf_im)
 
-  hamiltonian_ecp = 0.5_dp * (hamiltonian_ecp + CONJG(TRANSPOSE(hamiltonian_ecp)))
-  if (allocated(hamiltonian_kb)) then
-    hamiltonian_kb = 0.5_dp * (hamiltonian_kb + CONJG(TRANSPOSE(hamiltonian_kb)))
-  end if
+  call world%sum(hamiltonian_loc)
+  call world%sum(hamiltonian_nl)
 
-  hamiltonian_cmplx(:, :) = hamiltonian_cmplx(:, :) + hamiltonian_ecp(:, :)
-  deallocate(hamiltonian_ecp)
-  if( ALLOCATED(hamiltonian_kb) ) then
-    hamiltonian_cmplx(:, :) = hamiltonian_cmplx(:, :) + hamiltonian_kb(:, :)
-    deallocate(hamiltonian_kb)
-  end if
+  ! Only the lower triangles have been calculated
+  if( ALLOCATED(hamiltonian_kb) ) hamiltonian_nl(:, :) = hamiltonian_nl(:, :) + hamiltonian_kb(:, :)
+  do jbf=1, nbf
+    hamiltonian_cmplx(jbf, jbf) = hamiltonian_cmplx(jbf, jbf) + hamiltonian_loc(jbf, jbf) + REAL(hamiltonian_nl(jbf, jbf), dp)
+    do ibf=jbf+1, nbf
+      hamiltonian_cmplx(ibf, jbf) = hamiltonian_cmplx(ibf, jbf) + hamiltonian_loc(ibf, jbf) + hamiltonian_nl(ibf, jbf)
+      hamiltonian_cmplx(jbf, ibf) = hamiltonian_cmplx(jbf, ibf) + hamiltonian_loc(ibf, jbf) + CONJG(hamiltonian_nl(ibf, jbf))
+    end do
+  end do
+
+  deallocate(hamiltonian_loc, hamiltonian_nl)
+  if( ALLOCATED(hamiltonian_kb) ) deallocate(hamiltonian_kb)
 
 end subroutine setup_nucleus_ecp_quadrature_cmplx
 
@@ -3095,324 +3099,24 @@ subroutine recalc_nucleus_ecp_quadrature(basis, basis_t, basis_p, hamiltonian_nu
   type(basis_set), intent(in) :: basis, basis_t, basis_p
   real(dp), intent(inout)     :: hamiltonian_nucleus(basis%nbf, basis%nbf)
   !=====
-  integer              :: ibf, jbf
-  integer              :: icenter
-  integer              :: iecp
-  integer              :: iproj, nproj, iproj_TT
-  integer              :: mm
-  real(dp)             :: rr(3)
-  real(dp)             :: basis_function_r(basis%nbf)
-  integer              :: iradial
-  integer              :: i1, n1
-  real(dp)             :: xtmp, phi, cos_theta
-  real(dp)             :: wxa(nradial_ecp), xa(nradial_ecp)
-  real(dp)             :: w1(nangular_ecp), x1(nangular_ecp), y1(nangular_ecp), z1(nangular_ecp)
-  real(dp), allocatable :: int_fixed_r(:, :)
-  real(dp), external    :: real_spherical_harmonics
-  integer              :: necp, ie
-  logical              :: element_has_ecp
-  real(dp), allocatable :: vr(:), ur(:)
-  real(dp), allocatable :: kb(:, :)
-  real(dp)             :: hamiltonian_ecp(basis%nbf, basis%nbf)
-  real(dp), allocatable :: hamiltonian_kb(:, :)
+  integer                  :: iatom, nbf_t
+  integer                  :: target_list(natom)
+  complex(dp), allocatable :: hamiltonian_ecp(:, :)
   !=====
 
-  hamiltonian_ecp(:, :) = 0.0_dp
+  ! Only the target atoms carry an ECP here: the projectile ECP is calculated elsewhere
+  target_list(:) = [( iatom, iatom=1, natom )]
+  nbf_t = basis_t%nbf
 
-  n1 = nangular_ecp
-  select case(nangular_ecp)
-  case(6)
-    call ld0006(x1, y1, z1, w1, n1)
-  case(14)
-    call ld0014(x1, y1, z1, w1, n1)
-  case(26)
-    call ld0026(x1, y1, z1, w1, n1)
-  case(38)
-    call ld0038(x1, y1, z1, w1, n1)
-  case(50)
-    call ld0050(x1, y1, z1, w1, n1)
-  case(74)
-    call ld0074(x1, y1, z1, w1, n1)
-  case(86)
-    call ld0086(x1, y1, z1, w1, n1)
-  case(110)
-    call ld0110(x1, y1, z1, w1, n1)
-  case(146)
-    call ld0146(x1, y1, z1, w1, n1)
-  case(170)
-    call ld0170(x1, y1, z1, w1, n1)
-  case(230)
-    call ld0230(x1, y1, z1, w1, n1)
-  case(302)
-    call ld0302(x1, y1, z1, w1, n1)
-  case(434)
-    call ld0434(x1, y1, z1, w1, n1)
-  case default
-    write(stdout, *) 'grid points: ', nangular_ecp
-    call die('setup_nucleus_ecp_quadrature: Lebedev grid is not available')
-  end select
+  allocate(hamiltonian_ecp(basis%nbf, basis%nbf))
+  hamiltonian_ecp(:, :) = (0.0_dp, 0.0_dp)
+  call setup_nucleus_ecp_quadrature_cmplx(basis, hamiltonian_ecp, atom_list=target_list)
 
-  if( ANY(ecp(:)%ecp_format==ECP_PSP6) .OR. ANY(ecp(:)%ecp_format==ECP_PSP8) ) then
-    if( .NOT. allocated(hamiltonian_kb) ) then
-      allocate(hamiltonian_kb(basis%nbf, basis%nbf))
-      hamiltonian_kb(:, :) = 0.0_dp
-    end if
-  end if
+  ! Only the blocks that involve the moving basis functions have changed: <T|V|P>, <P|V|T> and <P|V|P>
+  hamiltonian_nucleus(1:nbf_t, nbf_t+1:)  = hamiltonian_nucleus(1:nbf_t, nbf_t+1:)  + REAL(hamiltonian_ecp(1:nbf_t, nbf_t+1:), dp)
+  hamiltonian_nucleus(nbf_t+1:, :)        = hamiltonian_nucleus(nbf_t+1:, :)        + REAL(hamiltonian_ecp(nbf_t+1:, :), dp)
 
-  do icenter=1, natom
-    element_has_ecp = .FALSE.
-    do ie=1, nelement_ecp
-      if( ABS( element_ecp(ie) - zatom(icenter) ) < 1.0e-5_dp ) then
-        element_has_ecp = .TRUE.
-        exit
-      end if
-    end do
-
-    if( .NOT. element_has_ecp ) cycle
-
-    necp = ecp(ie)%necp
-
-
-    select case(ecp(ie)%ecp_format)
-    case(ECP_PSP6, ECP_PSP8)
-      do iradial=1, nradial_ecp
-        xa(iradial)  = ecp(ie)%rad(iradial)
-        if(iradial == 1) then
-          wxa(iradial) = ecp(ie)%rad(iradial+1)-ecp(ie)%rad(iradial)
-        else
-          wxa(iradial) = 0.5_dp * ( ecp(ie)%rad(iradial+1)-ecp(ie)%rad(iradial-1) )
-        end if
-      end do
-    case default
-      do iradial=1, nradial_ecp
-        xtmp = ( iradial - 0.5_dp ) / REAL(nradial_ecp, dp)
-        xa(iradial)   = -5.0_dp * log( 1.0_dp - xtmp**3)
-        wxa(iradial)  = 3.0_dp * 5.0_dp * xtmp**2 / ( 1.0_dp - xtmp**3 ) / REAL(nradial_ecp, dp)
-      end do
-    end select
-
-    nproj = 0
-    do iecp=1, necp
-      if( ecp(ie)%lk(iecp) /= -1 ) then   ! -1 encodes a local component
-        nproj = nproj + number_basis_function_am('PURE', ecp(ie)%lk(iecp))
-      end if
-    end do
-    select case(ecp(ie)%ecp_format)
-    case(ECP_PSP6)
-      allocate(vr(necp), ur(necp))
-      allocate(kb(basis%nbf, nproj))
-      kb(:, :) = 0.0_dp
-    case(ECP_PSP8)
-      allocate(vr(necp))
-      allocate(kb(basis%nbf, nproj))
-      kb(:, :) = 0.0_dp
-    case(ECP_NWCHEM)
-      allocate(int_fixed_r(basis%nbf, nproj))
-    end select
-
-
-    do iradial=1, nradial_ecp
-      if( MODULO(iradial-1, world%nproc) /= world%rank ) cycle
-
-      ! avoid x=0, divergence in the local component and 0 weight anyway
-      if( ABS(xa(iradial)) < 1.0e-10_dp ) cycle
-
-      select case(ecp(ie)%ecp_format)
-      case(ECP_PSP6, ECP_PSP8)
-        vr(:) = ecp(ie)%vpspll(iradial, :)
-        if( ALLOCATED(ur) ) then
-          ur(:) = ecp(ie)%wfll(iradial, :)
-        end if
-        ! remove the Coulomb part for the local part: it is treated in the regular routine setup_nucleus
-        do iecp=1, necp
-          if( ecp(ie)%lk(iecp) == -1 ) then   ! -1 encodes a local component
-            vr(iecp) = vr(iecp) + zvalence(icenter) /  xa(iradial)
-          end if
-        end do
-      end select
-
-      if( ALLOCATED(int_fixed_r) ) int_fixed_r(:, :) = 0.0_dp
-      do i1=1, nangular_ecp
-        rr(1) = xa(iradial) * x1(i1) + xatom(1, icenter)
-        rr(2) = xa(iradial) * y1(i1) + xatom(2, icenter)
-        rr(3) = xa(iradial) * z1(i1) + xatom(3, icenter)
-        call calculate_basis_functions_r(basis, rr, basis_function_r)
-
-        cos_theta = z1(i1)
-        phi       = ATAN2(y1(i1), x1(i1))
-
-        iproj = 0
-        iproj_TT = 0
-        do iecp=1, necp
-
-          !
-          ! Treat the local potential:
-          !
-          if( ecp(ie)%lk(iecp) == -1 ) then
-            select case(ecp(ie)%ecp_format)
-            case(ECP_NWCHEM)
-              ! <P|1/R|P> contribution
-              call DSYR('L', basis_p%nbf, w1(i1) * 4.0_dp * pi * wxa(iradial) * xa(iradial)**2 * ecp(ie)%dk(iecp) &
-                         * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2), &
-                         basis_function_r(basis_t%nbf+1:basis%nbf), 1, &
-                         hamiltonian_ecp(basis_t%nbf+1:basis%nbf, basis_t%nbf+1:basis%nbf), basis_t%nbf+1)
-              ! <T|1/R|P> contribution
-              call DGER(basis_t%nbf, basis_p%nbf, w1(i1) * 4.0_dp * pi * wxa(iradial) * xa(iradial)**2 * ecp(ie)%dk(iecp) &
-                         * EXP( -ecp(ie)%zetak(iecp) * xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2), &
-                         basis_function_r(1:basis_t%nbf), 1, basis_function_r(basis_t%nbf+1:basis%nbf), 1, &
-                         hamiltonian_ecp(1:basis_t%nbf, basis_t%nbf+1:basis%nbf), basis_t%nbf)
-            case(ECP_PSP6, ECP_PSP8)
-              ! <P|1/R|P> contribution
-              call DSYR('L', basis_p%nbf, w1(i1) * 4.0_dp * pi * wxa(iradial) * xa(iradial)**2 * vr(iecp), &
-                         basis_function_r(basis_t%nbf+1:basis%nbf), 1, &
-                         hamiltonian_ecp(basis_t%nbf+1:basis%nbf, basis_t%nbf+1:basis%nbf), basis_t%nbf+1)
-              ! <T|1/R|P> contribution
-              call DGER(basis_t%nbf, basis_p%nbf, w1(i1) * 4.0_dp * pi * wxa(iradial) * xa(iradial)**2 * vr(iecp), &
-                         basis_function_r(1:basis_t%nbf), 1, basis_function_r(basis_t%nbf+1:basis%nbf), 1, &
-                         hamiltonian_ecp(1:basis_t%nbf, basis_t%nbf+1:basis%nbf), basis_t%nbf)
-            end select
-          else
-            !
-            ! non local case
-            !
-            select case(ecp(ie)%ecp_format)
-            case(ECP_NWCHEM)
-              do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-                iproj = iproj + 1
-                ! <P|1/R|P> and <T|1/R|P> contribution
-                int_fixed_r(basis_t%nbf+1:, iproj) = int_fixed_r(basis_t%nbf+1:, iproj) + basis_function_r(basis_t%nbf+1:) &
-                                          * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                             * w1(i1) * 4.0_dp * pi
-                ! <T|1/R|P> contribution
-                int_fixed_r(:basis_t%nbf, iproj) = int_fixed_r(:basis_t%nbf, iproj) + basis_function_r(:basis_t%nbf) &
-                                          * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                             * w1(i1) * 4.0_dp * pi
-              end do
-            case(ECP_PSP6)
-              do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-                iproj = iproj + 1
-                ! <P|1/R|P> and <T|1/R|P> contribution
-                kb(basis_t%nbf+1:, iproj) = kb(basis_t%nbf+1:, iproj) + basis_function_r(basis_t%nbf+1:) &
-                                  * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                     * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
-                                         * vr(iecp) * ur(iecp)
-                ! <T|1/R|P> contribution
-                kb(:basis_t%nbf, iproj) = kb(:basis_t%nbf, iproj) + basis_function_r(:basis_t%nbf) &
-                                  * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                     * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
-                                         * vr(iecp) * ur(iecp)
-              end do
-            case(ECP_PSP8)
-              do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-                iproj = iproj + 1
-                ! <P|1/R|P> and <T|1/R|P> contribution
-                kb(basis_t%nbf+1:, iproj) = kb(basis_t%nbf+1:, iproj) + basis_function_r(basis_t%nbf+1:) &
-                                  * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                     * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
-                                         * vr(iecp)
-                ! <T|1/R|P> contribution
-                kb(:basis_t%nbf, iproj) = kb(:basis_t%nbf, iproj) + basis_function_r(:basis_t%nbf) &
-                                  * real_spherical_harmonics(ecp(ie)%lk(iecp), mm, cos_theta, phi) &
-                                     * w1(i1) * 4.0_dp * pi *  wxa(iradial) * xa(iradial) &
-                                         * vr(iecp)
-              end do
-            end select
-          end if
-
-        end do ! iecp
-      end do ! (theta, phi) points
-
-      ! non-local ECP contribution
-      if( ecp(ie)%ecp_format == ECP_NWCHEM ) then
-        iproj = 0
-        do iecp=1, necp
-          if( ecp(ie)%lk(iecp) /= -1 ) then
-            do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-              iproj = iproj + 1
-              ! <P|1/R|P> contribution
-              call DSYR('L', basis_p%nbf, wxa(iradial) * xa(iradial)**2 * ecp(ie)%dk(iecp) &
-                         * EXP( -ecp(ie)%zetak(iecp) *xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2), &
-                         int_fixed_r(basis_t%nbf+1:basis%nbf, iproj), 1, &
-                         hamiltonian_ecp(basis_t%nbf+1:basis%nbf, basis_t%nbf+1:basis%nbf), basis_p%nbf)
-
-              ! <T|1/R|P> contribution
-              call DGER(basis_t%nbf, basis_p%nbf, wxa(iradial) * xa(iradial)**2 * ecp(ie)%dk(iecp) &
-                         * EXP( -ecp(ie)%zetak(iecp) *xa(iradial)**2 ) * xa(iradial)**(ecp(ie)%nk(iecp)-2), &
-                         int_fixed_r(1:basis_t%nbf, iproj), 1, int_fixed_r(basis_t%nbf+1, iproj), 1, &
-                         hamiltonian_ecp(1:basis_t%nbf, basis_t%nbf+1:basis%nbf), basis_t%nbf)
-            end do
-          end if
-        end do
-      end if
-    end do  ! iradial
-
-
-    ! non-local numerical grid contribution
-    select case(ecp(ie)%ecp_format)
-    case(ECP_PSP6, ECP_PSP8)
-      call world%sum(kb)
-      iproj = 0
-      do iecp=1, necp
-        if( ecp(ie)%lk(iecp) /= -1 ) then
-          do mm=-ecp(ie)%lk(iecp), ecp(ie)%lk(iecp)
-            iproj = iproj + 1
-            ! <P|1/R|P> contribution
-            call DSYRK('L', 'N', basis_p%nbf, 1, ecp(ie)%ekb(iecp), kb(basis_t%nbf+1:, iproj), basis_p%nbf, &
-                        1.0_dp, hamiltonian_kb(basis_t%nbf+1:, basis_t%nbf+1:), basis_p%nbf)
-            ! <T|1/R|P> contribution
-            call DGEMM('N', 'T', basis_t%nbf, basis_p%nbf, 1, ecp(ie)%ekb(iecp), kb(:basis_t%nbf, iproj), basis_t%nbf, &
-                       kb(basis_t%nbf+1:,iproj), basis_p%nbf, 1.0_dp, hamiltonian_kb(:basis_t%nbf, basis_t%nbf+1:), basis_t%nbf)
-          end do
-        end if
-      end do
-    end select
-
-    ! symmetrizing the <P|1/R|P> contribution
-    if( ALLOCATED(hamiltonian_kb) ) then
-      do jbf = basis_t%nbf+1, basis%nbf
-         do ibf = jbf+1, basis%nbf
-            hamiltonian_ecp(jbf, ibf) = hamiltonian_ecp(ibf, jbf)
-            hamiltonian_kb(jbf, ibf)  = hamiltonian_kb(ibf, jbf)
-         end do
-      end do
-    else
-      do jbf = basis_t%nbf+1, basis%nbf
-         do ibf = jbf+1, basis%nbf
-            hamiltonian_ecp(jbf, ibf) = hamiltonian_ecp(ibf, jbf)
-         end do
-      end do
-    end if
-
-    ! symmetrizing the <T|1/R|P> contribution
-    if( ALLOCATED(hamiltonian_kb) ) then
-      do jbf = basis_t%nbf+1, basis%nbf
-         do ibf = 1, basis_t%nbf
-            hamiltonian_ecp(jbf, ibf) = hamiltonian_ecp(ibf, jbf)
-            hamiltonian_kb(jbf, ibf)  = hamiltonian_kb(ibf, jbf)
-         end do
-      end do
-    else
-      do jbf = basis_t%nbf+1, basis%nbf
-         do ibf = 1, basis_t%nbf
-            hamiltonian_ecp(jbf, ibf) = hamiltonian_ecp(ibf, jbf)
-         end do
-      end do
-    end if
-
-    if( ALLOCATED(kb) ) deallocate(kb)
-    if( ALLOCATED(int_fixed_r) ) deallocate(int_fixed_r)
-    if( ALLOCATED(ur) ) deallocate(ur)
-    if( ALLOCATED(vr) ) deallocate(vr)
-
-  end do ! icenter
-
-  call world%sum(hamiltonian_ecp)
-
-  hamiltonian_nucleus(:, :) = hamiltonian_nucleus(:, :) + hamiltonian_ecp(:, :)
-  if( ALLOCATED(hamiltonian_kb) ) then
-    hamiltonian_nucleus(:, :) = hamiltonian_nucleus(:, :) + hamiltonian_kb(:, :)
-    deallocate(hamiltonian_kb)
-  end if
+  deallocate(hamiltonian_ecp)
 
 end subroutine recalc_nucleus_ecp_quadrature
 

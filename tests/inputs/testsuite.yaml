@@ -4007,6 +4007,16 @@ Kr_Kr_ecp.in:
     -   RT-TDDFT Total Energy:
             reference: -894.0258614512
             tolerance: 1.0e-06
+Kr_Kr_ccecp_rt.in:
+    description: Kr->Kr collision with moving basis and a ccECP with a non-zero local channel on the target
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -35.0488134
+            tolerance: 1.0e-06
+    -   RT-TDDFT Total Energy:
+            reference: -29.7832463
+            tolerance: 1.0e-05
 Kr_He_ecp_etf.in:
     description: Kr->He collision with the electron translation factor in the projectile pseudo potential
     keywords: [DFT, ECP, RT-TDDFT]
