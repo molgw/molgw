@@ -780,6 +780,7 @@ subroutine setup_exchange_ri(occupation, c_matrix, p_matrix, exchange_ao, eexcha
   integer              :: ibf, jbf, ispin
   integer              :: nocc, npos, nstate_x
   real(dp), allocatable :: tmp(:, :), c_t(:, :)
+  real(dp), allocatable :: bmat(:, :)
   integer              :: ipair, iauxil
   !=====
 
@@ -794,6 +795,7 @@ subroutine setup_exchange_ri(occupation, c_matrix, p_matrix, exchange_ao, eexcha
 
   nbf    = SIZE(exchange_ao, DIM=1)
   nstate = SIZE(occupation(:, :), DIM=1)
+  allocate(bmat(nbf, nbf))
 
   do ispin=1, nspin
 
@@ -804,17 +806,31 @@ subroutine setup_exchange_ri(occupation, c_matrix, p_matrix, exchange_ao, eexcha
 
     do iauxil=1, nauxil_local
       if( MODULO( iauxil - 1 , poorman%nproc ) /= poorman%rank ) cycle
-      tmp(:, :) = 0.0_dp
-      !$OMP PARALLEL PRIVATE(ibf, jbf)
-      !$OMP DO REDUCTION(+:tmp)
+      ! Unpack ( \alpha \beta | P ) into a symmetric matrix (diagonal pairs include a factor 0.5)
+      bmat(:, :) = 0.0_dp
+      !$OMP PARALLEL DO PRIVATE(ibf, jbf)
       do ipair=1, npair
         ibf = index_basis(1, ipair)
         jbf = index_basis(2, ipair)
-        tmp(:, ibf) = tmp(:, ibf) + c_t(:, jbf) * eri_3center(ipair, iauxil)
-        tmp(:, jbf) = tmp(:, jbf) + c_t(:, ibf) * eri_3center(ipair, iauxil)
+        bmat(ibf, jbf) = bmat(ibf, jbf) + eri_3center(ipair, iauxil)
+        bmat(jbf, ibf) = bmat(jbf, ibf) + eri_3center(ipair, iauxil)
       end do
-      !$OMP END DO
-      !$OMP END PARALLEL
+      !$OMP END PARALLEL DO
+      ! tmp_{i \beta} = \sum_\alpha c_t_{i \alpha} * ( \alpha \beta | P )
+      call DGEMM('N', 'N', nstate_x, nbf, nbf, 1.0_dp, c_t, nstate_x, bmat, nbf, 0.0_dp, tmp, nstate_x)
+
+      ! Former coding without BLAS:
+      ! tmp(:, :) = 0.0_dp
+      ! !$OMP PARALLEL PRIVATE(ibf, jbf)
+      ! !$OMP DO REDUCTION(+:tmp)
+      ! do ipair=1, npair
+      !   ibf = index_basis(1, ipair)
+      !   jbf = index_basis(2, ipair)
+      !   tmp(:, ibf) = tmp(:, ibf) + c_t(:, jbf) * eri_3center(ipair, iauxil)
+      !   tmp(:, jbf) = tmp(:, jbf) + c_t(:, ibf) * eri_3center(ipair, iauxil)
+      ! end do
+      ! !$OMP END DO
+      ! !$OMP END PARALLEL
       ! exchange_ao(:, :, ispin) = exchange_ao(:, :, ispin) &
       !                    - MATMUL( TRANSPOSE(tmp(:, :)) , tmp(:, :) ) / spin_fact
       ! C = A^T * A + C
@@ -828,6 +844,7 @@ subroutine setup_exchange_ri(occupation, c_matrix, p_matrix, exchange_ao, eexcha
     deallocate(c_t)
     deallocate(tmp)
   end do
+  deallocate(bmat)
 
 
   !
@@ -860,6 +877,7 @@ subroutine setup_exchange_longrange_ri(occupation, c_matrix, p_matrix, exchange_
   integer              :: ibf, jbf, ispin
   integer              :: nocc, npos, nstate_x
   real(dp), allocatable :: tmp(:, :), c_t(:, :)
+  real(dp), allocatable :: bmat(:, :)
   integer              :: ipair, iauxil
   !=====
 
@@ -874,6 +892,7 @@ subroutine setup_exchange_longrange_ri(occupation, c_matrix, p_matrix, exchange_
 
   nbf    = SIZE(exchange_ao, DIM=1)
   nstate = SIZE(occupation(:, :), DIM=1)
+  allocate(bmat(nbf, nbf))
 
   do ispin=1, nspin
 
@@ -884,17 +903,31 @@ subroutine setup_exchange_longrange_ri(occupation, c_matrix, p_matrix, exchange_
 
     do iauxil=1, nauxil_local_lr
       if( MODULO( iauxil - 1 , poorman%nproc ) /= poorman%rank ) cycle
-      tmp(:, :) = 0.0_dp
-      !$OMP PARALLEL PRIVATE(ibf, jbf)
-      !$OMP DO REDUCTION(+:tmp)
+      ! Unpack ( \alpha \beta | P ) into a symmetric matrix (diagonal pairs include a factor 0.5)
+      bmat(:, :) = 0.0_dp
+      !$OMP PARALLEL DO PRIVATE(ibf, jbf)
       do ipair=1, npair
         ibf = index_basis(1, ipair)
         jbf = index_basis(2, ipair)
-        tmp(:, ibf) = tmp(:, ibf) + c_t(:, jbf) * eri_3center_lr(ipair, iauxil)
-        tmp(:, jbf) = tmp(:, jbf) + c_t(:, ibf) * eri_3center_lr(ipair, iauxil)
+        bmat(ibf, jbf) = bmat(ibf, jbf) + eri_3center_lr(ipair, iauxil)
+        bmat(jbf, ibf) = bmat(jbf, ibf) + eri_3center_lr(ipair, iauxil)
       end do
-      !$OMP END DO
-      !$OMP END PARALLEL
+      !$OMP END PARALLEL DO
+      ! tmp_{i \beta} = \sum_\alpha c_t_{i \alpha} * ( \alpha \beta | P )
+      call DGEMM('N', 'N', nstate_x, nbf, nbf, 1.0_dp, c_t, nstate_x, bmat, nbf, 0.0_dp, tmp, nstate_x)
+
+      ! Former coding without BLAS:
+      ! tmp(:, :) = 0.0_dp
+      ! !$OMP PARALLEL PRIVATE(ibf, jbf)
+      ! !$OMP DO REDUCTION(+:tmp)
+      ! do ipair=1, npair
+      !   ibf = index_basis(1, ipair)
+      !   jbf = index_basis(2, ipair)
+      !   tmp(:, ibf) = tmp(:, ibf) + c_t(:, jbf) * eri_3center_lr(ipair, iauxil)
+      !   tmp(:, jbf) = tmp(:, jbf) + c_t(:, ibf) * eri_3center_lr(ipair, iauxil)
+      ! end do
+      ! !$OMP END DO
+      ! !$OMP END PARALLEL
       ! exchange_ao(:,:,ispin) = exchange_ao(:,:,ispin) &
       !                    - MATMUL( TRANSPOSE(tmp(:,:)) , tmp(:,:) ) / spin_fact
       ! C = A^T * A + C
@@ -908,6 +941,7 @@ subroutine setup_exchange_longrange_ri(occupation, c_matrix, p_matrix, exchange_
     deallocate(c_t)
     deallocate(tmp)
   end do
+  deallocate(bmat)
 
 
   !
@@ -940,6 +974,7 @@ subroutine setup_exchange_ri_cmplx(occupation, c_matrix, p_matrix, exchange_ao, 
   integer                 :: nocc
   integer                 :: ibf, jbf, ispin
   complex(dp), allocatable :: tmp_cmplx(:, :), c_t_cmplx(:, :)
+  real(dp), allocatable    :: bmat(:, :), c_t_re(:, :), c_t_im(:, :), tmp_re(:, :), tmp_im(:, :)
   integer                 :: ipair, iauxil
   !=====
 
@@ -957,6 +992,8 @@ subroutine setup_exchange_ri_cmplx(occupation, c_matrix, p_matrix, exchange_ao, 
 
   allocate(tmp_cmplx(nocc, nbf))
   allocate(c_t_cmplx(nocc, nbf))
+  allocate(bmat(nbf, nbf))
+  allocate(c_t_re(nocc, nbf), c_t_im(nocc, nbf), tmp_re(nocc, nbf), tmp_im(nocc, nbf))
 
   do ispin=1, nspin
 
@@ -965,20 +1002,38 @@ subroutine setup_exchange_ri_cmplx(occupation, c_matrix, p_matrix, exchange_ao, 
       c_t_cmplx(:, ibf) = CONJG( c_matrix(ibf, 1:nocc, ispin) ) * SQRT( occupation(1:nocc, ispin) / spin_fact )
     end do
     !$OMP END PARALLEL DO
+    c_t_re(:, :) = REAL(c_t_cmplx(:, :), dp)
+    c_t_im(:, :) = AIMAG(c_t_cmplx(:, :))
 
     do iauxil=1, nauxil_local
       if( MODULO( iauxil - 1 , poorman%nproc ) /= poorman%rank ) cycle
-      tmp_cmplx(:, :) = (0.0_dp, 0.0_dp)
-      !$OMP PARALLEL PRIVATE(ibf, jbf)
-      !$OMP DO REDUCTION(+:tmp_cmplx)
+      ! Unpack ( \alpha \beta | P ) into a symmetric matrix (diagonal pairs include a factor 0.5)
+      bmat(:, :) = 0.0_dp
+      !$OMP PARALLEL DO PRIVATE(ibf, jbf)
       do ipair=1, npair
         ibf = index_basis(1, ipair)
         jbf = index_basis(2, ipair)
-        tmp_cmplx(:, ibf) = tmp_cmplx(:, ibf) + c_t_cmplx(:, jbf) * eri_3center(ipair, iauxil)
-        tmp_cmplx(:, jbf) = tmp_cmplx(:, jbf) + c_t_cmplx(:, ibf) * eri_3center(ipair, iauxil)
+        bmat(ibf, jbf) = bmat(ibf, jbf) + eri_3center(ipair, iauxil)
+        bmat(jbf, ibf) = bmat(jbf, ibf) + eri_3center(ipair, iauxil)
       end do
-      !$OMP END DO
-      !$OMP END PARALLEL
+      !$OMP END PARALLEL DO
+      ! tmp_{i \beta} = \sum_\alpha c_t_{i \alpha} * ( \alpha \beta | P ) for the real and imaginary parts of c_t
+      call DGEMM('N', 'N', nocc, nbf, nbf, 1.0_dp, c_t_re, nocc, bmat, nbf, 0.0_dp, tmp_re, nocc)
+      call DGEMM('N', 'N', nocc, nbf, nbf, 1.0_dp, c_t_im, nocc, bmat, nbf, 0.0_dp, tmp_im, nocc)
+      tmp_cmplx(:, :) = CMPLX(tmp_re(:, :), tmp_im(:, :), dp)
+
+      ! Former coding without BLAS:
+      ! tmp_cmplx(:, :) = (0.0_dp, 0.0_dp)
+      ! !$OMP PARALLEL PRIVATE(ibf, jbf)
+      ! !$OMP DO REDUCTION(+:tmp_cmplx)
+      ! do ipair=1, npair
+      !   ibf = index_basis(1, ipair)
+      !   jbf = index_basis(2, ipair)
+      !   tmp_cmplx(:, ibf) = tmp_cmplx(:, ibf) + c_t_cmplx(:, jbf) * eri_3center(ipair, iauxil)
+      !   tmp_cmplx(:, jbf) = tmp_cmplx(:, jbf) + c_t_cmplx(:, ibf) * eri_3center(ipair, iauxil)
+      ! end do
+      ! !$OMP END DO
+      ! !$OMP END PARALLEL
       ! exchange_ao(:,:,ispin) = exchange_ao(:,:,ispin) &
       !                    - MATMUL( CONJG(TRANSPOSE(tmp(:,:))) , tmp(:,:) ) / spin_fact
       ! C = A^H * A + C
@@ -989,6 +1044,7 @@ subroutine setup_exchange_ri_cmplx(occupation, c_matrix, p_matrix, exchange_ao, 
 
   deallocate(c_t_cmplx)
   deallocate(tmp_cmplx)
+  deallocate(bmat, c_t_re, c_t_im, tmp_re, tmp_im)
 
 
   !
@@ -1171,6 +1227,7 @@ subroutine setup_exchange_longrange_ri_cmplx(occupation, c_matrix, p_matrix, exc
   integer                 :: nocc
   integer                 :: ibf, jbf, ispin
   complex(dp), allocatable :: tmp_cmplx(:, :), c_t_cmplx(:, :)
+  real(dp), allocatable    :: bmat(:, :), c_t_re(:, :), c_t_im(:, :), tmp_re(:, :), tmp_im(:, :)
   integer                 :: ipair, iauxil
   !=====
 
@@ -1188,6 +1245,8 @@ subroutine setup_exchange_longrange_ri_cmplx(occupation, c_matrix, p_matrix, exc
 
   allocate(tmp_cmplx(nocc, nbf))
   allocate(c_t_cmplx(nocc, nbf))
+  allocate(bmat(nbf, nbf))
+  allocate(c_t_re(nocc, nbf), c_t_im(nocc, nbf), tmp_re(nocc, nbf), tmp_im(nocc, nbf))
 
   do ispin=1, nspin
 
@@ -1196,20 +1255,38 @@ subroutine setup_exchange_longrange_ri_cmplx(occupation, c_matrix, p_matrix, exc
       c_t_cmplx(:, ibf) = CONJG( c_matrix(ibf, 1:nocc, ispin) ) * SQRT( occupation(1:nocc, ispin) / spin_fact )
     end do
     !$OMP END PARALLEL DO
+    c_t_re(:, :) = REAL(c_t_cmplx(:, :), dp)
+    c_t_im(:, :) = AIMAG(c_t_cmplx(:, :))
 
     do iauxil=1, nauxil_local_lr
       if( MODULO( iauxil - 1 , poorman%nproc ) /= poorman%rank ) cycle
-      tmp_cmplx(:, :) = (0.0_dp, 0.0_dp)
-      !$OMP PARALLEL PRIVATE(ibf, jbf)
-      !$OMP DO REDUCTION(+:tmp_cmplx)
+      ! Unpack ( \alpha \beta | P ) into a symmetric matrix (diagonal pairs include a factor 0.5)
+      bmat(:, :) = 0.0_dp
+      !$OMP PARALLEL DO PRIVATE(ibf, jbf)
       do ipair=1, npair
         ibf = index_basis(1, ipair)
         jbf = index_basis(2, ipair)
-        tmp_cmplx(:, ibf) = tmp_cmplx(:, ibf) + c_t_cmplx(:, jbf) * eri_3center_lr(ipair, iauxil)
-        tmp_cmplx(:, jbf) = tmp_cmplx(:, jbf) + c_t_cmplx(:, ibf) * eri_3center_lr(ipair, iauxil)
+        bmat(ibf, jbf) = bmat(ibf, jbf) + eri_3center_lr(ipair, iauxil)
+        bmat(jbf, ibf) = bmat(jbf, ibf) + eri_3center_lr(ipair, iauxil)
       end do
-      !$OMP END DO
-      !$OMP END PARALLEL
+      !$OMP END PARALLEL DO
+      ! tmp_{i \beta} = \sum_\alpha c_t_{i \alpha} * ( \alpha \beta | P ) for the real and imaginary parts of c_t
+      call DGEMM('N', 'N', nocc, nbf, nbf, 1.0_dp, c_t_re, nocc, bmat, nbf, 0.0_dp, tmp_re, nocc)
+      call DGEMM('N', 'N', nocc, nbf, nbf, 1.0_dp, c_t_im, nocc, bmat, nbf, 0.0_dp, tmp_im, nocc)
+      tmp_cmplx(:, :) = CMPLX(tmp_re(:, :), tmp_im(:, :), dp)
+
+      ! Former coding without BLAS:
+      ! tmp_cmplx(:, :) = (0.0_dp, 0.0_dp)
+      ! !$OMP PARALLEL PRIVATE(ibf, jbf)
+      ! !$OMP DO REDUCTION(+:tmp_cmplx)
+      ! do ipair=1, npair
+      !   ibf = index_basis(1, ipair)
+      !   jbf = index_basis(2, ipair)
+      !   tmp_cmplx(:, ibf) = tmp_cmplx(:, ibf) + c_t_cmplx(:, jbf) * eri_3center_lr(ipair, iauxil)
+      !   tmp_cmplx(:, jbf) = tmp_cmplx(:, jbf) + c_t_cmplx(:, ibf) * eri_3center_lr(ipair, iauxil)
+      ! end do
+      ! !$OMP END DO
+      ! !$OMP END PARALLEL
       ! exchange_ao(:,:,ispin) = exchange_ao(:,:,ispin) &
       !                    - MATMUL( CONJG(TRANSPOSE(tmp(:,:))) , tmp(:,:) ) / spin_fact
       ! C = A^H * A + C
@@ -1220,6 +1297,7 @@ subroutine setup_exchange_longrange_ri_cmplx(occupation, c_matrix, p_matrix, exc
 
   deallocate(c_t_cmplx)
   deallocate(tmp_cmplx)
+  deallocate(bmat, c_t_re, c_t_im, tmp_re, tmp_im)
 
 
   !
