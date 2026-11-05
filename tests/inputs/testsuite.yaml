@@ -3547,7 +3547,7 @@ h_in_he_rt_lda_MB_PC2B_ions.in:
             reference: -2.8286834572
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -2.3307557977
+            reference: -2.3307461480
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 2.002093
@@ -3562,7 +3562,7 @@ h_in_he_rt_lda_MB_PC2B_ions_restart.in:
     dependence: [h_in_he_rt_lda_MB_PC2B_ions.in]
     checks:
     -   RT-TDDFT Total Energy:
-            reference: -2.1264059147
+            reference: -2.1264285032
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 2.00033
@@ -3579,7 +3579,7 @@ he_in_h_ghost_rt_lda_MB_PC2B.in:
             reference: -2.8356240593
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -1.6095643444
+            reference: -1.6095830822
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 1.99959
@@ -3593,7 +3593,7 @@ benzene_he_rt-tddft.in:
             reference: -232.8924888075
             tolerance: 5.0e-05
     -   RT-TDDFT Total Energy:
-            reference: -230.4174264212
+            reference: -229.9615214999
             tolerance: 5.0e-05
     -   Number of electrons:
             reference: 42.0025941
@@ -4001,7 +4001,7 @@ si_energy_shift.in:
     keywords: [DFT, RT-TDDFT]
     checks:
     -   SCF Total Energy:
-            reference: -284.8534330027
+            reference: -284.8528407847
             tolerance: 1.0e-06
 c2h4_lc-wpbe_tddft.in:
     description: LR-TDDFT with long-range only functional
@@ -4041,7 +4041,7 @@ Kr_He_ecp.in:
             reference: -464.9493999226
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -456.8233629759
+            reference: -456.8351267846
             tolerance: 1.0e-07
 Kr_Kr_ecp.in:
     description: Kr->He colision using a pseudo potential on both projectile and target
@@ -4051,7 +4051,7 @@ Kr_Kr_ecp.in:
             reference: -923.8534828159
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -894.0258614512
+            reference: -888.5845325370
             tolerance: 1.0e-06
 Kr_Kr_ccecp_rt.in:
     description: Kr->Kr collision with moving basis and a ccECP with a non-zero local channel on the target
@@ -4071,7 +4071,7 @@ Kr_He_ecp_etf.in:
             reference: -464.9493999253
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -449.8688822761
+            reference: -449.6963260442
             tolerance: 1.0e-06
 Kr_He_ecp_etf_negv.in:
     description: Mirror image of Kr_He_ecp_etf.in with a negative projectile velocity (must give the same energies)
@@ -4081,7 +4081,7 @@ Kr_He_ecp_etf_negv.in:
             reference: -464.9493999253
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -449.8688822755
+            reference: -449.6963260442
             tolerance: 1.0e-06
 h2_gth.in:
     description: H2 molecule with analytical pseudo in GTH formalism

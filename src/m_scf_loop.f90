@@ -70,6 +70,7 @@ subroutine scf_loop(is_restart, &
   integer                 :: file_density_matrix
   integer                 :: ispin, iscf
   type(basis_set)         :: basis_t, basis_p
+  real(dp), allocatable   :: projector(:, :)
   real(dp)                :: temperature_
   real(dp), allocatable   :: p_matrix(:, :, :)
   real(dp), allocatable   :: hamiltonian(:, :, :)
@@ -284,14 +285,16 @@ subroutine scf_loop(is_restart, &
 
 
     if( trim(excit_name) /= 'no' .AND. abs(scf_energy_shift) > 1e-6_dp ) then
-      !    
-      ! Add the energy shift to the projectile
+      !
+      ! Add the energy shift to the projectile with the projector onto the projectile basis functions
       call split_basis_set(basis, basis_t, basis_p)
-  
+      allocate(projector(basis%nbf, basis%nbf))
+      call setup_projectile_projector(s_matrix, basis_t%nbf, projector)
+
       do ispin=1,nspin
-        hamiltonian(basis_t%nbf + 1:, basis_t%nbf + 1:, ispin) = hamiltonian(basis_t%nbf + 1:, basis_t%nbf + 1:, ispin) &
-                + scf_energy_shift * s_matrix(basis_t%nbf + 1:, basis_t%nbf + 1:)  
+        hamiltonian(:, :, ispin) = hamiltonian(:, :, ispin) + scf_energy_shift * projector(:, :)
       end do
+      deallocate(projector)
     end if
 
 

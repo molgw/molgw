@@ -294,7 +294,8 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
     if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) then
       select case(capitalize(tddft_wfn_t0))
       case('STATIONARY')
-        ! initialize the wavefunctions to be the eigenstates of M = H - i*D + m*v**2*S
+        ! initialize the wavefunctions to be the eigenstates of M = H - i*D + (½ m v² + tddft_energy_shift) * Pi
+        ! with Pi = S_{:,P} * S_PP^-1 * S_{P,:} the projector onto the projectile basis functions
         ! which are also that of  U = S**-1 * ( H - i*D )
         call stationary_c_matrix(basis,               &
                                  time_min,            &
@@ -818,7 +819,7 @@ subroutine stationary_c_matrix(basis,               &
   call setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_matrix_small)
 
   ! Self-consistency loop for C(t0)
-  ! M = H - iD + mv**2*S is Hermitian at t0 if the projectile and the target do not overlap
+  ! M = H - iD + (½ m v² + tddft_energy_shift) * Pi is Hermitian at t0 if the projectile and the target do not overlap
   do icycle = 1, ncycle_max
 
     write(stdout, '(/,1x,a)')
@@ -926,7 +927,7 @@ end subroutine stationary_c_matrix
 
 !=========================================================================
 ! Compare the energy gained by the stationary state with respect to the SCF state
-! with the kinetic energy N_P v**2 / 2 of the electrons traveling with the projectile.
+! with the kinetic energy N_P v² / 2 of the electrons traveling with the projectile.
 ! Without electron translation factor in the moving basis, only part of it can be recovered.
 ! Meaningful only when the projectile starts far from the target.
 !
@@ -944,7 +945,7 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
 
   vv = NORM2(vel_nuclei(:, ncenter_nuclei))
 
-  ! Lowdin population of the projectile basis functions: sum_{mu in P} ( S^1/2 P S^1/2 )_{mu mu}
+  ! Lowdin population of the projectile basis functions: sum_{mu in P} ( S^½ P S^½ )_{mu mu}
   nbf_t = basis_t%nbf
   allocate(s_sqrt, MOLD=s_matrix)
   call setup_sqrt_overlap(s_matrix, s_sqrt)
@@ -980,7 +981,7 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
     return
   end if
   ! Without the ETF, a non-local ECP on the projectile breaks the Galilean invariance:
-  ! the exact energy change is not N_P v**2 / 2 any more
+  ! the exact energy change is not N_P v² / 2 any more
   if( nelement_ecp > 0 .AND. .NOT. include_etf_in_ecp_ ) then
     if( ANY( ABS( element_ecp(:) - zatom(ncenter_nuclei) ) < 1.0e-5_dp ) ) then
       write(stdout, '(1x,a,/)') 'No boost diagnostic for a projectile with ECP: requires include_etf_in_ecp=''yes'''
@@ -1003,7 +1004,8 @@ end subroutine stationary_boost_diagnostic
 
 
 !=========================================================================
-! M' = X**T * ( H - i*D + (1/2 m v**2 + deltaE) * S_PP ) * X
+! M' = X**T * ( H - i*D + (½ m v² + tddft_energy_shift) * Pi ) * X
+! with Pi = S_{:,P} * S_PP^-1 * S_{P,:} the projector onto the projectile basis functions
 ! made hermitian from its lower triangle (as read by the hermitian eigensolver)
 !
 subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_matrix_small)
@@ -1015,16 +1017,20 @@ subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_ma
   !=====
   integer                  :: ispin, nbf_t, istate, jstate
   complex(dp), allocatable :: m_tmp(:, :)
+  real(dp), allocatable    :: projector(:, :)
   !=====
 
   nbf_t = basis_t%nbf
   allocate(m_tmp, MOLD=h_cmplx(:, :, 1))
+  allocate(projector(SIZE(s_matrix, DIM=1), SIZE(s_matrix, DIM=2)))
+  call setup_projectile_projector(s_matrix, nbf_t, projector)
 
   do ispin=1, SIZE(h_cmplx, DIM=3)
     m_tmp(:, :)  = h_cmplx(:, :, ispin) - im * d_matrix(:, :)
-    !FBFB Why (1/2) m v**2 ?
-    m_tmp(nbf_t+1:, nbf_t+1:)  = m_tmp(nbf_t+1:, nbf_t+1:) &
-          + (0.5*SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * s_matrix(nbf_t+1:, nbf_t+1:)
+    ! Without ETF in the basis, -iD = -v.p lowers the projectile states by ½ m v²:
+    ! shift them back with the projector onto the projectile basis functions
+    m_tmp(:, :)  = m_tmp(:, :) &
+          + (0.5_dp * SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * projector(:, :)
 
     m_matrix_small(:, :, ispin) = MATMUL( TRANSPOSE(x_matrix(:, :)), MATMUL( m_tmp(:, :), x_matrix(:, :) ) )
 
@@ -1036,7 +1042,7 @@ subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_ma
     end do
   end do
 
-  deallocate(m_tmp)
+  deallocate(m_tmp, projector)
 
 end subroutine setup_stationary_operator
 
@@ -1688,7 +1694,7 @@ subroutine predictor_corrector(basis,                  &
                                                   + extrap_coefs(iextr) * h_small_hist_cmplx(:, :, :, iextr)
     end do
 
-    !--2--LOCAL LINEAR INTERPOLATION----| h_cmplx in the 1/2 of the current time interval
+    !--2--LOCAL LINEAR INTERPOLATION----| h_cmplx in the ½ of the current time interval
     h_small_hist_cmplx(:, :, :, tddft_history+1) = 0.5_dp * ( h_small_hist_cmplx(:, :, :, tddft_history) &
                                                          + h_small_hist_cmplx(:, :, :, tddft_history+2) )
 
@@ -1718,7 +1724,7 @@ subroutine predictor_corrector(basis,                  &
                                    h_cmplx, en_tddft)
 
       c_matrix_orth_hist_cmplx(:, :, :, 1) = c_matrix_orth_cmplx(:, :, :)
-      !--2B--LOCAL LINEAR INTERPOLATION----| h_cmplx in the 1/2 of the current time interval
+      !--2B--LOCAL LINEAR INTERPOLATION----| h_cmplx in the ½ of the current time interval
       h_small_hist_cmplx(:, :, :, tddft_history+1) = 0.5_dp * ( h_small_hist_cmplx(:, :, :, tddft_history) &
                                                             + h_small_hist_cmplx(:, :, :, tddft_history+2) )
 
@@ -1733,7 +1739,7 @@ subroutine predictor_corrector(basis,                  &
 
     !close(file_iter_norm)
 
-    !--5--PROPAGATION----| C(0)---U[H(1/2)]--->C(1)
+    !--5--PROPAGATION----| C(0)---U[H(½)]--->C(1)
     call propagate_orth(nstate, basis, time_step, c_matrix_orth_hist_cmplx(:, :, :, 1), &
                         c_matrix_cmplx, h_small_hist_cmplx(:, :, :, tddft_history+1), x_matrix, tddft_propagator)
 
@@ -1784,7 +1790,7 @@ subroutine predictor_corrector(basis,                  &
       !**COMPARISON**
     end do ! i_iter
 
-    !--5--PROPAGATION----| C(0)---U[H(1/2)]--->C(!1)
+    !--5--PROPAGATION----| C(0)---U[H(½)]--->C(!1)
     call propagate_orth(nstate, basis, time_step, c_matrix_orth_cmplx, c_matrix_cmplx, &
                          h_small_hist_cmplx(:, :, :, tddft_history:tddft_history+1), x_matrix, "ETRS")
 
