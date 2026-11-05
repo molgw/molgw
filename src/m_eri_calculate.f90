@@ -999,6 +999,8 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
   real(dp)                     :: eigval(auxil_basis%nbf)
   integer                      :: mlocal, nlocal
   integer                      :: jglobal, nauxil_neglect, nauxil_kept
+  integer                      :: mlocal_rows, info
+  integer                      :: desc_eigvec_rows(NDEL)
   !=====
 
   if( TIMING_current_stage == TIMING_POSTSCF ) then
@@ -1068,19 +1070,39 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     nauxil_neglect = COUNT( eigval(:) <= eri3_filter_tolerance )
     nauxil_kept    = auxil_basis%nbf - nauxil_neglect
 
-    ! Each rank keeps the rows of its local auxiliary functions
-    call clean_allocate('2-center integrals eigenvectors (global)', eri_2center_eigvec, auxil_basis%nbf, auxil_basis%nbf)
-    call gather_distributed_copy(desc_2center, eri_2center_tmp, eri_2center_eigvec)
-    call clean_deallocate('2-center integrals eigenvectors', eri_2center_tmp)
-
     ! Deallocate first in case of a recalculation
     call clean_deallocate('2-center integrals inverse factor', eri_2center_inv_factor)
     call clean_allocate('2-center integrals inverse factor', eri_2center_inv_factor, nauxil_local, nauxil_kept)
+
+#if defined(HAVE_SCALAPACK)
+    ! Redistribute V on the nproc x 1 grid so that each rank holds the rows of its local auxiliary functions
+    ! (same block size and same process ordering as the auxiliary distribution of the 3-center integrals)
+    mlocal_rows = NUMROC(auxil_basis%nbf, MB_eri3_mo, iprow_eri3_mo, first_row, nprow_eri3_mo)
+    if( mlocal_rows /= nauxil_local ) &
+      call die('calculate_inverse_eri_2center_scalapack: inconsistent distribution of the auxiliary basis')
+    do jglobal=1, nauxil_local
+      if( INDXL2G(jglobal, MB_eri3_mo, iprow_eri3_mo, first_row, nprow_eri3_mo) /= ibf_auxil_g(jglobal) ) &
+        call die('calculate_inverse_eri_2center_scalapack: inconsistent ordering of the auxiliary basis')
+    end do
+    call DESCINIT(desc_eigvec_rows, auxil_basis%nbf, auxil_basis%nbf, MB_eri3_mo, auxil_basis%nbf, &
+                  first_row, first_col, cntxt_eri3_mo, MAX(1, mlocal_rows), info)
+    call clean_allocate('2-center integrals eigenvectors (rows)', eri_2center_eigvec, MAX(1, mlocal_rows), auxil_basis%nbf)
+    call PDGEMR2D(auxil_basis%nbf, auxil_basis%nbf, eri_2center_tmp, 1, 1, desc_2center, &
+                  eri_2center_eigvec, 1, 1, desc_eigvec_rows, cntxt_3center)
+    call clean_deallocate('2-center integrals eigenvectors', eri_2center_tmp)
     do jglobal=1, nauxil_kept
-      eri_2center_inv_factor(:, jglobal) = eri_2center_eigvec(ibf_auxil_g(:), nauxil_neglect + jglobal) &
+      eri_2center_inv_factor(:, jglobal) = eri_2center_eigvec(1:nauxil_local, nauxil_neglect + jglobal) &
                                              / SQRT( eigval(nauxil_neglect + jglobal) )
     end do
-    call clean_deallocate('2-center integrals eigenvectors (global)', eri_2center_eigvec)
+    call clean_deallocate('2-center integrals eigenvectors (rows)', eri_2center_eigvec)
+#else
+    ! Without SCALAPACK, all the auxiliary functions are local
+    do jglobal=1, nauxil_kept
+      eri_2center_inv_factor(:, jglobal) = eri_2center_tmp(ibf_auxil_g(:), nauxil_neglect + jglobal) &
+                                             / SQRT( eigval(nauxil_neglect + jglobal) )
+    end do
+    call clean_deallocate('2-center integrals eigenvectors', eri_2center_tmp)
+#endif
 
     write(stdout, '(1x,a,es16.6)') 'Lowest eigenvalue: ', MINVAL(eigval(:))
     write(stdout, '(1x,a,i6)')     'Some have been eliminated due to too large overlap ', nauxil_neglect
