@@ -1,0 +1,11 @@
+&molgw
+  scf                            = 'lda'
+  gaussian_type                  = 'cart'
+  ecp_type                       = 'PP'
+  ecp_elements                   = 'Kr'
+  ecp_basis                      = 'cc-pVQZ-PP'
+  ecp_auxil_basis                = 'cc-pVQZ-PP-RI'
+  eri3_genuine                   = 'yes'
+  natom                          = 1
+/
+Kr       0.0     0.0    0.0

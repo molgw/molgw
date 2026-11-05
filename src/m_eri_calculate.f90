@@ -24,7 +24,9 @@ module m_eri_calculate
   implicit none
 
   real(dp), protected, allocatable :: eri_2center(:, :)
-  real(dp), protected, allocatable :: eri_2center_inv(:, :)
+  ! Factor W of the pseudo-inverse of the 2-center integrals for genuine RI: (P|Q)^-1 = W * W**T
+  ! rows are the local auxiliary functions, columns the kept eigenvectors
+  real(dp), protected, allocatable :: eri_2center_inv_factor(:, :)
   real(dp), protected, allocatable :: eri_2center_sqrtinv(:, :)
   real(dp), protected, allocatable :: eri_2center_sqrt(:, :)
 
@@ -47,8 +49,8 @@ subroutine destroy_eri_3center()
   if(ALLOCATED(eri_2center)) then
     call clean_deallocate('2-center integrals', eri_2center)
   end if
-  if(ALLOCATED(eri_2center_inv)) then
-    call clean_deallocate('2-center integrals inverse', eri_2center_inv)
+  if(ALLOCATED(eri_2center_inv_factor)) then
+    call clean_deallocate('2-center integrals inverse factor', eri_2center_inv_factor)
   end if
   if(ALLOCATED(eri_2center_sqrtinv)) then
     call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
@@ -670,10 +672,10 @@ subroutine calculate_eri_ri(basis, auxil_basis, rcut)
     allocate(mask_auxil(auxil_basis%nshell))
 
     do ishell = 1, basis%nshell
-      mask(ishell) = ANY( basis%shell(ishell)%v0 > 1.0e-6_dp )
+      mask(ishell) = ANY( ABS(basis%shell(ishell)%v0) > 1.0e-6_dp )
     end do
     do iauxil_shell = 1, auxil_basis%nshell
-      mask_auxil(iauxil_shell) = ANY( auxil_basis%shell(iauxil_shell)%v0 > 1.0e-6_dp )
+      mask_auxil(iauxil_shell) = ANY( ABS(auxil_basis%shell(iauxil_shell)%v0) > 1.0e-6_dp )
     end do
     !mask(:)       = ( basis%shell(:)%icenter       == MAXVAL(basis%shell(:)%icenter) )
     !mask_auxil(:) = ( auxil_basis%shell(:)%icenter == MAXVAL(auxil_basis%shell(:)%icenter) )
@@ -993,7 +995,12 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
   logical                      :: is_longrange
   integer                      :: ishell, kshell
   real(dp), allocatable         :: eri_2center_tmp(:, :)
+  real(dp), allocatable         :: eri_2center_eigvec(:, :)
+  real(dp)                     :: eigval(auxil_basis%nbf)
   integer                      :: mlocal, nlocal
+  integer                      :: jglobal, nauxil_neglect, nauxil_kept
+  integer                      :: mlocal_rows, info
+  integer                      :: desc_eigvec_rows(NDEL)
   !=====
 
   if( TIMING_current_stage == TIMING_POSTSCF ) then
@@ -1008,6 +1015,8 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     call die('calculate_inverse_eri_2center_scalapack: eri3_genuine is not yet compatible' // &
              'with range-separated hybrids')
   end if
+  ! The inverse factor is gathered over all the ranks
+  if( poorman%nproc > 1 ) call die('calculate_inverse_eri_2center_scalapack: eri3_genuine not coded with poorman parallelization')
 
   if( .NOT. is_longrange ) then
 #if defined(HAVE_SCALAPACK)
@@ -1032,10 +1041,6 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     nlocal = SIZE(eri_2center, DIM=2)
 
     if( .NOT. is_longrange ) then
-      ! Deallocate first in case of a recalculation
-      call clean_deallocate('2-center integrals inverse', eri_2center_inv)
-      call clean_allocate('2-center integrals inverse', eri_2center_inv, mlocal, nlocal)
-      eri_2center_inv(:, :)    = eri_2center(:, :)
       nauxil_global = auxil_basis%nbf
       ! Only call if it is not a recalculation
       if( .NOT. ALLOCATED(ibf_auxil_g) ) call distribute_auxil_basis(nauxil_global)
@@ -1049,29 +1054,59 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
     end if
 
     !
-    ! Invert the 2-center integral matrix
+    ! Factor of the pseudo-inverse of the 2-center integrals: (P|Q)^-1 = W * W**T
+    ! with W = V * lambda**-1/2 restricted to the eigenvalues lambda > eri3_filter_tolerance
+    ! W is applied on the fly: the noise amplification is in 1/sqrt(lambda) as in the non-genuine case
     !
+    call clean_allocate('2-center integrals eigenvectors', eri_2center_tmp, mlocal, nlocal)
+    eri_2center_tmp(:, :) = eri_2center(:, :)
+    ! The diagonalization only considers the lower triangle
 #if defined(HAVE_SCALAPACK)
-
-    ! I found a SCALAPACK equivalent to DSYTRF for real symmetric matrix: PDPOTRF/PDPOTRI
-    ! but it requires that the matrix is positive definite (Cholevski decomposition)
-    ! Coulomb 2-center integrals are positive definite in theory
-    ! This is just to say to be careful
-    ! call invert_chol_sca(desc_2center,eri_2center_inv)
-    ! call symmetrize_matrix_sca('L',nauxil_global,desc_2center,eri_2center_inv,desc_2center,eri_2center)
-
-    ! but in practice, some numerical noise occurs and the Cholevski decomposition fails
-    ! Use the slower but safer:
-    call symmetrize_matrix_sca('L', nauxil_global, desc_2center, eri_2center, desc_2center, eri_2center_inv)
-    call invert_sca(desc_2center, eri_2center, eri_2center_inv)
-
-
+    call diagonalize_sca(' ', eri_2center_tmp, desc_2center, eigval)
 #else
-
-    call invert_symmetric(eri_2center_inv)
-    call matrix_lower_to_full_dp(eri_2center_inv)
-
+    call diagonalize_scalapack(' ', scalapack_block_min, eri_2center_tmp, eigval)
 #endif
+    ! Eigenvalues are sorted in ascending order
+    nauxil_neglect = COUNT( eigval(:) <= eri3_filter_tolerance )
+    nauxil_kept    = auxil_basis%nbf - nauxil_neglect
+
+    ! Deallocate first in case of a recalculation
+    call clean_deallocate('2-center integrals inverse factor', eri_2center_inv_factor)
+    call clean_allocate('2-center integrals inverse factor', eri_2center_inv_factor, nauxil_local, nauxil_kept)
+
+#if defined(HAVE_SCALAPACK)
+    ! Redistribute V on the nproc x 1 grid so that each rank holds the rows of its local auxiliary functions
+    ! (same block size and same process ordering as the auxiliary distribution of the 3-center integrals)
+    mlocal_rows = NUMROC(auxil_basis%nbf, MB_eri3_mo, iprow_eri3_mo, first_row, nprow_eri3_mo)
+    if( mlocal_rows /= nauxil_local ) &
+      call die('calculate_inverse_eri_2center_scalapack: inconsistent distribution of the auxiliary basis')
+    do jglobal=1, nauxil_local
+      if( INDXL2G(jglobal, MB_eri3_mo, iprow_eri3_mo, first_row, nprow_eri3_mo) /= ibf_auxil_g(jglobal) ) &
+        call die('calculate_inverse_eri_2center_scalapack: inconsistent ordering of the auxiliary basis')
+    end do
+    call DESCINIT(desc_eigvec_rows, auxil_basis%nbf, auxil_basis%nbf, MB_eri3_mo, auxil_basis%nbf, &
+                  first_row, first_col, cntxt_eri3_mo, MAX(1, mlocal_rows), info)
+    call clean_allocate('2-center integrals eigenvectors (rows)', eri_2center_eigvec, MAX(1, mlocal_rows), auxil_basis%nbf)
+    call PDGEMR2D(auxil_basis%nbf, auxil_basis%nbf, eri_2center_tmp, 1, 1, desc_2center, &
+                  eri_2center_eigvec, 1, 1, desc_eigvec_rows, cntxt_3center)
+    call clean_deallocate('2-center integrals eigenvectors', eri_2center_tmp)
+    do jglobal=1, nauxil_kept
+      eri_2center_inv_factor(:, jglobal) = eri_2center_eigvec(1:nauxil_local, nauxil_neglect + jglobal) &
+                                             / SQRT( eigval(nauxil_neglect + jglobal) )
+    end do
+    call clean_deallocate('2-center integrals eigenvectors (rows)', eri_2center_eigvec)
+#else
+    ! Without SCALAPACK, all the auxiliary functions are local
+    do jglobal=1, nauxil_kept
+      eri_2center_inv_factor(:, jglobal) = eri_2center_tmp(ibf_auxil_g(:), nauxil_neglect + jglobal) &
+                                             / SQRT( eigval(nauxil_neglect + jglobal) )
+    end do
+    call clean_deallocate('2-center integrals eigenvectors', eri_2center_tmp)
+#endif
+
+    write(stdout, '(1x,a,es16.6)') 'Lowest eigenvalue: ', MINVAL(eigval(:))
+    write(stdout, '(1x,a,i6)')     'Some have been eliminated due to too large overlap ', nauxil_neglect
+    write(stdout, '(1x,a,es16.6)') 'because their eigenvalue was lower than:', eri3_filter_tolerance
 
   end if
 

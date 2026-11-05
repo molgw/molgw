@@ -482,7 +482,7 @@ subroutine calc_density_in_disc_cmplx_dft_grid(basis, occupation, c_matrix_cmplx
 
   nocc = SIZE(c_matrix_cmplx(:, :, :), DIM=2)
 
-  if( excit_type%form==EXCIT_PROJECTILE ) then
+  if( excit_type%form==EXCIT_PROJECTILE_WO_BASIS ) then
     i_max_atom=ncenter_nuclei-nprojectile
   else
     i_max_atom=ncenter_nuclei

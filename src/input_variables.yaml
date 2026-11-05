@@ -1727,6 +1727,16 @@ tddft_energy_shift:
   default: 0.0
   comment: Shifts the TDDFT eigenvalues in when tddft_wfn_t0='STATIONARY' to tune the occupation of the projectile. A positive value would depopulate the projectile (=creates a positive ion).
 
+include_etf_in_ecp:
+  family: rt_tddft
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'no'
+  default: 'no'
+  comment: Multiplies the non-local projectors of the moving projectile ECP by the electron translation factor exp(i v.r)
+    (traveling pseudopotential of Stengel, Royo, Artacho, Phys. Rev. Lett. 136, 196401 (2026)).
+    Only for excit_name='ION' and ECP evaluated with a quadrature (not GTH).
+
 tddft_charge:
   family: rt_tddft
   datatype: real

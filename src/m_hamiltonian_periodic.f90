@@ -1793,7 +1793,7 @@ end subroutine setup_vg_sqrt_exchange
 
 
 !=========================================================================
-! Massidda-Posternak-Baldereschi G=0 term of the Coulomb interaction (PRB 48, 5058 (1993))
+! Massidda-Posternak-Baldereschi G=0 term of the Coulomb interaction (PRB 48, 5058 (1993) https://doi.org/10.1103/PhysRevB.48.5058 )
 !   v(G=0) = lim_{α→0} [ Ω/(2π)^3 ∫ d^3q 4π exp(-αq^2)/q^2 - ∑_{G≠0} 4π exp(-αG^2)/G^2 ] = -Ω φ_Madelung
 !   φ_Madelung is obtained with an Ewald summation
 !

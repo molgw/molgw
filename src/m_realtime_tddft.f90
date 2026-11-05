@@ -167,6 +167,15 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
 
   call echo_tddft_variables()
 
+  if( include_etf_in_ecp_ ) then
+    if( excit_type%form /= EXCIT_PROJECTILE_W_BASIS ) &
+      call die('realtime_tddft_propagation: include_etf_in_ecp requires a projectile with basis functions (excit_name=ION)')
+    ! exp(i v.r) increases the angular momentum content of the integrand
+    if( nelement_ecp > 0 .AND. NORM2(vel_nuclei(:, ncenter_nuclei)) > 1.0_dp .AND. nangular_ecp < 110 ) then
+      call issue_warning('include_etf_in_ecp with a fast projectile: consider ecp_quality=''very high''')
+    end if
+  end if
+
   call clean_allocate('Overlap matrix S for TDDFT', s_matrix, basis%nbf, basis%nbf)
   call clean_allocate('Time derivative matrix D for TDDFT', d_matrix, basis%nbf, basis%nbf)
   call clean_allocate('Kinetic operator T for TDDFT', hamiltonian_kinetic, basis%nbf, basis%nbf)
@@ -232,7 +241,7 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
   if( read_tddft_restart_ .AND. restart_tddft_is_correct ) then
     if( .NOT. moving_basis ) then
       do ispin=1, nspin
-        c_matrix_cmplx(:, :, ispin) = MATMUL( x_matrix(:, :) , c_matrix_orth_cmplx(:, :, ispin) )
+        call x_times_c_orth(x_matrix, c_matrix_orth_cmplx(:, :, ispin), c_matrix_cmplx(:, :, ispin))
       end do
     end if
   end if
@@ -285,7 +294,8 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
     if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) then
       select case(capitalize(tddft_wfn_t0))
       case('STATIONARY')
-        ! initialize the wavefunctions to be the eigenstates of M = H - i*D + m*v**2*S
+        ! initialize the wavefunctions to be the eigenstates of M = H - i*D + (½ m v² + tddft_energy_shift) * Pi
+        ! with Pi = S_{:,P} * S_PP^-1 * S_{P,:} the projector onto the projectile basis functions
         ! which are also that of  U = S**-1 * ( H - i*D )
         call stationary_c_matrix(basis,               &
                                  time_min,            &
@@ -705,6 +715,7 @@ subroutine echo_tddft_variables()
   write(stdout, '(2x,a32,2x,es16.8)') 'Time step:', time_step
   write(stdout, '(2x,a32,2x,i8)') 'Number of time steps:', NINT((time_sim)/time_step)
   write(stdout, '(2x,a32,6x,l1)') 'Moving basis:', moving_basis
+  write(stdout, '(2x,a32,6x,l1)') 'ETF in projectile ECP:', include_etf_in_ecp_
   write(stdout, '(2x,a32,6x,a)')  'Initial wavefunctions:', TRIM(tddft_wfn_t0)
   write(stdout, '(2x,a32,2x,f14.6)') 'Charge:', tddft_charge
   write(stdout, '(2x,a32,6x,a)')      'Predictor-corrector:', TRIM(tddft_predictor_corrector)
@@ -763,14 +774,19 @@ subroutine stationary_c_matrix(basis,               &
   complex(dp), intent(inout)       :: h_small_cmplx(:, :, :)
   type(energy_contributions), intent(inout) :: en_tddft
   !====
-  integer, parameter             :: nhist=4
-  integer                       :: ihist, icycle, ncycle_max = 50
+  integer, parameter            :: nhist_diis = 6
+  integer                       :: ihist, nhist_current, icycle, ncycle_max = 50
   integer                       :: ispin, istate, nstate
   complex(dp), allocatable       :: p_matrix_cmplx(:, :, :)
   complex(dp), allocatable       :: m_matrix_small(:, :, :) ! M' = X**H * ( H - i*D ) * X
-  complex(dp), allocatable       :: m_eigenvec_small(:, :, :), m_eigenvector(:, :, :)
-  complex(dp), allocatable       :: m_tmp(:, :, :)
+  complex(dp), allocatable       :: m_eigenvec_small(:, :, :)
+  complex(dp), allocatable       :: m_hist(:, :, :, :), res_hist(:, :, :, :)
+  complex(dp), allocatable       :: a_occ(:, :), ma_occ(:, :), mp_orth(:, :)
+  real(dp), allocatable          :: a_matrix(:, :), alpha_diis(:)
   real(dp)                      :: rms
+  type(energy_contributions)    :: en_scf
+  real(dp), allocatable          :: h_ecp_static(:, :)
+  complex(dp), allocatable       :: h_ecp_etf(:, :)
   !====
 
   nstate = SIZE(occupation(:, :), DIM=1)
@@ -778,43 +794,48 @@ subroutine stationary_c_matrix(basis,               &
 
   call setup_density_matrix_cmplx(c_matrix_cmplx, occupation, p_matrix_cmplx)
   allocate( p_matrix_cmplx_hist, SOURCE = p_matrix_cmplx(:, :, :) )
-  allocate( h_hist_cmplx(basis%nbf, basis%nbf, nspin, nhist) )
-  do ihist=1, nhist
-    h_hist_cmplx(:, :, :, ihist) = h_cmplx(:, :, :)
-  end do
+
+  ! Energies of the SCF state at t0, used as a reference for the boost diagnostic
+  en_scf = en_tddft
+  ! The reference is the static atom: remove the ETF contribution of the projectile ECP evaluated on the SCF density
+  if( include_etf_in_ecp_ .AND. nelement_ecp > 0 ) then
+    allocate(h_ecp_static(basis%nbf, basis%nbf), h_ecp_etf(basis%nbf, basis%nbf))
+    h_ecp_static(:, :) = 0.0_dp
+    h_ecp_etf(:, :)    = (0.0_dp, 0.0_dp)
+    call setup_nucleus_ecp(basis, h_ecp_static, [ncenter_nuclei])
+    call setup_nucleus_ecp_etf(basis, h_ecp_etf, [ncenter_nuclei])
+    en_scf%excit = en_scf%excit - REAL( SUM( h_ecp_etf(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp) &
+                                + SUM( h_ecp_static(:, :) * REAL(SUM(p_matrix_cmplx(:, :, :), DIM=3), dp) )
+    deallocate(h_ecp_static, h_ecp_etf)
+  end if
+
+  allocate( m_matrix_small(nstate, nstate, nspin) )
+  allocate( m_eigenvec_small(nstate, nstate, nspin) )
+  allocate( m_hist(nstate, nstate, nspin, nhist_diis) )
+  allocate( res_hist(nstate, nstate, nspin, nhist_diis) )
+  allocate( a_occ(nstate, nocc), ma_occ(nstate, nocc), mp_orth(nstate, nstate) )
+  nhist_current = 0
+
+  call setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_matrix_small)
 
   ! Self-consistency loop for C(t0)
-  ! M = H - iD + mv**2*S is Hermitian at t0 if the projectile and the target do not overlap
+  ! M = H - iD + (½ m v² + tddft_energy_shift) * Pi is Hermitian at t0 if the projectile and the target do not overlap
   do icycle = 1, ncycle_max
 
     write(stdout, '(/,1x,a)')
     write(stdout, *) '=============== Stationary state iteration', icycle, '==============='
     write(stdout, '(/,1x,a)')
 
-    allocate( m_matrix_small, MOLD = h_small_cmplx )
-    allocate( m_eigenvec_small, MOLD = h_small_cmplx )
-    allocate( m_eigenvector(basis%nbf, nstate, nspin), m_eigenval(nstate, nspin) )
-    allocate( m_tmp(basis%nbf, basis%nbf, nspin))
+    allocate( m_eigenval(nstate, nspin) )
 
     do ispin=1, nspin
-      ! in ortho basis : M' = X**H * ( H-iD+(mv**2+ deltaE)*S ) * X
-      m_tmp(:, :, ispin)  = h_cmplx(:, :, ispin) - im * d_matrix(:, :)
-      !FBFB Why (1/2) m v**2 ?
-      m_tmp(basis_t%nbf + 1:, basis_t%nbf + 1:, ispin)  = m_tmp(basis_t%nbf + 1:, basis_t%nbf + 1:, ispin) &
-            + (0.5*SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * s_matrix(basis_t%nbf + 1:, basis_t%nbf + 1:)
-
-      m_eigenvector(:, :, ispin)  = MATMUL( m_tmp(:, :, ispin), x_matrix(:, :) )
-      m_matrix_small(:, :, ispin) = MATMUL( TRANSPOSE(x_matrix(:, :)), m_eigenvector(:, :, ispin) )
       ! diagonalize M'(t0) to get eigenstates C'(t0) for MB propagation
-
-      ! Diagonalization assumes Hermitianity of m_matrix_small
       call diagonalize( postscf_diago_flavor, m_matrix_small(:, :, ispin), &
                         m_eigenval(:, ispin), m_eigenvec_small(:, :, ispin) )
-      ! M = X * M'
-      m_eigenvector(:, :, ispin) = MATMUL( x_matrix(:, :) , m_eigenvec_small(:, :, ispin) )
+      ! C = X * C'
+      call x_times_c_orth(x_matrix, m_eigenvec_small(:, 1:nocc, ispin), c_matrix_cmplx(:, 1:nocc, ispin))
     end do
 
-    c_matrix_cmplx(:, 1:nocc, :) = m_eigenvector(:, 1:nocc, :)
     c_matrix_orth_cmplx(:, 1:nocc, :) = m_eigenvec_small(:, 1:nocc, :)
     if( nspin > 1 ) then
       write(stdout, '(a30,3(2x,a10))') 'Propagator eigenvalues (eV)', ' ', 'occupation'
@@ -825,8 +846,6 @@ subroutine stationary_c_matrix(basis,               &
     do istate=1, MIN(nocc+5, nstate)
       write(stdout, '(4x,4(2x,f12.6))') m_eigenval(istate, :)*Ha_eV, occupation(istate, :)
     end do
-    deallocate(m_matrix_small)
-    deallocate(m_eigenvec_small, m_eigenvector, m_tmp)
     deallocate(m_eigenval)
 
     call setup_hamiltonian_cmplx(basis,                    &
@@ -846,31 +865,235 @@ subroutine stationary_c_matrix(basis,               &
     en_tddft%id = REAL( SUM( im*d_matrix(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp)
 
     if( icycle > 1 ) then
-      rms = SQRT( SUM(( p_matrix_cmplx(:, :, :) - p_matrix_cmplx_hist(:, :, :) )**2) ) * SQRT( REAL(nspin, dp) )
+      rms = SQRT( SUM( ABS( p_matrix_cmplx(:, :, :) - p_matrix_cmplx_hist(:, :, :) )**2 ) ) * SQRT( REAL(nspin, dp) )
       write(stdout, '(1x,a,es14.6)') 'Changes in density matrix: ', rms
       if( rms < tolscf_tddft ) then
         write(stdout, '(1x,a,/)') "=== CONVERGENCE REACHED ==="
+        call stationary_boost_diagnostic(s_matrix, en_scf, en_tddft, p_matrix_cmplx)
         exit
       else
         if( icycle == ncycle_max ) call die("stationary_c_matrix: === TDDFT CONVERGENCE NOT REACHED ===")
       end if
     end if
+    p_matrix_cmplx_hist(:, :, :) = p_matrix_cmplx(:, :, :)
 
     !
-    ! History mixing to damp the charge oscillations (poor man solution)
+    ! Pulay DIIS on M' with the commutator residual R = M' P' - P' M' (orthonormal basis)
     !
-    p_matrix_cmplx_hist(:, :, :) = p_matrix_cmplx(:, :, :)
-    do ihist=nhist, 2, -1
-      h_hist_cmplx(:, :, :, ihist) = h_hist_cmplx(:, :, :, ihist-1)
+    do ihist=nhist_diis, 2, -1
+      m_hist(:, :, :, ihist)   = m_hist(:, :, :, ihist-1)
+      res_hist(:, :, :, ihist) = res_hist(:, :, :, ihist-1)
     end do
-    h_hist_cmplx(:, :, :, 1) = h_cmplx(:, :, :)
-    ! Simple mixing of H over the last nhist iterations
-    h_cmplx = SUM( h_hist_cmplx(:, :, :, :) , DIM=4) / REAL(nhist, dp)
+    nhist_current = MIN(nhist_current + 1, nhist_diis)
+
+    call setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_hist(:, :, :, 1))
+    do ispin=1, nspin
+      ! P' = A * A**H  with A = C' * SQRT(f):  M' P' = ( M' A ) * A**H
+      do istate=1, nocc
+        a_occ(:, istate) = c_matrix_orth_cmplx(:, istate, ispin) * SQRT(occupation(istate, ispin))
+      end do
+      call ZGEMM('N', 'N', nstate, nocc, nstate, (1.0_dp, 0.0_dp), m_hist(1, 1, ispin, 1), nstate, a_occ, nstate, &
+                 (0.0_dp, 0.0_dp), ma_occ, nstate)
+      call ZGEMM('N', 'C', nstate, nstate, nocc, (1.0_dp, 0.0_dp), ma_occ, nstate, a_occ, nstate, &
+                 (0.0_dp, 0.0_dp), mp_orth, nstate)
+      ! M' and P' are hermitian: P' M' = ( M' P' )**H
+      res_hist(:, :, ispin, 1) = mp_orth(:, :) - CONJG(TRANSPOSE(mp_orth(:, :)))
+    end do
+    ! Former coding:
+    ! p_orth(:, :) = MATMUL( c_matrix_orth_cmplx(:, 1:nocc, ispin) * SPREAD(occupation(1:nocc, ispin), 1, nstate), &
+    !                        CONJG(TRANSPOSE(c_matrix_orth_cmplx(:, 1:nocc, ispin))) )
+    ! mp_orth(:, :) = MATMUL( m_hist(:, :, ispin, 1), p_orth(:, :) )
+
+    allocate(a_matrix(nhist_current+1, nhist_current+1), alpha_diis(nhist_current))
+    do ihist=1, nhist_current
+      a_matrix(ihist, 1:nhist_current) = [( REAL( SUM( CONJG(res_hist(:, :, :, ihist)) * res_hist(:, :, :, istate) ), dp ), &
+                                            istate=1, nhist_current )]
+    end do
+    write(stdout, '(1x,a,30(2x,es12.5))') 'DIIS residuals:', &
+                                          ( SQRT(a_matrix(ihist, ihist)), ihist=1, nhist_current )
+    ! Scale to reduce the conditioning issues when the residuals get small
+    a_matrix(1:nhist_current, 1:nhist_current) = a_matrix(1:nhist_current, 1:nhist_current) &
+                                                 / MAXVAL( [( a_matrix(ihist, ihist), ihist=1, nhist_current )] )
+    a_matrix(1:nhist_current, nhist_current+1) = -1.0_dp
+    a_matrix(nhist_current+1, 1:nhist_current) = -1.0_dp
+    a_matrix(nhist_current+1, nhist_current+1) =  0.0_dp
+    call invert(a_matrix)
+    alpha_diis(:) = -a_matrix(1:nhist_current, nhist_current+1)
+    write(stdout, '(1x,a,30(2x,f12.6))') 'Alpha DIIS:    ', alpha_diis(:)
+
+    m_matrix_small(:, :, :) = (0.0_dp, 0.0_dp)
+    do ihist=1, nhist_current
+      m_matrix_small(:, :, :) = m_matrix_small(:, :, :) + alpha_diis(ihist) * m_hist(:, :, :, ihist)
+    end do
+    deallocate(a_matrix, alpha_diis)
 
   end do
-  deallocate(p_matrix_cmplx, p_matrix_cmplx_hist, h_hist_cmplx)
+  deallocate(p_matrix_cmplx, p_matrix_cmplx_hist)
+  deallocate(m_matrix_small, m_eigenvec_small, m_hist, res_hist, a_occ, ma_occ, mp_orth)
 
 end subroutine stationary_c_matrix
+
+
+!=========================================================================
+! Compare the energy gained by the stationary state with respect to the SCF state
+! with the kinetic energy N_P v² / 2 of the electrons traveling with the projectile.
+! Without electron translation factor in the moving basis, only part of it can be recovered.
+! Meaningful only when the projectile starts far from the target.
+!
+subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx)
+  real(dp), intent(in)                   :: s_matrix(:, :)
+  type(energy_contributions), intent(in) :: en_scf, en_stat
+  complex(dp), intent(in)                :: p_matrix_cmplx(:, :, :)
+  !=====
+  real(dp)                 :: etot_scf, etot_stat, ekin_boost, ratio, vv, nelect_p
+  integer                  :: nbf_t
+  integer                  :: nbf
+  real(dp), allocatable    :: s_sqrt(:, :), p_real(:, :), ps_sqrt(:, :)
+  character(len=200)       :: msg
+  !=====
+
+  vv = NORM2(vel_nuclei(:, ncenter_nuclei))
+
+  ! Lowdin population of the projectile basis functions: sum_{mu in P} ( S^½ P S^½ )_{mu mu}
+  ! Only the real part of P contributes since S^½ is real and P hermitian
+  nbf   = SIZE(p_matrix_cmplx, DIM=1)
+  nbf_t = basis_t%nbf
+  allocate(s_sqrt, MOLD=s_matrix)
+  call setup_sqrt_overlap(s_matrix, s_sqrt)
+  allocate(p_real(nbf, nbf), ps_sqrt(nbf, nbf-nbf_t))
+  p_real(:, :) = REAL( SUM(p_matrix_cmplx(:, :, :), DIM=3), dp)
+  nelect_p = 0.0_dp
+  if( nbf > nbf_t ) then
+    call DGEMM('N', 'N', nbf, nbf-nbf_t, nbf, 1.0d0, p_real, nbf, s_sqrt(1, nbf_t+1), nbf, 0.0d0, ps_sqrt, nbf)
+    nelect_p = SUM( s_sqrt(:, nbf_t+1:) * ps_sqrt(:, :) )
+  end if
+  deallocate(p_real, ps_sqrt, s_sqrt)
+
+  etot_scf  = en_scf%nucleus + en_scf%kinetic + en_scf%nuc_nuc + en_scf%hartree &
+             + en_scf%exx_hyb + en_scf%xc + en_scf%excit
+  etot_stat = en_stat%nucleus + en_stat%kinetic + en_stat%nuc_nuc + en_stat%hartree &
+             + en_stat%exx_hyb + en_stat%xc + en_stat%excit
+  ekin_boost = 0.5_dp * nelect_p * vv**2
+
+  write(stdout, '(1x,a)') '=== Stationary state of the moving projectile ==='
+  write(stdout, '(1x,a,f16.6)') 'Projectile velocity (a.u.):                      ', vv
+  write(stdout, '(1x,a,f16.6)') 'Electrons on the projectile (Lowdin):            ', nelect_p
+  write(stdout, '(1x,a,f16.6)') 'Energy change with respect to the SCF state (Ha):', etot_stat - etot_scf
+  write(stdout, '(1x,a,f16.6)') 'Kinetic energy of the traveling electrons (Ha):  ', ekin_boost
+  write(stdout, '(1x,a,f16.6)') 'XC energy change with respect to the SCF state:  ', en_stat%xc - en_scf%xc
+
+  if( print_yaml_ .AND. is_iomaster ) then
+    write(unit_yaml, '(/,a)') 'rt-tddft stationary state:'
+    write(unit_yaml, '(4x,a)') 'unit: Ha'
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'projectile electrons:', nelect_p
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'energy change:', etot_stat - etot_scf
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'boost energy:', ekin_boost
+  end if
+
+  ! No diagnostic for a bare projectile or a negligible boost
+  if( nelect_p < 0.5_dp .OR. ekin_boost < 1.0e-3_dp ) then
+    write(stdout, '(1x,a,/)') 'No boost diagnostic: negligible number of traveling electrons or velocity'
+    return
+  end if
+  ! Without the ETF, a non-local ECP on the projectile breaks the Galilean invariance:
+  ! the exact energy change is not N_P v² / 2 any more
+  if( nelement_ecp > 0 .AND. .NOT. include_etf_in_ecp_ ) then
+    if( ANY( ABS( element_ecp(:) - zatom(ncenter_nuclei) ) < 1.0e-5_dp ) ) then
+      write(stdout, '(1x,a,/)') 'No boost diagnostic for a projectile with ECP: requires include_etf_in_ecp=''yes'''
+      return
+    end if
+  end if
+
+  ratio = ( etot_stat - etot_scf ) / ekin_boost
+  write(stdout, '(1x,a,f16.6)') 'Ratio (1 for a complete basis):                  ', ratio
+  write(stdout, '(1x,a,/)') '(meaningful when the projectile starts far from the target)'
+
+  ! A ratio well above 1 rather signals that the target-projectile interaction dominates
+  if( ratio < 0.8_dp ) then
+    write(msg, '(a,i4,a)') 'stationary state: the basis recovers ', NINT(100.0_dp * ratio), &
+          '% of the kinetic energy of the electrons traveling with the projectile. Consider a boost-polarized basis'
+    call issue_warning(msg)
+  end if
+
+end subroutine stationary_boost_diagnostic
+
+
+!=========================================================================
+! M' = X**T * ( H - i*D + (½ m v² + tddft_energy_shift) * Pi ) * X
+! with Pi = S_{:,P} * S_PP^-1 * S_{P,:} the projector onto the projectile basis functions
+! made hermitian from its lower triangle (as read by the hermitian eigensolver)
+!
+subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_matrix_small)
+  complex(dp), intent(in)  :: h_cmplx(:, :, :)
+  real(dp), intent(in)     :: d_matrix(:, :)
+  real(dp), intent(in)     :: s_matrix(:, :)
+  real(dp), intent(in)     :: x_matrix(:, :)
+  complex(dp), intent(out) :: m_matrix_small(:, :, :)
+  !=====
+  integer                  :: ispin, nbf, nbf_t, nstate, istate, jstate
+  complex(dp), allocatable :: m_tmp(:, :)
+  real(dp), allocatable    :: projector(:, :)
+  !=====
+
+  nbf    = SIZE(x_matrix, DIM=1)
+  nstate = SIZE(x_matrix, DIM=2)
+  nbf_t  = basis_t%nbf
+  allocate(m_tmp, MOLD=h_cmplx(:, :, 1))
+  allocate(projector(nbf, nbf))
+  call setup_projectile_projector(s_matrix, nbf_t, projector)
+
+  do ispin=1, SIZE(h_cmplx, DIM=3)
+    m_tmp(:, :)  = h_cmplx(:, :, ispin) - im * d_matrix(:, :)
+    ! Without ETF in the basis, -iD = -v.p lowers the projectile states by ½ m v²:
+    ! shift them back with the projector onto the projectile basis functions
+    m_tmp(:, :)  = m_tmp(:, :) &
+          + (0.5_dp * SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * projector(:, :)
+
+    ! M' = X**T * M * X  (X is real and M is not hermitian)
+    call transform_general_ortho(x_matrix, m_tmp, m_matrix_small(:, :, ispin))
+
+    do jstate=1, SIZE(m_matrix_small, DIM=2)
+      m_matrix_small(jstate, jstate, ispin) = REAL(m_matrix_small(jstate, jstate, ispin), dp)
+      do istate=jstate+1, SIZE(m_matrix_small, DIM=1)
+        m_matrix_small(jstate, istate, ispin) = CONJG(m_matrix_small(istate, jstate, ispin))
+      end do
+    end do
+  end do
+
+  deallocate(m_tmp, projector)
+
+end subroutine setup_stationary_operator
+
+
+!=========================================================================
+! M' = X**T * M * X  for a real X and a general complex M (not necessarily hermitian)
+!
+subroutine transform_general_ortho(x_matrix, m_cmplx, m_small_cmplx)
+  real(dp), intent(in)     :: x_matrix(:, :)
+  complex(dp), intent(in)  :: m_cmplx(:, :)
+  complex(dp), intent(out) :: m_small_cmplx(:, :)
+  !=====
+  integer               :: nbf, nstate
+  real(dp), allocatable :: x_tmp(:, :), m_part(:, :), mx_part(:, :), m_small_re(:, :), m_small_im(:, :)
+  !=====
+
+  nbf    = SIZE(x_matrix, DIM=1)
+  nstate = SIZE(x_matrix, DIM=2)
+  allocate(x_tmp(nbf, nstate), m_part(nbf, nbf), mx_part(nbf, nstate))
+  allocate(m_small_re(nstate, nstate), m_small_im(nstate, nstate))
+  x_tmp(:, :) = x_matrix(:, :)
+
+  m_part(:, :) = REAL(m_cmplx(:, :), dp)
+  call DGEMM('N', 'N', nbf, nstate, nbf, 1.0d0, m_part, nbf, x_tmp, nbf, 0.0d0, mx_part, nbf)
+  call DGEMM('T', 'N', nstate, nstate, nbf, 1.0d0, x_tmp, nbf, mx_part, nbf, 0.0d0, m_small_re, nstate)
+  m_part(:, :) = AIMAG(m_cmplx(:, :))
+  call DGEMM('N', 'N', nbf, nstate, nbf, 1.0d0, m_part, nbf, x_tmp, nbf, 0.0d0, mx_part, nbf)
+  call DGEMM('T', 'N', nstate, nstate, nbf, 1.0d0, x_tmp, nbf, mx_part, nbf, 0.0d0, m_small_im, nstate)
+  m_small_cmplx(:, :) = CMPLX(m_small_re(:, :), m_small_im(:, :), dp)
+
+  deallocate(x_tmp, m_part, mx_part, m_small_re, m_small_im)
+
+end subroutine transform_general_ortho
 
 
 !=========================================================================
@@ -994,8 +1217,10 @@ subroutine setup_mb_force(basis, s_matrix, c_matrix_cmplx, h_cmplx, occupation, 
   real(dp), allocatable       :: Bdagger(:, :)
   complex(dp), allocatable    :: DboldA1(:, :, :, :)
   real(dp), allocatable       :: cc_matrix(:, :, :)  ! cc_matrix corresponds to C^A_\alpha\beta in Kunert-Schmidt EPJ-D (2003)
-  complex(dp), allocatable    :: m_matrix(:, :, :)   ! effective propagation operation S**-1 * ( H - iD)
+  real(dp), allocatable       :: m_matrix_re(:, :, :), m_matrix_im(:, :, :)  ! effective propagation operation S**-1 * ( H - iD)
+  real(dp), allocatable       :: mat_re(:, :), mat_im(:, :)
   complex(dp)                :: ctmp(3)
+  integer                    :: nbf
   real(dp)                   :: h_nuc_grad(basis%nbf, basis%nbf, ncenter_nuclei+1, 3)
   real(dp)                   :: h_kin_grad(basis%nbf, basis%nbf, 3)
   !=====
@@ -1007,10 +1232,12 @@ subroutine setup_mb_force(basis, s_matrix, c_matrix_cmplx, h_cmplx, occupation, 
   s_matrix_inv(:, :) = s_matrix(:, :)
   call invert(s_matrix_inv)
 
-  allocate(BboldAdagger(basis%nbf, basis%nbf, 3))
-  allocate(DboldA1(basis%nbf, basis%nbf, nspin, 3))
-  allocate(Bdagger(basis%nbf, basis%nbf))
-  allocate(m_matrix(basis%nbf, basis%nbf, nspin))
+  nbf = basis%nbf
+  allocate(BboldAdagger(nbf, nbf, 3))
+  allocate(DboldA1(nbf, nbf, nspin, 3))
+  allocate(Bdagger(nbf, nbf))
+  allocate(m_matrix_re(nbf, nbf, nspin), m_matrix_im(nbf, nbf, nspin))
+  allocate(mat_re(nbf, nbf), mat_im(nbf, nbf))
 
   call setup_overlap_grad(basis, BboldAdagger)
 
@@ -1024,18 +1251,32 @@ subroutine setup_mb_force(basis, s_matrix, c_matrix_cmplx, h_cmplx, occupation, 
                     + basis%bff(ibf)%v0(3) * BboldAdagger(ibf, :, 3)
   end do
  
-  ! M = S^{-1} * ( H - i D )
+  ! M = S^{-1} * ( H - i D )  with D = Bdagger**T
+  ! S^{-1} is real: real and imaginary parts of M are obtained separately
   do ispin=1, nspin
-    m_matrix(:, :, ispin) = h_cmplx(:, :, ispin) - im * TRANSPOSE(Bdagger(:, :))
-    m_matrix(:, :, ispin) = MATMUL( s_matrix_inv(:, :) , m_matrix(:, :, ispin) )
+    mat_re(:, :) = REAL(h_cmplx(:, :, ispin), dp)
+    mat_im(:, :) = AIMAG(h_cmplx(:, :, ispin)) - TRANSPOSE(Bdagger(:, :))
+    call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, s_matrix_inv, nbf, mat_re, nbf, 0.0d0, m_matrix_re(1, 1, ispin), nbf)
+    call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, s_matrix_inv, nbf, mat_im, nbf, 0.0d0, m_matrix_im(1, 1, ispin), nbf)
   end do
-  
+  ! Former coding:
+  ! m_matrix(:, :, ispin) = h_cmplx(:, :, ispin) - im * TRANSPOSE(Bdagger(:, :))
+  ! m_matrix(:, :, ispin) = MATMUL( s_matrix_inv(:, :) , m_matrix(:, :, ispin) )
+
+  ! DboldA1 = Bbold_A**dagger * M + h.c.   with a real Bbold_A**dagger
   do idir=1, 3
     do ispin=1, nspin
-      DboldA1(:, :, ispin, idir) = MATMUL( BboldAdagger(:, :, idir), m_matrix(:, :, ispin) ) 
+      call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, BboldAdagger(1, 1, idir), nbf, m_matrix_re(1, 1, ispin), nbf, &
+                 0.0d0, mat_re, nbf)
+      call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, BboldAdagger(1, 1, idir), nbf, m_matrix_im(1, 1, ispin), nbf, &
+                 0.0d0, mat_im, nbf)
+      DboldA1(:, :, ispin, idir) = CMPLX(mat_re(:, :), mat_im(:, :), dp)
       DboldA1(:, :, ispin, idir) = DboldA1(:, :, ispin, idir) + TRANSPOSE( CONJG(DboldA1(:, :, ispin, idir)) )
     end do
   end do
+  ! Former coding:
+  ! DboldA1(:, :, ispin, idir) = MATMUL( BboldAdagger(:, :, idir), m_matrix(:, :, ispin) )
+  deallocate(m_matrix_re, m_matrix_im, mat_re, mat_im)
 
   ! F = Tr( DboldA1 * P )
   ctmp(:) = 0.0_dp
@@ -1520,7 +1761,7 @@ subroutine predictor_corrector(basis,                  &
                                                   + extrap_coefs(iextr) * h_small_hist_cmplx(:, :, :, iextr)
     end do
 
-    !--2--LOCAL LINEAR INTERPOLATION----| h_cmplx in the 1/2 of the current time interval
+    !--2--LOCAL LINEAR INTERPOLATION----| h_cmplx in the ½ of the current time interval
     h_small_hist_cmplx(:, :, :, tddft_history+1) = 0.5_dp * ( h_small_hist_cmplx(:, :, :, tddft_history) &
                                                          + h_small_hist_cmplx(:, :, :, tddft_history+2) )
 
@@ -1550,7 +1791,7 @@ subroutine predictor_corrector(basis,                  &
                                    h_cmplx, en_tddft)
 
       c_matrix_orth_hist_cmplx(:, :, :, 1) = c_matrix_orth_cmplx(:, :, :)
-      !--2B--LOCAL LINEAR INTERPOLATION----| h_cmplx in the 1/2 of the current time interval
+      !--2B--LOCAL LINEAR INTERPOLATION----| h_cmplx in the ½ of the current time interval
       h_small_hist_cmplx(:, :, :, tddft_history+1) = 0.5_dp * ( h_small_hist_cmplx(:, :, :, tddft_history) &
                                                             + h_small_hist_cmplx(:, :, :, tddft_history+2) )
 
@@ -1565,7 +1806,7 @@ subroutine predictor_corrector(basis,                  &
 
     !close(file_iter_norm)
 
-    !--5--PROPAGATION----| C(0)---U[H(1/2)]--->C(1)
+    !--5--PROPAGATION----| C(0)---U[H(½)]--->C(1)
     call propagate_orth(nstate, basis, time_step, c_matrix_orth_hist_cmplx(:, :, :, 1), &
                         c_matrix_cmplx, h_small_hist_cmplx(:, :, :, tddft_history+1), x_matrix, tddft_propagator)
 
@@ -1616,7 +1857,7 @@ subroutine predictor_corrector(basis,                  &
       !**COMPARISON**
     end do ! i_iter
 
-    !--5--PROPAGATION----| C(0)---U[H(1/2)]--->C(!1)
+    !--5--PROPAGATION----| C(0)---U[H(½)]--->C(!1)
     call propagate_orth(nstate, basis, time_step, c_matrix_orth_cmplx, c_matrix_cmplx, &
                          h_small_hist_cmplx(:, :, :, tddft_history:tddft_history+1), x_matrix, "ETRS")
 
@@ -1775,7 +2016,7 @@ subroutine print_in_tddft_files(time_cur, itau)
   end if
 
   select case(excit_type%form)
-  case(EXCIT_PROJECTILE, EXCIT_PROJECTILE_W_BASIS)
+  case(EXCIT_PROJECTILE_WO_BASIS, EXCIT_PROJECTILE_W_BASIS)
     write(file_time_data, "(f10.4,*(2x,es16.8e3))") &
        time_cur, en_tddft%total, xatom(:, ncenter_nuclei), en_tddft%nuc_nuc, en_tddft%nucleus, &
        en_tddft%kinetic, en_tddft%hartree, en_tddft%exx_hyb, en_tddft%xc, &
@@ -1817,7 +2058,7 @@ subroutine open_tddft_files()
 
 
   select case(excit_type%form)
-  case(EXCIT_PROJECTILE, EXCIT_PROJECTILE_W_BASIS)
+  case(EXCIT_PROJECTILE_WO_BASIS, EXCIT_PROJECTILE_W_BASIS)
     write(file_time_data, "(a10,14(a18))") &
             "# time(au)", "e_total", "x_proj", "y_proj", "z_proj", "enuc_nuc", "enuc_wo_proj", "ekin", "ehart", &
             "eexx_hyb", "exc", "enuc_proj", "e_iD", "work_proj_noncnsrv", "work_proj_cnsrv"
@@ -2338,12 +2579,45 @@ subroutine propagate_nonortho(time_step_cur, s_matrix, d_matrix, c_matrix_cmplx,
   complex(dp), allocatable    :: m_matrix_cmplx(:, :) ! M = S**-1 * ( H - i*D )
   complex(dp), allocatable    :: u_matrix_cmplx(:, :), c_matrix_previous_cmplx(:, :)
   real(dp), allocatable       :: s_matrix_inverse(:, :)
+  !==variables for the CN propagator in the space kept by the overcompleteness filter
+  logical                    :: filtered
+  integer                    :: nkept, istate, info
+  integer, allocatable        :: ipiv(:)
+  real(dp), allocatable       :: s_eigval(:), s_eigvec(:, :), x_kept(:, :), xs_kept(:, :), c_part(:, :), c_orth_part(:, :)
+  complex(dp), allocatable    :: c_orth(:, :), h_orth(:, :)
+  logical, save              :: filtered_note_written = .FALSE.
   !=====
 
   nbf = SIZE(s_matrix, DIM=1)
   nocc = SIZE(c_matrix_cmplx, DIM=2)
 
   call timer_tddft_propagation%start()
+
+  !
+  ! Automatic switch for CN: if S has eigenvalues below min_overlap (overcomplete basis),
+  ! propagate in the space kept by the overcompleteness filter, as the rest of the code does
+  filtered = .FALSE.
+  if( tddft_propagator == 'CN' ) then
+    allocate(s_eigval(nbf), s_eigvec(nbf, nbf))
+    call diagonalize(' ', s_matrix, s_eigval, s_eigvec)
+    ! Eigenvalues are sorted in ascending order
+    nkept = COUNT( s_eigval(:) > min_overlap )
+    if( nkept < nbf ) then
+      filtered = .TRUE.
+      ! X = U_kept * s_kept^-1/2  so that X**T * S * X = 1
+      allocate(x_kept(nbf, nkept), xs_kept(nkept, nbf))
+      do istate=1, nkept
+        x_kept(:, istate) = s_eigvec(:, nbf-nkept+istate) / SQRT( s_eigval(nbf-nkept+istate) )
+      end do
+      ! X**T * S
+      call DGEMM('T', 'N', nkept, nbf, nbf, 1.0d0, x_kept, nbf, s_matrix, nbf, 0.0d0, xs_kept, nkept)
+      if( .NOT. filtered_note_written ) then
+        write(stdout, '(1x,a,i6,a,i6,a)') 'CN propagation in the filtered space: ', nkept, ' among ', nbf, ' functions'
+        filtered_note_written = .TRUE.
+      end if
+    end if
+    deallocate(s_eigval, s_eigvec)
+  end if
 
   do ispin=1, nspin
 
@@ -2352,6 +2626,40 @@ subroutine propagate_nonortho(time_step_cur, s_matrix, d_matrix, c_matrix_cmplx,
     case('CN')
       !! C(t+dt) = U(t, t+dt) * C(t)
       !! U = [S + i * dt/2 * ( H - i*D )]^-1 * [S - i * dt/2 * ( H - i*D )]
+
+      if( filtered ) then
+        !
+        ! Same equation projected onto the kept space: C = X C'  with  C' = X**T S C
+        ! ( 1 + i dt/2 H' ) C'_new = ( 1 - i dt/2 H' ) C'  with  H' = X**T ( H - i*D ) X
+        allocate(c_part(nbf, nocc), c_orth_part(nkept, nocc), c_orth(nkept, nocc))
+        c_part(:, :) = REAL(c_matrix_cmplx(:, :, ispin), dp)
+        call DGEMM('N', 'N', nkept, nocc, nbf, 1.0d0, xs_kept, nkept, c_part, nbf, 0.0d0, c_orth_part, nkept)
+        c_orth(:, :) = c_orth_part(:, :)
+        c_part(:, :) = AIMAG(c_matrix_cmplx(:, :, ispin))
+        call DGEMM('N', 'N', nkept, nocc, nbf, 1.0d0, xs_kept, nkept, c_part, nbf, 0.0d0, c_orth_part, nkept)
+        c_orth(:, :) = CMPLX(REAL(c_orth(:, :), dp), c_orth_part(:, :), dp)
+        deallocate(c_part, c_orth_part)
+
+        allocate(h_orth(nkept, nkept), l_matrix_cmplx(nkept, nkept), b_matrix_cmplx(nkept, nocc), ipiv(nkept))
+        call transform_general_ortho(x_kept, h_cmplx(:, :, ispin) - im * d_matrix(:, :), h_orth)
+        l_matrix_cmplx(:, :) = im * time_step_cur / 2.0_dp * h_orth(:, :)
+        do istate=1, nkept
+          l_matrix_cmplx(istate, istate) = l_matrix_cmplx(istate, istate) + 1.0_dp
+        end do
+
+        call timer_propagate_matmul%start()
+        b_matrix_cmplx(:, :) = c_orth(:, :)
+        call ZGEMM('N', 'N', nkept, nocc, nkept, -im * time_step_cur / 2.0_dp, h_orth, nkept, &
+                   c_orth, nkept, (1.0_dp, 0.0_dp), b_matrix_cmplx, nkept)
+        if( nocc > 0 ) then
+          call ZGESV(nkept, nocc, l_matrix_cmplx, nkept, ipiv, b_matrix_cmplx, nkept, info)
+          if( info /= 0 ) call die('propagate_nonortho: ZGESV failed in the filtered CN propagator')
+        end if
+        call x_times_c_orth(x_kept, b_matrix_cmplx, c_matrix_cmplx(:, :, ispin))
+
+        deallocate(h_orth, l_matrix_cmplx, b_matrix_cmplx, ipiv, c_orth)
+
+      else
 
       allocate(l_matrix_cmplx, MOLD=h_cmplx(:, :, 1))
       allocate(b_matrix_cmplx, MOLD=h_cmplx(:, :, 1))
@@ -2380,6 +2688,8 @@ subroutine propagate_nonortho(time_step_cur, s_matrix, d_matrix, c_matrix_cmplx,
                         c_matrix_previous_cmplx, nbf, (0.0d0, 0.0d0), c_matrix_cmplx(:, :, ispin), nbf)
 
       deallocate(u_matrix_cmplx, c_matrix_previous_cmplx)
+
+      end if
 
     case('MAG2')
       allocate(b_matrix_cmplx, MOLD=h_cmplx(:, :, 1))
@@ -2414,10 +2724,46 @@ subroutine propagate_nonortho(time_step_cur, s_matrix, d_matrix, c_matrix_cmplx,
 
   end do
 
+  if( ALLOCATED(x_kept) ) deallocate(x_kept, xs_kept)
+
   call timer_tddft_propagation%stop()
 
 
 end subroutine propagate_nonortho
+
+
+!=========================================================================
+! C = X * C' with a real X: two DGEMM on the real and imaginary parts of C'
+!
+subroutine x_times_c_orth(x_matrix, c_matrix_orth_cmplx, c_matrix_cmplx)
+  real(dp), intent(in)     :: x_matrix(:, :)
+  complex(dp), intent(in)  :: c_matrix_orth_cmplx(:, :)
+  complex(dp), intent(out) :: c_matrix_cmplx(:, :)
+  !=====
+  integer               :: nbf, nstate, ncol
+  real(dp), allocatable :: m_tmpr1(:, :), m_tmpr2(:, :), x_tmp(:, :)
+  !=====
+
+  nbf    = SIZE(x_matrix, DIM=1)
+  nstate = SIZE(x_matrix, DIM=2)
+  ncol   = SIZE(c_matrix_orth_cmplx, DIM=2)
+  ! For debug, it can be interesting to have 0 electron sometimes
+  if( ncol == 0 ) return
+
+  allocate(m_tmpr1(nstate, ncol), m_tmpr2(nbf, ncol), x_tmp(nbf, nstate))
+  x_tmp(:, :) = x_matrix(:, :)
+  ! 1. Real part
+  m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :)%re
+  call DGEMM('N', 'N', nbf, ncol, nstate, 1.0d0, x_tmp(1, 1), nbf, m_tmpr1(1, 1), nstate, 0.0d0, m_tmpr2(1, 1), nbf)
+  c_matrix_cmplx(:, :)%re = m_tmpr2(:, :)
+  ! 2. Imaginary part
+  m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :)%im
+  call DGEMM('N', 'N', nbf, ncol, nstate, 1.0d0, x_tmp(1, 1), nbf, m_tmpr1(1, 1), nstate, 0.0d0, m_tmpr2(1, 1), nbf)
+  c_matrix_cmplx(:, :)%im = m_tmpr2(:, :)
+
+  deallocate(m_tmpr1, m_tmpr2, x_tmp)
+
+end subroutine x_times_c_orth
 
 
 !=========================================================================
@@ -2437,10 +2783,11 @@ subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmpl
   !=====
   integer                    :: ispin
   integer                    :: istate, jstate
+  integer                    :: info
+  integer, allocatable        :: ipiv(:)
   complex(dp), allocatable    :: m_tmp_1(:, :)
   complex(dp), allocatable    :: m_tmp_2(:, :)
   complex(dp), allocatable    :: m_tmp_3(:, :)
-  real(dp), allocatable       :: m_tmpr1(:, :), m_tmpr2(:, :)
   !==variables for the MAG2 propagator
   complex(dp), allocatable    :: a_matrix_orth_cmplx(:, :)
   real(dp)                   :: energy_tddft(nstate)
@@ -2460,22 +2807,35 @@ subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmpl
       !
       ! Crank-Nicholson propagator
 
+      ! ( 1 + i dt/2 H' ) C'^new = ( 1 - i dt/2 H' ) C'^old  solved as a linear system
       allocate(l_matrix_cmplx(nstate, nstate))
-      allocate(b_matrix_cmplx(nstate, nstate))
+      allocate(b_matrix_cmplx(nstate, nocc))
+      allocate(ipiv(nstate))
       l_matrix_cmplx(:, :) =  im * time_step_cur / 2.0_dp * h_small_cmplx(:, :, ispin)
-      b_matrix_cmplx(:, :) = -l_matrix_cmplx(:, :)
       do istate=1, nstate
-        b_matrix_cmplx(istate, istate) = b_matrix_cmplx(istate, istate) + 1.0_dp
         l_matrix_cmplx(istate, istate) = l_matrix_cmplx(istate, istate) + 1.0_dp
       end do
-      call invert(l_matrix_cmplx)
 
       call timer_propagate_matmul%start()
-      b_matrix_cmplx(:, :)            = MATMUL( l_matrix_cmplx(:, :), b_matrix_cmplx(:, :))
-      c_matrix_orth_cmplx(:, :, ispin) = MATMUL( b_matrix_cmplx(:, :), c_matrix_orth_cmplx(:, :, ispin))
+      ! b = ( 1 - i dt/2 H' ) C'^old
+      b_matrix_cmplx(:, :) = c_matrix_orth_cmplx(:, :, ispin)
+      call ZGEMM('N', 'N', nstate, nocc, nstate, -im * time_step_cur / 2.0_dp, h_small_cmplx(1, 1, ispin), nstate, &
+                 c_matrix_orth_cmplx(1, 1, ispin), nstate, (1.0_dp, 0.0_dp), b_matrix_cmplx, nstate)
+      if( nocc > 0 ) then
+        call ZGESV(nstate, nocc, l_matrix_cmplx, nstate, ipiv, b_matrix_cmplx, nstate, info)
+        if( info /= 0 ) call die('propagate_orth_ham_1: ZGESV failed in the CN propagator')
+      end if
+      c_matrix_orth_cmplx(:, :, ispin) = b_matrix_cmplx(:, :)
+
+      ! Former coding with an explicit inverse:
+      ! b_matrix_cmplx(:, :) = -l_matrix_cmplx(:, :) + 1 on the diagonal
+      ! call invert(l_matrix_cmplx)
+      ! b_matrix_cmplx(:, :)            = MATMUL( l_matrix_cmplx(:, :), b_matrix_cmplx(:, :))
+      ! c_matrix_orth_cmplx(:, :, ispin) = MATMUL( b_matrix_cmplx(:, :), c_matrix_orth_cmplx(:, :, ispin))
 
       deallocate(l_matrix_cmplx)
       deallocate(b_matrix_cmplx)
+      deallocate(ipiv)
 
     case('MAG2')
       !
@@ -2556,27 +2916,8 @@ subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmpl
                // 'Change tddft_propagator or error_prop_types value in the input file')
     end select
 
-    ! For debug, it can be interesting to have 0 electron sometimes
-    if( nocc > 0 ) then
-      !
-      ! C = X * C'
-      ! x_matrix is real, let's use this to save time
-      allocate(m_tmpr1(nstate, nocc), m_tmpr2(basis%nbf, nocc))
-      ! 1. Real part
-      m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :, ispin)%re
-      call DGEMM('N', 'N', basis%nbf, nocc, nstate, 1.0d0, x_matrix(1, 1), basis%nbf, &
-                                                     m_tmpr1(1, 1), nstate,   &
-                                               0.0d0, m_tmpr2(1, 1), basis%nbf)
-      c_matrix_cmplx(:, :, ispin)%re = m_tmpr2(:, :)
-      ! 2. Imaginary part
-      m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :, ispin)%im
-      call DGEMM('N', 'N', basis%nbf, nocc, nstate, 1.0d0, x_matrix(1, 1), basis%nbf, &
-                                                     m_tmpr1(1, 1), nstate,   &
-                                               0.0d0, m_tmpr2(1, 1), basis%nbf)
-      c_matrix_cmplx(:, :, ispin)%im = m_tmpr2(:, :)
-
-      deallocate(m_tmpr1, m_tmpr2)
-    end if
+    ! C = X * C'
+    call x_times_c_orth(x_matrix, c_matrix_orth_cmplx(:, :, ispin), c_matrix_cmplx(:, :, ispin))
 
 
     call timer_propagate_matmul%stop()
@@ -2633,7 +2974,8 @@ subroutine propagate_orth_ham_2(nstate, basis, time_step_cur, c_matrix_orth_cmpl
       call die('propagate_ortho_ham_2: invalid choice for the propagation algorithm. ' & 
                // 'Change tddft_propagator or error_prop_types value in the input file')
     end select
-    c_matrix_cmplx(:, :, ispin) = MATMUL( x_matrix(:, :) , c_matrix_orth_cmplx(:, :, ispin) )
+    ! C = X * C'
+    call x_times_c_orth(x_matrix, c_matrix_orth_cmplx(:, :, ispin), c_matrix_cmplx(:, :, ispin))
   end do
 
   call timer_tddft_propagation%stop()
@@ -2679,6 +3021,7 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
   complex(dp)          :: p_matrix_cmplx(basis%nbf, basis%nbf, nspin)
   integer              :: projectile_list(1), fixed_atom_list(ncenter_nuclei-nprojectile)
   real(dp), allocatable :: hamiltonian_projectile(:, :)
+  complex(dp), allocatable :: h_ecp_projectile_cmplx(:, :)
   !=====
 
   call timer_tddft_hamiltonian%start()
@@ -2726,7 +3069,7 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
       end do
     end if
 
-  case(EXCIT_PROJECTILE)
+  case(EXCIT_PROJECTILE_WO_BASIS)
     !
     ! Projectile excitation
 
@@ -2778,13 +3121,30 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
     projectile_list(1) = ncenter_nuclei
     allocate(hamiltonian_projectile(basis%nbf, basis%nbf))
     call setup_nucleus(basis, hamiltonian_projectile, projectile_list)
-    call setup_nucleus_ecp(basis, hamiltonian_projectile, projectile_list)
+    if( include_etf_in_ecp_ ) then
+      ! Traveling pseudopotential: the projectile non-local ECP is complex
+      allocate(h_ecp_projectile_cmplx(basis%nbf, basis%nbf))
+      h_ecp_projectile_cmplx(:, :) = (0.0_dp, 0.0_dp)
+      call setup_nucleus_ecp_etf(basis, h_ecp_projectile_cmplx, projectile_list)
+    else
+      call setup_nucleus_ecp(basis, hamiltonian_projectile, projectile_list)
+    end if
 
     do ispin=1, nspin
       hamiltonian_cmplx(:, :, ispin) = hamiltonian_cmplx(:, :, ispin) + hamiltonian_projectile(:, :)
     end do
     en_tddft%excit = REAL( SUM( hamiltonian_projectile(:, :) * SUM(p_matrix_cmplx(:, :, :), DIM=3) ), dp)
     deallocate(hamiltonian_projectile)
+
+    if( ALLOCATED(h_ecp_projectile_cmplx) ) then
+      do ispin=1, nspin
+        hamiltonian_cmplx(:, :, ispin) = hamiltonian_cmplx(:, :, ispin) + h_ecp_projectile_cmplx(:, :)
+      end do
+      ! Tr[H P] with P hermitian
+      en_tddft%excit = en_tddft%excit &
+                      + REAL( SUM( h_ecp_projectile_cmplx(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp)
+      deallocate(h_ecp_projectile_cmplx)
+    end if
 
   end select
 

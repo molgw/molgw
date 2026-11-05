@@ -1168,6 +1168,48 @@ end subroutine level_shifting_down
 
 
 !=========================================================================
+! Projector onto the space spanned by the last basis functions (the projectile ones, after nbf_t target functions)
+! in the full basis:  Pi = S_{:,P} * S_PP^-1 * S_{P,:}
+! The inverse of S_PP is restricted to the eigenvalues above min_overlap
+!
+subroutine setup_projectile_projector(s_matrix, nbf_t, projector)
+  real(dp), intent(in)  :: s_matrix(:, :)
+  integer, intent(in)   :: nbf_t
+  real(dp), intent(out) :: projector(:, :)
+  !=====
+  integer               :: nbf, nbf_p, nkept, ikept, ibf, jbf
+  real(dp), allocatable :: s_eigval(:), s_eigvec(:, :), amat(:, :), proj_tmp(:, :)
+  !=====
+
+  nbf   = SIZE(s_matrix, DIM=1)
+  nbf_p = nbf - nbf_t
+
+  allocate(s_eigval(nbf_p), s_eigvec(nbf_p, nbf_p))
+  call diagonalize(' ', s_matrix(nbf_t+1:, nbf_t+1:), s_eigval, s_eigvec)
+  ! Eigenvalues are sorted in ascending order
+  nkept = COUNT( s_eigval(:) > min_overlap )
+
+  ! Pi = A * A**T  with  A = S_{:,P} * U_kept * s_kept^-1/2
+  allocate(amat(nbf, nkept))
+  amat(:, :) = MATMUL( s_matrix(:, nbf_t+1:), s_eigvec(:, nbf_p-nkept+1:) )
+  do ikept=1, nkept
+    amat(:, ikept) = amat(:, ikept) / SQRT( s_eigval(nbf_p-nkept+ikept) )
+  end do
+  allocate(proj_tmp(nbf, nbf))
+  call DSYRK('L', 'N', nbf, nkept, 1.0_dp, amat, nbf, 0.0_dp, proj_tmp(1, 1), nbf)
+  do jbf=1, nbf
+    do ibf=jbf+1, nbf
+      proj_tmp(jbf, ibf) = proj_tmp(ibf, jbf)
+    end do
+  end do
+  projector(:, :) = proj_tmp(:, :)
+
+  deallocate(s_eigval, s_eigvec, amat, proj_tmp)
+
+end subroutine setup_projectile_projector
+
+
+!=========================================================================
 subroutine setup_x_matrix(TOL_OVERLAP, s_matrix, nstate, x_matrix)
 
   real(dp), intent(in)                :: TOL_OVERLAP

@@ -2248,7 +2248,7 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
     write(stdout, '(a,2(2x,i4))')   ' states:   ', 1, nocc_max
   end if
 
-  if( excit_type%form==EXCIT_PROJECTILE ) then
+  if( excit_type%form==EXCIT_PROJECTILE_WO_BASIS ) then
     i_max_atom=ncenter_nuclei-nprojectile
   else
     i_max_atom=ncenter_nuclei

@@ -490,7 +490,7 @@ subroutine moving_basis_set(new_basis)
   ! Projectile is always the last of atom/atom_basis list
 
   do ishell = 1, new_basis%nshell
-    if( ANY(new_basis%shell(ishell)%v0 > 1.0e-4) ) then
+    if( ANY( ABS(new_basis%shell(ishell)%v0) > 1.0e-4 ) ) then
 
       proj_iatom = new_basis%shell(ishell)%icenter
       xproj_basis(:) = xbasis(:, proj_iatom)

@@ -232,6 +232,32 @@ nh3_genuine_ri.in:
     -   gks energies/spin channel 1/6:
             reference: 0.022631
             tolerance: 0.0001
+nh3_genuine_ri_hf.in:
+    description: HF ammonia with genuine RI (exchange)
+    keywords: [HF]
+    checks:
+    -   SCF Total Energy:
+            reference: -56.1983088470
+            tolerance: 1.0e-07
+    -   Hartree Energy:
+            reference: 38.3437545730
+            tolerance: 1.0e-07
+    -   Exchange Energy:
+            reference: -7.5727093150
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -11.273827
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 3.564492
+            tolerance: 0.0001
+    checks_yaml:
+    -   scf energy/total:
+            reference: -56.1983088470
+            tolerance: 1.0e-07
+    -   scf energy/exchange:
+            reference: -7.5727093150
+            tolerance: 1.0e-07
 na2_lda.in:
     description: LDA Na2 molecule without RI
     keywords: [DFT, noRI]
@@ -583,13 +609,13 @@ zn2_ecp.in:
     keywords: [DFT, ECP]
     checks:
     -   SCF Total Energy:
-            reference: -454.2107706479
-            tolerance: 0.0005
+            reference: -454.2112141353
+            tolerance: 1.0e-06
     -   gKS HOMO energy:
-            reference: -5.216078
+            reference: -5.216016
             tolerance: 0.0001
     -   gKS LUMO energy:
-            reference: -1.700107
+            reference: -1.700101
             tolerance: 0.0001
 ne_psp6.in:
     description: LDA Ne atom with numerical pseudo in ABINIT psp6 format
@@ -610,6 +636,56 @@ ne_psp8.in:
     checks:
     -   SCF Total Energy:
             reference: -33.3866795065
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -13.532263
+            tolerance: 0.0001
+Kr_boostDZ_rt_pure.in:
+    description: Isolated Kr projectile at v=1 with the boost-polarized basis boostDZ (l+1 shells and d->g) and the ETF in the ECP (energy must be conserved)
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -462.9326415598
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -451.0048125838
+            tolerance: 1.0e-06
+    -   Ratio (1 for a complete basis):
+            reference: 0.917525
+            tolerance: 1.0e-05
+    checks_yaml:
+    -   rt-tddft stationary state/projectile electrons:
+            reference: 26.0
+            tolerance: 1.0e-05
+    -   rt-tddft stationary state/energy change:
+            reference: 11.927828976
+            tolerance: 1.0e-06
+Kr_boostDZ_rt_filtered.in:
+    description: Isolated Kr projectile at v=1 with min_overlap=1e-3 so that the moving-basis CN propagates in the filtered space (energy must be conserved)
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -462.9166956312
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -450.9074034332
+            tolerance: 1.0e-06
+kr_cart_eri3_genuine.in:
+    description: Kr atom with ECP, cartesian gaussians and genuine 3-center RI (nearly singular 2-center Coulomb matrix)
+    keywords: [DFT, ECP, RI]
+    checks:
+    -   SCF Total Energy:
+            reference: -462.9410573471
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -9.358052
+            tolerance: 0.0001
+ne2_psp8.in:
+    description: LDA Ne2 far apart with numerical pseudo in ONCVPSP psp8 format (non-local part summed over atoms)
+    keywords: [DFT, ECP]
+    checks:
+    -   SCF Total Energy:
+            reference: -66.7733590176
             tolerance: 1.0e-07
     -   gKS HOMO energy:
             reference: -13.532263
@@ -1300,23 +1376,23 @@ cdo_ecp_gw.in:
     keywords: [ECP, GW, hybrid, spin-unrestricted]
     checks:
     -   SCF Total Energy:
-            reference: -242.8403302221
-            tolerance: 0.0005
+            reference: -242.8400069602
+            tolerance: 1.0e-06
     -   RPA correlation energy:
-            reference: -0.9666472866
+            reference: -0.9666497589
             tolerance: 1.0e-05
     -   GW HOMO energy:
-            reference: -1.787172
+            reference: -1.787176
             tolerance: 0.0001
     -   GW HOMO energy:
-            reference: -1.350967
+            reference: -1.350968
             tolerance: 0.0005
             column: 1
     -   GW LUMO energy:
-            reference: 3.687306
+            reference: 3.687307
             tolerance: 0.0001
     -   GW LUMO energy:
-            reference: 3.689422
+            reference: 3.689425
             tolerance: 0.0001
             column: 1
 sih4_dftcore.in:
@@ -3462,6 +3538,16 @@ h_in_he_rt_lda_MB_PC2B_nucleus_restart.in:
     -   RT-TDDFT Total Energy:
             reference: -2.7195375026
             tolerance: 1.0e-05
+h_in_he_rt_hf_genuine.in:
+    description: RT-TDDFT HF H+ -> He collision with moving basis and genuine RI (complex exchange)
+    keywords: [HF, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.9187964964
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -2.7253121438
+            tolerance: 1.0e-06
 h_in_he_rt_lda_MB_PC2B_ions.in:
     description: RT-TDDFT PC="MB_PC2B" projectile with basis
     keywords: [DFT, RT-TDDFT]
@@ -3471,7 +3557,7 @@ h_in_he_rt_lda_MB_PC2B_ions.in:
             reference: -2.8286834572
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -2.3307557977
+            reference: -2.3307461480
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 2.002093
@@ -3486,7 +3572,7 @@ h_in_he_rt_lda_MB_PC2B_ions_restart.in:
     dependence: [h_in_he_rt_lda_MB_PC2B_ions.in]
     checks:
     -   RT-TDDFT Total Energy:
-            reference: -2.1264059147
+            reference: -2.1264285032
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 2.00033
@@ -3503,7 +3589,7 @@ he_in_h_ghost_rt_lda_MB_PC2B.in:
             reference: -2.8356240593
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -1.6095526306
+            reference: -1.6095830822
             tolerance: 1.0e-05
     -   Number of electrons:
             reference: 1.99959
@@ -3517,7 +3603,7 @@ benzene_he_rt-tddft.in:
             reference: -232.8924888075
             tolerance: 5.0e-05
     -   RT-TDDFT Total Energy:
-            reference: -230.4199238294
+            reference: -229.9615214999
             tolerance: 5.0e-05
     -   Number of electrons:
             reference: 42.0025941
@@ -3925,7 +4011,7 @@ si_energy_shift.in:
     keywords: [DFT, RT-TDDFT]
     checks:
     -   SCF Total Energy:
-            reference: -284.8534330027
+            reference: -284.8528407847
             tolerance: 1.0e-06
 c2h4_lc-wpbe_tddft.in:
     description: LR-TDDFT with long-range only functional
@@ -3965,7 +4051,7 @@ Kr_He_ecp.in:
             reference: -464.9493999226
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -456.8233701487
+            reference: -456.8351267846
             tolerance: 1.0e-07
 Kr_Kr_ecp.in:
     description: Kr->He colision using a pseudo potential on both projectile and target
@@ -3975,7 +4061,37 @@ Kr_Kr_ecp.in:
             reference: -923.8534828159
             tolerance: 1.0e-07
     -   RT-TDDFT Total Energy:
-            reference: -893.692402361
+            reference: -888.5845325370
+            tolerance: 1.0e-06
+Kr_Kr_ccecp_rt.in:
+    description: Kr->Kr collision with moving basis and a ccECP with a non-zero local channel on the target
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -35.0488134
+            tolerance: 1.0e-06
+    -   RT-TDDFT Total Energy:
+            reference: -29.7832463
+            tolerance: 1.0e-05
+Kr_He_ecp_etf.in:
+    description: Kr->He collision with the electron translation factor in the projectile pseudo potential
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -464.9493999253
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -449.6963260442
+            tolerance: 1.0e-06
+Kr_He_ecp_etf_negv.in:
+    description: Mirror image of Kr_He_ecp_etf.in with a negative projectile velocity (must give the same energies)
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -464.9493999253
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -449.6963260442
             tolerance: 1.0e-06
 h2_gth.in:
     description: H2 molecule with analytical pseudo in GTH formalism
