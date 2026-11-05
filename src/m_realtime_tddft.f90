@@ -241,7 +241,7 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
   if( read_tddft_restart_ .AND. restart_tddft_is_correct ) then
     if( .NOT. moving_basis ) then
       do ispin=1, nspin
-        c_matrix_cmplx(:, :, ispin) = MATMUL( x_matrix(:, :) , c_matrix_orth_cmplx(:, :, ispin) )
+        call x_times_c_orth(x_matrix, c_matrix_orth_cmplx(:, :, ispin), c_matrix_cmplx(:, :, ispin))
       end do
     end if
   end if
@@ -1015,15 +1015,19 @@ subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_ma
   real(dp), intent(in)     :: x_matrix(:, :)
   complex(dp), intent(out) :: m_matrix_small(:, :, :)
   !=====
-  integer                  :: ispin, nbf_t, istate, jstate
+  integer                  :: ispin, nbf, nbf_t, nstate, istate, jstate
   complex(dp), allocatable :: m_tmp(:, :)
   real(dp), allocatable    :: projector(:, :)
+  real(dp), allocatable    :: m_part(:, :), mx_part(:, :), m_small_re(:, :), m_small_im(:, :)
   !=====
 
-  nbf_t = basis_t%nbf
+  nbf    = SIZE(x_matrix, DIM=1)
+  nstate = SIZE(x_matrix, DIM=2)
+  nbf_t  = basis_t%nbf
   allocate(m_tmp, MOLD=h_cmplx(:, :, 1))
-  allocate(projector(SIZE(s_matrix, DIM=1), SIZE(s_matrix, DIM=2)))
+  allocate(projector(nbf, nbf))
   call setup_projectile_projector(s_matrix, nbf_t, projector)
+  allocate(m_part(nbf, nbf), mx_part(nbf, nstate), m_small_re(nstate, nstate), m_small_im(nstate, nstate))
 
   do ispin=1, SIZE(h_cmplx, DIM=3)
     m_tmp(:, :)  = h_cmplx(:, :, ispin) - im * d_matrix(:, :)
@@ -1032,7 +1036,14 @@ subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_ma
     m_tmp(:, :)  = m_tmp(:, :) &
           + (0.5_dp * SUM(vel_nuclei(:, ncenter_nuclei)**2) + tddft_energy_shift ) * projector(:, :)
 
-    m_matrix_small(:, :, ispin) = MATMUL( TRANSPOSE(x_matrix(:, :)), MATMUL( m_tmp(:, :), x_matrix(:, :) ) )
+    ! M' = X**T * M * X  for the real and imaginary parts of M (X is real and M is not hermitian)
+    m_part(:, :) = REAL(m_tmp(:, :), dp)
+    call DGEMM('N', 'N', nbf, nstate, nbf, 1.0d0, m_part, nbf, x_matrix, nbf, 0.0d0, mx_part, nbf)
+    call DGEMM('T', 'N', nstate, nstate, nbf, 1.0d0, x_matrix, nbf, mx_part, nbf, 0.0d0, m_small_re, nstate)
+    m_part(:, :) = AIMAG(m_tmp(:, :))
+    call DGEMM('N', 'N', nbf, nstate, nbf, 1.0d0, m_part, nbf, x_matrix, nbf, 0.0d0, mx_part, nbf)
+    call DGEMM('T', 'N', nstate, nstate, nbf, 1.0d0, x_matrix, nbf, mx_part, nbf, 0.0d0, m_small_im, nstate)
+    m_matrix_small(:, :, ispin) = CMPLX(m_small_re(:, :), m_small_im(:, :), dp)
 
     do jstate=1, SIZE(m_matrix_small, DIM=2)
       m_matrix_small(jstate, jstate, ispin) = REAL(m_matrix_small(jstate, jstate, ispin), dp)
@@ -1043,6 +1054,7 @@ subroutine setup_stationary_operator(h_cmplx, d_matrix, s_matrix, x_matrix, m_ma
   end do
 
   deallocate(m_tmp, projector)
+  deallocate(m_part, mx_part, m_small_re, m_small_im)
 
 end subroutine setup_stationary_operator
 
@@ -1168,8 +1180,10 @@ subroutine setup_mb_force(basis, s_matrix, c_matrix_cmplx, h_cmplx, occupation, 
   real(dp), allocatable       :: Bdagger(:, :)
   complex(dp), allocatable    :: DboldA1(:, :, :, :)
   real(dp), allocatable       :: cc_matrix(:, :, :)  ! cc_matrix corresponds to C^A_\alpha\beta in Kunert-Schmidt EPJ-D (2003)
-  complex(dp), allocatable    :: m_matrix(:, :, :)   ! effective propagation operation S**-1 * ( H - iD)
+  real(dp), allocatable       :: m_matrix_re(:, :, :), m_matrix_im(:, :, :)  ! effective propagation operation S**-1 * ( H - iD)
+  real(dp), allocatable       :: mat_re(:, :), mat_im(:, :)
   complex(dp)                :: ctmp(3)
+  integer                    :: nbf
   real(dp)                   :: h_nuc_grad(basis%nbf, basis%nbf, ncenter_nuclei+1, 3)
   real(dp)                   :: h_kin_grad(basis%nbf, basis%nbf, 3)
   !=====
@@ -1181,10 +1195,12 @@ subroutine setup_mb_force(basis, s_matrix, c_matrix_cmplx, h_cmplx, occupation, 
   s_matrix_inv(:, :) = s_matrix(:, :)
   call invert(s_matrix_inv)
 
-  allocate(BboldAdagger(basis%nbf, basis%nbf, 3))
-  allocate(DboldA1(basis%nbf, basis%nbf, nspin, 3))
-  allocate(Bdagger(basis%nbf, basis%nbf))
-  allocate(m_matrix(basis%nbf, basis%nbf, nspin))
+  nbf = basis%nbf
+  allocate(BboldAdagger(nbf, nbf, 3))
+  allocate(DboldA1(nbf, nbf, nspin, 3))
+  allocate(Bdagger(nbf, nbf))
+  allocate(m_matrix_re(nbf, nbf, nspin), m_matrix_im(nbf, nbf, nspin))
+  allocate(mat_re(nbf, nbf), mat_im(nbf, nbf))
 
   call setup_overlap_grad(basis, BboldAdagger)
 
@@ -1198,18 +1214,32 @@ subroutine setup_mb_force(basis, s_matrix, c_matrix_cmplx, h_cmplx, occupation, 
                     + basis%bff(ibf)%v0(3) * BboldAdagger(ibf, :, 3)
   end do
  
-  ! M = S^{-1} * ( H - i D )
+  ! M = S^{-1} * ( H - i D )  with D = Bdagger**T
+  ! S^{-1} is real: real and imaginary parts of M are obtained separately
   do ispin=1, nspin
-    m_matrix(:, :, ispin) = h_cmplx(:, :, ispin) - im * TRANSPOSE(Bdagger(:, :))
-    m_matrix(:, :, ispin) = MATMUL( s_matrix_inv(:, :) , m_matrix(:, :, ispin) )
+    mat_re(:, :) = REAL(h_cmplx(:, :, ispin), dp)
+    mat_im(:, :) = AIMAG(h_cmplx(:, :, ispin)) - TRANSPOSE(Bdagger(:, :))
+    call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, s_matrix_inv, nbf, mat_re, nbf, 0.0d0, m_matrix_re(1, 1, ispin), nbf)
+    call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, s_matrix_inv, nbf, mat_im, nbf, 0.0d0, m_matrix_im(1, 1, ispin), nbf)
   end do
-  
+  ! Former coding:
+  ! m_matrix(:, :, ispin) = h_cmplx(:, :, ispin) - im * TRANSPOSE(Bdagger(:, :))
+  ! m_matrix(:, :, ispin) = MATMUL( s_matrix_inv(:, :) , m_matrix(:, :, ispin) )
+
+  ! DboldA1 = Bbold_A**dagger * M + h.c.   with a real Bbold_A**dagger
   do idir=1, 3
     do ispin=1, nspin
-      DboldA1(:, :, ispin, idir) = MATMUL( BboldAdagger(:, :, idir), m_matrix(:, :, ispin) ) 
+      call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, BboldAdagger(1, 1, idir), nbf, m_matrix_re(1, 1, ispin), nbf, &
+                 0.0d0, mat_re, nbf)
+      call DGEMM('N', 'N', nbf, nbf, nbf, 1.0d0, BboldAdagger(1, 1, idir), nbf, m_matrix_im(1, 1, ispin), nbf, &
+                 0.0d0, mat_im, nbf)
+      DboldA1(:, :, ispin, idir) = CMPLX(mat_re(:, :), mat_im(:, :), dp)
       DboldA1(:, :, ispin, idir) = DboldA1(:, :, ispin, idir) + TRANSPOSE( CONJG(DboldA1(:, :, ispin, idir)) )
     end do
   end do
+  ! Former coding:
+  ! DboldA1(:, :, ispin, idir) = MATMUL( BboldAdagger(:, :, idir), m_matrix(:, :, ispin) )
+  deallocate(m_matrix_re, m_matrix_im, mat_re, mat_im)
 
   ! F = Tr( DboldA1 * P )
   ctmp(:) = 0.0_dp
@@ -2595,6 +2625,40 @@ end subroutine propagate_nonortho
 
 
 !=========================================================================
+! C = X * C' with a real X: two DGEMM on the real and imaginary parts of C'
+!
+subroutine x_times_c_orth(x_matrix, c_matrix_orth_cmplx, c_matrix_cmplx)
+  real(dp), intent(in)     :: x_matrix(:, :)
+  complex(dp), intent(in)  :: c_matrix_orth_cmplx(:, :)
+  complex(dp), intent(out) :: c_matrix_cmplx(:, :)
+  !=====
+  integer               :: nbf, nstate, ncol
+  real(dp), allocatable :: m_tmpr1(:, :), m_tmpr2(:, :), x_tmp(:, :)
+  !=====
+
+  nbf    = SIZE(x_matrix, DIM=1)
+  nstate = SIZE(x_matrix, DIM=2)
+  ncol   = SIZE(c_matrix_orth_cmplx, DIM=2)
+  ! For debug, it can be interesting to have 0 electron sometimes
+  if( ncol == 0 ) return
+
+  allocate(m_tmpr1(nstate, ncol), m_tmpr2(nbf, ncol), x_tmp(nbf, nstate))
+  x_tmp(:, :) = x_matrix(:, :)
+  ! 1. Real part
+  m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :)%re
+  call DGEMM('N', 'N', nbf, ncol, nstate, 1.0d0, x_tmp(1, 1), nbf, m_tmpr1(1, 1), nstate, 0.0d0, m_tmpr2(1, 1), nbf)
+  c_matrix_cmplx(:, :)%re = m_tmpr2(:, :)
+  ! 2. Imaginary part
+  m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :)%im
+  call DGEMM('N', 'N', nbf, ncol, nstate, 1.0d0, x_tmp(1, 1), nbf, m_tmpr1(1, 1), nstate, 0.0d0, m_tmpr2(1, 1), nbf)
+  c_matrix_cmplx(:, :)%im = m_tmpr2(:, :)
+
+  deallocate(m_tmpr1, m_tmpr2, x_tmp)
+
+end subroutine x_times_c_orth
+
+
+!=========================================================================
 subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmplx, c_matrix_cmplx, &
                                 h_small_cmplx, x_matrix, tddft_propagator)
 
@@ -2611,10 +2675,11 @@ subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmpl
   !=====
   integer                    :: ispin
   integer                    :: istate, jstate
+  integer                    :: info
+  integer, allocatable        :: ipiv(:)
   complex(dp), allocatable    :: m_tmp_1(:, :)
   complex(dp), allocatable    :: m_tmp_2(:, :)
   complex(dp), allocatable    :: m_tmp_3(:, :)
-  real(dp), allocatable       :: m_tmpr1(:, :), m_tmpr2(:, :)
   !==variables for the MAG2 propagator
   complex(dp), allocatable    :: a_matrix_orth_cmplx(:, :)
   real(dp)                   :: energy_tddft(nstate)
@@ -2634,22 +2699,35 @@ subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmpl
       !
       ! Crank-Nicholson propagator
 
+      ! ( 1 + i dt/2 H' ) C'^new = ( 1 - i dt/2 H' ) C'^old  solved as a linear system
       allocate(l_matrix_cmplx(nstate, nstate))
-      allocate(b_matrix_cmplx(nstate, nstate))
+      allocate(b_matrix_cmplx(nstate, nocc))
+      allocate(ipiv(nstate))
       l_matrix_cmplx(:, :) =  im * time_step_cur / 2.0_dp * h_small_cmplx(:, :, ispin)
-      b_matrix_cmplx(:, :) = -l_matrix_cmplx(:, :)
       do istate=1, nstate
-        b_matrix_cmplx(istate, istate) = b_matrix_cmplx(istate, istate) + 1.0_dp
         l_matrix_cmplx(istate, istate) = l_matrix_cmplx(istate, istate) + 1.0_dp
       end do
-      call invert(l_matrix_cmplx)
 
       call timer_propagate_matmul%start()
-      b_matrix_cmplx(:, :)            = MATMUL( l_matrix_cmplx(:, :), b_matrix_cmplx(:, :))
-      c_matrix_orth_cmplx(:, :, ispin) = MATMUL( b_matrix_cmplx(:, :), c_matrix_orth_cmplx(:, :, ispin))
+      ! b = ( 1 - i dt/2 H' ) C'^old
+      b_matrix_cmplx(:, :) = c_matrix_orth_cmplx(:, :, ispin)
+      call ZGEMM('N', 'N', nstate, nocc, nstate, -im * time_step_cur / 2.0_dp, h_small_cmplx(1, 1, ispin), nstate, &
+                 c_matrix_orth_cmplx(1, 1, ispin), nstate, (1.0_dp, 0.0_dp), b_matrix_cmplx, nstate)
+      if( nocc > 0 ) then
+        call ZGESV(nstate, nocc, l_matrix_cmplx, nstate, ipiv, b_matrix_cmplx, nstate, info)
+        if( info /= 0 ) call die('propagate_orth_ham_1: ZGESV failed in the CN propagator')
+      end if
+      c_matrix_orth_cmplx(:, :, ispin) = b_matrix_cmplx(:, :)
+
+      ! Former coding with an explicit inverse:
+      ! b_matrix_cmplx(:, :) = -l_matrix_cmplx(:, :) + 1 on the diagonal
+      ! call invert(l_matrix_cmplx)
+      ! b_matrix_cmplx(:, :)            = MATMUL( l_matrix_cmplx(:, :), b_matrix_cmplx(:, :))
+      ! c_matrix_orth_cmplx(:, :, ispin) = MATMUL( b_matrix_cmplx(:, :), c_matrix_orth_cmplx(:, :, ispin))
 
       deallocate(l_matrix_cmplx)
       deallocate(b_matrix_cmplx)
+      deallocate(ipiv)
 
     case('MAG2')
       !
@@ -2730,27 +2808,8 @@ subroutine propagate_orth_ham_1(nstate, basis, time_step_cur, c_matrix_orth_cmpl
                // 'Change tddft_propagator or error_prop_types value in the input file')
     end select
 
-    ! For debug, it can be interesting to have 0 electron sometimes
-    if( nocc > 0 ) then
-      !
-      ! C = X * C'
-      ! x_matrix is real, let's use this to save time
-      allocate(m_tmpr1(nstate, nocc), m_tmpr2(basis%nbf, nocc))
-      ! 1. Real part
-      m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :, ispin)%re
-      call DGEMM('N', 'N', basis%nbf, nocc, nstate, 1.0d0, x_matrix(1, 1), basis%nbf, &
-                                                     m_tmpr1(1, 1), nstate,   &
-                                               0.0d0, m_tmpr2(1, 1), basis%nbf)
-      c_matrix_cmplx(:, :, ispin)%re = m_tmpr2(:, :)
-      ! 2. Imaginary part
-      m_tmpr1(:, :) = c_matrix_orth_cmplx(:, :, ispin)%im
-      call DGEMM('N', 'N', basis%nbf, nocc, nstate, 1.0d0, x_matrix(1, 1), basis%nbf, &
-                                                     m_tmpr1(1, 1), nstate,   &
-                                               0.0d0, m_tmpr2(1, 1), basis%nbf)
-      c_matrix_cmplx(:, :, ispin)%im = m_tmpr2(:, :)
-
-      deallocate(m_tmpr1, m_tmpr2)
-    end if
+    ! C = X * C'
+    call x_times_c_orth(x_matrix, c_matrix_orth_cmplx(:, :, ispin), c_matrix_cmplx(:, :, ispin))
 
 
     call timer_propagate_matmul%stop()
@@ -2807,7 +2866,8 @@ subroutine propagate_orth_ham_2(nstate, basis, time_step_cur, c_matrix_orth_cmpl
       call die('propagate_ortho_ham_2: invalid choice for the propagation algorithm. ' & 
                // 'Change tddft_propagator or error_prop_types value in the input file')
     end select
-    c_matrix_cmplx(:, :, ispin) = MATMUL( x_matrix(:, :) , c_matrix_orth_cmplx(:, :, ispin) )
+    ! C = X * C'
+    call x_times_c_orth(x_matrix, c_matrix_orth_cmplx(:, :, ispin), c_matrix_cmplx(:, :, ispin))
   end do
 
   call timer_tddft_propagation%stop()
