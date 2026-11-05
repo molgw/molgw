@@ -650,6 +650,16 @@ Kr_boostDZ_rt_pure.in:
     -   RT-TDDFT Total Energy:
             reference: -451.0048125838
             tolerance: 1.0e-06
+    -   Ratio (1 for a complete basis):
+            reference: 0.917525
+            tolerance: 1.0e-05
+    checks_yaml:
+    -   rt-tddft stationary state/projectile electrons:
+            reference: 26.0
+            tolerance: 1.0e-05
+    -   rt-tddft stationary state/energy change:
+            reference: 11.927828976
+            tolerance: 1.0e-06
 kr_cart_eri3_genuine.in:
     description: Kr atom with ECP, cartesian gaussians and genuine 3-center RI (nearly singular 2-center Coulomb matrix)
     keywords: [DFT, ECP, RI]

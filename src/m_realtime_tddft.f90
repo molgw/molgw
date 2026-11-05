@@ -966,6 +966,14 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
   write(stdout, '(1x,a,f16.6)') 'Kinetic energy of the traveling electrons (Ha):  ', ekin_boost
   write(stdout, '(1x,a,f16.6)') 'XC energy change with respect to the SCF state:  ', en_stat%xc - en_scf%xc
 
+  if( print_yaml_ .AND. is_iomaster ) then
+    write(unit_yaml, '(/,a)') 'rt-tddft stationary state:'
+    write(unit_yaml, '(4x,a)') 'unit: Ha'
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'projectile electrons:', nelect_p
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'energy change:', etot_stat - etot_scf
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'boost energy:', ekin_boost
+  end if
+
   ! No diagnostic for a bare projectile or a negligible boost
   if( nelect_p < 0.5_dp .OR. ekin_boost < 1.0e-3_dp ) then
     write(stdout, '(1x,a,/)') 'No boost diagnostic: negligible number of traveling electrons or velocity'
