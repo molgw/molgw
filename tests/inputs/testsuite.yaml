@@ -660,6 +660,16 @@ Kr_boostDZ_rt_pure.in:
     -   rt-tddft stationary state/energy change:
             reference: 11.927828976
             tolerance: 1.0e-06
+Kr_boostDZ_rt_filtered.in:
+    description: Isolated Kr projectile at v=1 with min_overlap=1e-3 so that the moving-basis CN propagates in the filtered space (energy must be conserved)
+    keywords: [DFT, ECP, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -462.9166956312
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -450.9074034332
+            tolerance: 1.0e-06
 kr_cart_eri3_genuine.in:
     description: Kr atom with ECP, cartesian gaussians and genuine 3-center RI (nearly singular 2-center Coulomb matrix)
     keywords: [DFT, ECP, RI]
