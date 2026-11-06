@@ -787,6 +787,7 @@ subroutine stationary_c_matrix(basis,               &
   type(energy_contributions)    :: en_scf
   real(dp), allocatable          :: h_ecp_static(:, :)
   complex(dp), allocatable       :: h_ecp_etf(:, :)
+  real(dp), allocatable          :: p_scf_real(:, :)
   !====
 
   nstate = SIZE(occupation(:, :), DIM=1)
@@ -794,6 +795,8 @@ subroutine stationary_c_matrix(basis,               &
 
   call setup_density_matrix_cmplx(c_matrix_cmplx, occupation, p_matrix_cmplx)
   allocate( p_matrix_cmplx_hist, SOURCE = p_matrix_cmplx(:, :, :) )
+  ! SCF density matrix summed over spins, reference for the density change of the boost diagnostic
+  allocate( p_scf_real, SOURCE = REAL( SUM(p_matrix_cmplx(:, :, :), DIM=3), dp ) )
 
   ! Energies of the SCF state at t0, used as a reference for the boost diagnostic
   en_scf = en_tddft
@@ -869,7 +872,7 @@ subroutine stationary_c_matrix(basis,               &
       write(stdout, '(1x,a,es14.6)') 'Changes in density matrix: ', rms
       if( rms < tolscf_tddft ) then
         write(stdout, '(1x,a,/)') "=== CONVERGENCE REACHED ==="
-        call stationary_boost_diagnostic(s_matrix, en_scf, en_tddft, p_matrix_cmplx)
+        call stationary_boost_diagnostic(basis, s_matrix, en_scf, en_tddft, p_scf_real, p_matrix_cmplx)
         exit
       else
         if( icycle == ncycle_max ) call die("stationary_c_matrix: === TDDFT CONVERGENCE NOT REACHED ===")
@@ -928,7 +931,7 @@ subroutine stationary_c_matrix(basis,               &
     deallocate(a_matrix, alpha_diis)
 
   end do
-  deallocate(p_matrix_cmplx, p_matrix_cmplx_hist)
+  deallocate(p_matrix_cmplx, p_matrix_cmplx_hist, p_scf_real)
   deallocate(m_matrix_small, m_eigenvec_small, m_hist, res_hist, a_occ, ma_occ, mp_orth)
 
 end subroutine stationary_c_matrix
@@ -939,13 +942,16 @@ end subroutine stationary_c_matrix
 ! with the kinetic energy N_P v² / 2 of the electrons traveling with the projectile.
 ! Without electron translation factor in the moving basis, only part of it can be recovered.
 ! Meaningful only when the projectile starts far from the target.
+! Also measure the density change int dr | rho_stat(r) - rho_SCF(r) |, which vanishes in a complete basis.
 !
-subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx)
+subroutine stationary_boost_diagnostic(basis, s_matrix, en_scf, en_stat, p_scf_real, p_matrix_cmplx)
+  type(basis_set), intent(in)            :: basis
   real(dp), intent(in)                   :: s_matrix(:, :)
   type(energy_contributions), intent(in) :: en_scf, en_stat
+  real(dp), intent(in)                   :: p_scf_real(:, :)
   complex(dp), intent(in)                :: p_matrix_cmplx(:, :, :)
   !=====
-  real(dp)                 :: etot_scf, etot_stat, ekin_boost, ratio, vv, nelect_p
+  real(dp)                 :: etot_scf, etot_stat, ekin_boost, ratio, vv, nelect_p, density_change
   integer                  :: nbf_t
   integer                  :: nbf
   real(dp), allocatable    :: s_sqrt(:, :), p_real(:, :), ps_sqrt(:, :)
@@ -967,7 +973,11 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
     call DGEMM('N', 'N', nbf, nbf-nbf_t, nbf, 1.0d0, p_real, nbf, s_sqrt(1, nbf_t+1), nbf, 0.0d0, ps_sqrt, nbf)
     nelect_p = SUM( s_sqrt(:, nbf_t+1:) * ps_sqrt(:, :) )
   end if
-  deallocate(p_real, ps_sqrt, s_sqrt)
+  deallocate(ps_sqrt, s_sqrt)
+
+  p_real(:, :) = p_real(:, :) - p_scf_real(:, :)
+  density_change = integrate_abs_density(basis, p_real)
+  deallocate(p_real)
 
   etot_scf  = en_scf%nucleus + en_scf%kinetic + en_scf%nuc_nuc + en_scf%hartree &
              + en_scf%exx_hyb + en_scf%xc + en_scf%excit
@@ -980,7 +990,7 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
   write(stdout, '(1x,a,f16.6)') 'Electrons on the projectile (Lowdin):            ', nelect_p
   write(stdout, '(1x,a,f16.6)') 'Energy change with respect to the SCF state (Ha):', etot_stat - etot_scf
   write(stdout, '(1x,a,f16.6)') 'Kinetic energy of the traveling electrons (Ha):  ', ekin_boost
-  write(stdout, '(1x,a,f16.6)') 'XC energy change with respect to the SCF state:  ', en_stat%xc - en_scf%xc
+  write(stdout, '(1x,a,f16.6)') 'Density change int|rho - rho_SCF| (electrons):   ', density_change
 
   if( print_yaml_ .AND. is_iomaster ) then
     write(unit_yaml, '(/,a)') 'rt-tddft stationary state:'
@@ -988,6 +998,7 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
     write(unit_yaml, '(4x,a,1x,es18.10)') 'projectile electrons:', nelect_p
     write(unit_yaml, '(4x,a,1x,es18.10)') 'energy change:', etot_stat - etot_scf
     write(unit_yaml, '(4x,a,1x,es18.10)') 'boost energy:', ekin_boost
+    write(unit_yaml, '(4x,a,1x,es18.10)') 'density change:', density_change
   end if
 
   ! No diagnostic for a bare projectile or a negligible boost
@@ -1016,6 +1027,45 @@ subroutine stationary_boost_diagnostic(s_matrix, en_scf, en_stat, p_matrix_cmplx
   end if
 
 end subroutine stationary_boost_diagnostic
+
+
+!=========================================================================
+! int dr | sum_{mu nu} phi_mu(r) P_{mu nu} phi_nu(r) | for a real symmetric P, on the DFT grid
+! (a temporary grid is built when there is none, e.g. for HF)
+!
+function integrate_abs_density(basis, p_matrix) result(abs_density)
+  type(basis_set), intent(in) :: basis
+  real(dp), intent(in)        :: p_matrix(:, :)
+  real(dp)                    :: abs_density
+  !=====
+  integer               :: igrid_start, igrid_end, nr, ir
+  real(dp), allocatable :: bfr_batch(:, :), pbfr_batch(:, :), p_tmp(:, :)
+  logical               :: temporary_grid
+  !=====
+
+  temporary_grid = .NOT. calc_type%is_dft
+  if( temporary_grid ) call init_dft_grid(basis, tddft_grid_level, .FALSE., .FALSE., BATCH_SIZE)
+
+  allocate(p_tmp, SOURCE=p_matrix)
+  abs_density = 0.0_dp
+  do igrid_start=1, ngrid, BATCH_SIZE
+    igrid_end = MIN(ngrid, igrid_start+BATCH_SIZE-1)
+    nr = igrid_end - igrid_start + 1
+    allocate(bfr_batch(basis%nbf, nr), pbfr_batch(basis%nbf, nr))
+    call get_basis_functions_r_batch(basis, igrid_start, bfr_batch)
+    call DGEMM('N', 'N', basis%nbf, nr, basis%nbf, 1.0d0, p_tmp, basis%nbf, bfr_batch, basis%nbf, &
+               0.0d0, pbfr_batch, basis%nbf)
+    do ir=1, nr
+      abs_density = abs_density + w_grid(igrid_start+ir-1) * ABS( DOT_PRODUCT(bfr_batch(:, ir), pbfr_batch(:, ir)) )
+    end do
+    deallocate(bfr_batch, pbfr_batch)
+  end do
+  call grid%sum(abs_density)
+  deallocate(p_tmp)
+
+  if( temporary_grid ) call destroy_dft_grid()
+
+end function integrate_abs_density
 
 
 !=========================================================================
