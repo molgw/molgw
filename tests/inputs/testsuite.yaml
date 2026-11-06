@@ -653,6 +653,9 @@ Kr_boostDZ_rt_pure.in:
     -   Ratio (1 for a complete basis):
             reference: 0.917525
             tolerance: 1.0e-05
+    -   'Density change int|rho - rho_SCF| (electrons)':
+            reference: 0.970741
+            tolerance: 1.0e-05
     checks_yaml:
     -   rt-tddft stationary state/projectile electrons:
             reference: 26.0
@@ -660,6 +663,9 @@ Kr_boostDZ_rt_pure.in:
     -   rt-tddft stationary state/energy change:
             reference: 11.927828976
             tolerance: 1.0e-06
+    -   rt-tddft stationary state/density change:
+            reference: 0.970741
+            tolerance: 1.0e-05
 Kr_boostDZ_rt_filtered.in:
     description: Isolated Kr projectile at v=1 with min_overlap=1e-3 so that the moving-basis CN propagates in the filtered space (energy must be conserved)
     keywords: [DFT, ECP, RT-TDDFT]

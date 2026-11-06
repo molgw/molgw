@@ -489,6 +489,15 @@ cc4s_output:
   default: 'molgw'
   comment: Specifies the rootname for the Cc4s files to be written.
 
+cube_margin:
+  family: io
+  datatype: real
+  mandatory: 'no'
+  experimental: 'no'
+  default: 4.0
+  comment: Sets the margin (in bohr, whatever length_unit) added around the atoms and the basis function centers
+    to define the box of the cube files written in the real-time dynamics (print_cube_rho_tddft).
+
 cube_nx:
   family: io
   datatype: integer

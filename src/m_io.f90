@@ -2199,7 +2199,6 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
   !=====
   integer                    :: gt
   integer                    :: nocc(2), nocc_max
-  real(dp), parameter         :: length=4.0_dp
   integer                    :: ibf
   integer                    :: istate, ispin
   real(dp)                   :: rr(3)
@@ -2254,12 +2253,12 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
     i_max_atom=ncenter_nuclei
   end if
 
-  xmin =MIN(MINVAL( xatom(1, 1:i_max_atom) ), MINVAL( xbasis(1, :) )) - length
-  xmax =MAX(MAXVAL( xatom(1, 1:i_max_atom) ), MAXVAL( xbasis(1, :) )) + length
-  ymin =MIN(MINVAL( xatom(2, 1:i_max_atom) ), MINVAL( xbasis(2, :) )) - length
-  ymax =MAX(MAXVAL( xatom(2, 1:i_max_atom) ), MAXVAL( xbasis(2, :) )) + length
-  zmin =MIN(MINVAL( xatom(3, 1:i_max_atom) ), MINVAL( xbasis(3, :) )) - length
-  zmax =MAX(MAXVAL( xatom(3, 1:i_max_atom) ), MAXVAL( xbasis(3, :) )) + length
+  xmin =MIN(MINVAL( xatom(1, 1:i_max_atom) ), MINVAL( xbasis(1, :) )) - cube_margin
+  xmax =MAX(MAXVAL( xatom(1, 1:i_max_atom) ), MAXVAL( xbasis(1, :) )) + cube_margin
+  ymin =MIN(MINVAL( xatom(2, 1:i_max_atom) ), MINVAL( xbasis(2, :) )) - cube_margin
+  ymax =MAX(MAXVAL( xatom(2, 1:i_max_atom) ), MAXVAL( xbasis(2, :) )) + cube_margin
+  zmin =MIN(MINVAL( xatom(3, 1:i_max_atom) ), MINVAL( xbasis(3, :) )) - cube_margin
+  zmax =MAX(MAXVAL( xatom(3, 1:i_max_atom) ), MAXVAL( xbasis(3, :) )) + cube_margin
   dx = (xmax-xmin)/REAL(cube_nx, dp)
   dy = (ymax-ymin)/REAL(cube_ny, dp)
   dz = (zmax-zmin)/REAL(cube_nz, dp)
@@ -2290,7 +2289,7 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
         do ispin=1, nspin
           nocc_max=nocc(ispin)
           phi_cmplx(1:nocc_max, ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc_max, ispin) )
-          write(ocuberho(ispin), '(50(e16.8,2x))') SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc_max, ispin) ) * spin_fact
+          write(ocuberho(ispin), '(50(e16.8,2x))') SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc_max, ispin) )
         end do
 
       end do
@@ -2413,7 +2412,7 @@ subroutine calc_density_in_disc_cmplx_regular(nstate, nocc_dim, basis, occupatio
           if( (rr(1)**2+rr(2)**2)**0.5_dp <= r_disc ) then
             call calculate_basis_functions_r(basis, rr, basis_function_r)
             phi_cmplx(1:nocc(ispin), ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc(ispin), ispin) )
-            charge_layer(iz)=charge_layer(iz)+SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) * spin_fact
+            charge_layer(iz)=charge_layer(iz)+SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) )
           end if
 
         end do
@@ -2557,7 +2556,7 @@ subroutine plot_cube_diff_cmplx(basis, occupation, c_matrix_cmplx, initialize)
         call calculate_basis_functions_r(basis, rr(:, ir), basis_function_r)
         do ispin=1, nspin
           phi_cmplx(1:nocc(ispin), ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc(ispin), ispin) )
-          cube_density_start(ir, ispin)=SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) * spin_fact
+          cube_density_start(ir, ispin)=SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) )
         end do
       end do
       !$OMP END DO
@@ -2608,7 +2607,7 @@ subroutine plot_cube_diff_cmplx(basis, occupation, c_matrix_cmplx, initialize)
         call calculate_basis_functions_r(basis, rr(:, ir), basis_function_r)
 
         phi_cmplx(1:nocc(ispin), ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc(ispin), ispin) )
-        dens_diff(ir) = SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) * spin_fact &
+        dens_diff(ir) = SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) &
                                - cube_density_start(ir, ispin)
 
       end do
