@@ -2199,7 +2199,6 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
   !=====
   integer                    :: gt
   integer                    :: nocc(2), nocc_max
-  real(dp), parameter         :: length=4.0_dp
   integer                    :: ibf
   integer                    :: istate, ispin
   real(dp)                   :: rr(3)
@@ -2254,12 +2253,12 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
     i_max_atom=ncenter_nuclei
   end if
 
-  xmin =MIN(MINVAL( xatom(1, 1:i_max_atom) ), MINVAL( xbasis(1, :) )) - length
-  xmax =MAX(MAXVAL( xatom(1, 1:i_max_atom) ), MAXVAL( xbasis(1, :) )) + length
-  ymin =MIN(MINVAL( xatom(2, 1:i_max_atom) ), MINVAL( xbasis(2, :) )) - length
-  ymax =MAX(MAXVAL( xatom(2, 1:i_max_atom) ), MAXVAL( xbasis(2, :) )) + length
-  zmin =MIN(MINVAL( xatom(3, 1:i_max_atom) ), MINVAL( xbasis(3, :) )) - length
-  zmax =MAX(MAXVAL( xatom(3, 1:i_max_atom) ), MAXVAL( xbasis(3, :) )) + length
+  xmin =MIN(MINVAL( xatom(1, 1:i_max_atom) ), MINVAL( xbasis(1, :) )) - cube_margin
+  xmax =MAX(MAXVAL( xatom(1, 1:i_max_atom) ), MAXVAL( xbasis(1, :) )) + cube_margin
+  ymin =MIN(MINVAL( xatom(2, 1:i_max_atom) ), MINVAL( xbasis(2, :) )) - cube_margin
+  ymax =MAX(MAXVAL( xatom(2, 1:i_max_atom) ), MAXVAL( xbasis(2, :) )) + cube_margin
+  zmin =MIN(MINVAL( xatom(3, 1:i_max_atom) ), MINVAL( xbasis(3, :) )) - cube_margin
+  zmax =MAX(MAXVAL( xatom(3, 1:i_max_atom) ), MAXVAL( xbasis(3, :) )) + cube_margin
   dx = (xmax-xmin)/REAL(cube_nx, dp)
   dy = (ymax-ymin)/REAL(cube_ny, dp)
   dz = (zmax-zmin)/REAL(cube_nz, dp)
