@@ -203,8 +203,7 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
     end if
 
     time_min = time_read
-    call change_position_one_atom(ncenter_nuclei, xatom_start(:, ncenter_nuclei))
-    call change_basis_center_one_atom(ncenter_basis, xbasis_start(:, ncenter_basis))
+    call move_projectile(xatom_start, xbasis_start, [0.0_dp, 0.0_dp, 0.0_dp])
     if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) call update_basis_eri(basis, auxil_basis)
 
   else
@@ -1428,10 +1427,8 @@ subroutine mb_related_updates(basis,                &
   call timer_update_basis_eri%start()
 
   ! Update projectile position and its basis center to t+dt/n
-  call change_position_one_atom(ncenter_nuclei, xatom_start(:, ncenter_nuclei) &
-       + vel_nuclei(:, ncenter_nuclei) * (time_cur - time_read - time_step * dt_factor))
-  call change_basis_center_one_atom(ncenter_basis, xbasis_start(:, ncenter_basis) &
-       + vel_nuclei(:, ncenter_nuclei) * (time_cur - time_read - time_step * dt_factor))
+  call move_projectile(xatom_start, xbasis_start, &
+                       vel_nuclei(:, ncenter_nuclei) * (time_cur - time_read - time_step * dt_factor))
 
   if( need_eri ) then
     ! Update all basis and eri
@@ -2410,8 +2407,9 @@ subroutine check_restart_tddft(nstate, occupation, restart_is_correct)
     call issue_warning('RESTART_TDDFT file: Atom geometry has changed')
   end if
 
-  if( ANY( ABS( xbasis_read(:, 1:nbasis_read-nprojectile) &
-             - xbasis(:, 1:nbasis_read-nprojectile) ) > 1.0e-5_dp ) ) then
+  ! Only the basis centers that do not move with the projectile are compared
+  if( ANY( ABS( xbasis_read(:, 1:nbasis_read) - xbasis(:, 1:nbasis_read) ) > 1.0e-5_dp &
+           .AND. SPREAD(.NOT. basis_center_moving(1:nbasis_read), 1, 3) ) ) then
     call issue_warning('RESTART_TDDFT file: Basis geometry has changed')
   end if
 

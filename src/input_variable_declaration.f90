@@ -352,6 +352,7 @@
  real(dp), protected :: magnetization
  integer, protected :: natom
  integer, protected :: nghost
+ integer, protected :: nghost_projectile
  integer, protected :: nspin
  character(len=256), protected :: poscar_file
  real(dp), protected :: temperature

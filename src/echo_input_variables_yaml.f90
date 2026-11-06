@@ -116,6 +116,7 @@
  write(unit_yaml, '(4x,a,24x,i8)') 'ncorew:', ncorew 
  write(unit_yaml, '(4x,a,19x,i8)') 'nexcitation:', nexcitation 
  write(unit_yaml, '(4x,a,24x,i8)') 'nghost:', nghost 
+ write(unit_yaml, '(4x,a,13x,i8)') 'nghost_projectile:', nghost_projectile 
  write(unit_yaml, '(4x,a,17x,a)') 'noft_ADAM_ORB:', yesno_to_TrueFalse(noft_ADAM_ORB) 
  write(unit_yaml, '(4x,a,18x,a)') 'noft_complex:', yesno_to_TrueFalse(noft_complex) 
  write(unit_yaml, '(4x,a,22x,a)') 'noft_dft:', yesno_to_TrueFalse(noft_dft) 

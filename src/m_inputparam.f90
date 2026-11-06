@@ -1002,6 +1002,13 @@ subroutine read_inputfile_namelist()
   if( excit_type%form == EXCIT_PROJECTILE_W_BASIS .AND. ALL( ABS(vel_projectile(:)) <= 1.0e-4_dp ) ) then
     call die('read_inputfile_namelist: excit_name=''ION'' requires a non-zero vel_projectile (one component larger than 1.0e-4)')
   end if
+  if( nghost_projectile < 0 .OR. nghost_projectile > nghost ) then
+    call die('read_inputfile_namelist: nghost_projectile must be between 0 and nghost')
+  end if
+  if( nghost_projectile > 0 .AND. excit_type%form /= EXCIT_PROJECTILE_W_BASIS ) then
+    call die('read_inputfile_namelist: nghost_projectile > 0 requires a projectile with basis functions ' &
+             // '(excit_name=''ION'' or ''ANTIION'')')
+  end if
 
   select case(move_nuclei)
   case('no', 'relax', 'force')
@@ -1456,7 +1463,7 @@ subroutine setup_nuclei(inputfile, basis, auxil_basis, small_basis, ecp_basis, e
   ! vel_projectile(:) = vel_projectile(:) * length_factor
   ! For the moment, velocity in input file must be in bohrs per a.u.[time] for any length_factor
 
-  call init_atoms(natom, nghost, nucleus_wo_basis, zatom_read, x_read, vel_projectile, &
+  call init_atoms(natom, nghost, nghost_projectile, nucleus_wo_basis, zatom_read, x_read, vel_projectile, &
                   (move_nuclei/='no'), excit_type%name, projectile_charge_scaling)
   deallocate(x_read, zatom_read)
 

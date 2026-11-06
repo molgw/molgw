@@ -116,6 +116,7 @@
   write(stdout, '(1x,a32,2x,i8)') 'ncorew', ncorew 
   write(stdout, '(1x,a32,2x,i8)') 'nexcitation', nexcitation 
   write(stdout, '(1x,a32,2x,i8)') 'nghost', nghost 
+  write(stdout, '(1x,a32,2x,i8)') 'nghost_projectile', nghost_projectile 
   write(stdout, '(1x,a32,6x,a)') 'noft_ADAM_ORB', noft_ADAM_ORB 
   write(stdout, '(1x,a32,6x,a)') 'noft_complex', noft_complex 
   write(stdout, '(1x,a32,6x,a)') 'noft_dft', noft_dft 

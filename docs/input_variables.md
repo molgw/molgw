@@ -26,6 +26,7 @@
 [magnetization](#magnetization)
 [natom](#natom)
 [nghost](#nghost)
+[nghost_projectile](#nghost_projectile)
 [nspin](#nspin)
 [poscar_file](#poscar_file)
 [temperature](#temperature)
@@ -2069,6 +2070,22 @@ Sets the number of neutral excitations to be calculated in TD-DFT or BSE.       
 **Description:**
 
 Sets the number of ghost atoms in the molecule. Used to place basis function where there is no atom. Useful for Basis Set Superposition Error
+
+
+---
+### nghost_projectile
+
+*Optional*
+
+**Family:** system
+
+**Type:** integer
+
+**Default:** 0
+
+**Description:**
+
+Sets the number of ghost atoms that move rigidly with the projectile (excit_name='ION' or 'ANTIION'). These are the last nghost_projectile ghost atoms of the list, just before the projectile. Their positions are given at t=0, like all the other atoms.
 
 
 ---

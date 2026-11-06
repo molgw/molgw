@@ -31,6 +31,8 @@ module m_atoms
   real(dp), allocatable, protected :: xbasis(:, :)
   real(dp), allocatable, protected :: vel_nuclei(:, :)
   real(dp), allocatable, protected :: vel_basis(:, :)
+  ! basis centers that move with the projectile: the projectile itself and its ghosts
+  logical, allocatable, protected  :: basis_center_moving(:)
   real(dp), allocatable, public    :: force(:, :)
   real(dp), public                :: force_projectile(3) = 0.0_dp
   real(dp), public                :: force_projectile_nonconserv(3) = 0.0_dp
@@ -64,10 +66,10 @@ contains
 
 
 !=========================================================================
-subroutine init_atoms(natom_in, nghost_in, nucleus_wo_basis, zatom_read, x_read, vel_projectile, &
+subroutine init_atoms(natom_in, nghost_in, nghost_projectile_in, nucleus_wo_basis, zatom_read, x_read, vel_projectile, &
                       calculate_forces, excit_name, projectile_charge_scaling)
 
-  integer, intent(in)  :: natom_in, nghost_in
+  integer, intent(in)  :: natom_in, nghost_in, nghost_projectile_in
   logical, intent(in)  :: nucleus_wo_basis(:)
   real(dp), intent(in) :: zatom_read(:), x_read(:, :)
   real(dp), intent(in) :: vel_projectile(3)
@@ -79,6 +81,7 @@ subroutine init_atoms(natom_in, nghost_in, nucleus_wo_basis, zatom_read, x_read,
   integer  :: iatom, jatom, jcenter
   real(dp) :: x21(3), x31(3)
   real(dp) :: bond_length
+  logical  :: moving
   !=====
 
   natom_read = SIZE(zatom_read(:))
@@ -101,10 +104,6 @@ subroutine init_atoms(natom_in, nghost_in, nucleus_wo_basis, zatom_read, x_read,
 
   if( nprojectile /= 0 ) then
     vel_nuclei(:, ncenter_nuclei) = vel_projectile(:)
-  end if
-
-  if( excit_name == 'ION' .OR. excit_name == 'ANTIION' ) then
-    vel_basis(:, ncenter_basis) = vel_projectile(:)
   end if
 
   ! Allocate force arrays (tiny memory footprint anyway)
@@ -146,12 +145,24 @@ subroutine init_atoms(natom_in, nghost_in, nucleus_wo_basis, zatom_read, x_read,
 
   !! Setup basis identity and centers
   ! Ghost atoms do not have a positive nucleus
+  ! The projectile with basis functions and its last nghost_projectile_in ghosts move together
+  allocate(basis_center_moving(ncenter_basis))
+  basis_center_moving(:) = .FALSE.
   jcenter = 0
   do iatom=1, natom_read
-    if( nucleus_wo_basis(iatom) ) cycle
+    moving = ( excit_name == 'ION' .OR. excit_name == 'ANTIION' ) &
+             .AND. iatom > natom_read - nprojectile - nghost_projectile_in
+    if( nucleus_wo_basis(iatom) ) then
+      if( moving ) call die('init_atoms: the ghosts moving with the projectile must have basis functions')
+      cycle
+    end if
     jcenter = jcenter + 1
     xbasis(:, jcenter) = x_read(:, iatom)
     zbasis(jcenter)   = NINT(zatom_read(iatom))
+    if( moving ) then
+      basis_center_moving(jcenter) = .TRUE.
+      vel_basis(:, jcenter) = vel_projectile(:)
+    end if
   end do
 
   !
@@ -294,6 +305,23 @@ end subroutine change_basis_center_one_atom
 
 
 !=========================================================================
+! Rigid displacement of the projectile nucleus and of all the basis centers moving with it
+subroutine move_projectile(xatom_start, xbasis_start, displacement)
+  real(dp), intent(in)  :: xatom_start(:, :), xbasis_start(:, :)
+  real(dp), intent(in)  :: displacement(3)
+  !=====
+  integer :: icenter
+  !=====
+
+  xatom(:, ncenter_nuclei) = xatom_start(:, ncenter_nuclei) + displacement(:)
+  do icenter=1, ncenter_basis
+    if( basis_center_moving(icenter) ) xbasis(:, icenter) = xbasis_start(:, icenter) + displacement(:)
+  end do
+
+end subroutine move_projectile
+
+
+!=========================================================================
 subroutine destroy_atoms()
   !=====
 
@@ -302,6 +330,7 @@ subroutine destroy_atoms()
   if(ALLOCATED(zbasis))         deallocate(zbasis)
   if(ALLOCATED(xatom))          deallocate(xatom)
   if(ALLOCATED(xbasis))         deallocate(xbasis)
+  if(ALLOCATED(basis_center_moving)) deallocate(basis_center_moving)
   if(ALLOCATED(force))          deallocate(force)
   if(ALLOCATED(force_nuc_nuc))  deallocate(force_nuc_nuc)
   if(ALLOCATED(force_kin))      deallocate(force_kin)
@@ -414,6 +443,7 @@ end subroutine remove_rigid_motion_force
 subroutine output_positions()
   !=====
   integer :: ighost, iatom
+  character(len=32) :: ghost_note
   !=====
 
   write(stdout, '(/,1x,a)') '================================'
@@ -427,9 +457,14 @@ subroutine output_positions()
 
   if( nghost_ > 0 ) write(stdout, '(a)') ' == ghost list'
   do ighost=ncenter_nuclei-nprojectile+1, ncenter_nuclei-nprojectile+nghost_
-    write(stdout, '(1x,a,i3,2x,a8,a,3(1x,f12.6),6x,3(1x,f12.6))') 'ghost ', iatom, &
+    if( basis_center_moving(ighost) ) then
+      ghost_note = '  (moves with the projectile)'
+    else
+      ghost_note = ''
+    end if
+    write(stdout, '(1x,a,i3,2x,a8,a,3(1x,f12.6),6x,3(1x,f12.6),a)') 'ghost ', ighost, &
                                             element_name_long(zbasis(ighost)), ': ',  &
-                                            xbasis(:, ighost), xbasis(:, ighost)*bohr_A
+                                            xbasis(:, ighost), xbasis(:, ighost)*bohr_A, TRIM(ghost_note)
   end do
   if( nprojectile > 0 ) then
     write(stdout, '(a)') ' == projectile'

@@ -2360,6 +2360,16 @@ nghost:
   comment: Sets the number of ghost atoms in the molecule. Used to place basis function
     where there is no atom. Useful for Basis Set Superposition Error
 
+nghost_projectile:
+  family: system
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'no'
+  default: 0
+  comment: Sets the number of ghost atoms that move rigidly with the projectile (excit_name='ION' or 'ANTIION').
+    These are the last nghost_projectile ghost atoms of the list, just before the projectile.
+    Their positions are given at t=0, like all the other atoms.
+
 nspin:
   family: system
   datatype: integer

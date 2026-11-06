@@ -265,6 +265,7 @@
     magnetization,       &
     natom,       &
     nghost,       &
+    nghost_projectile,       &
     nspin,       &
     poscar_file,       &
     temperature,       &
@@ -529,6 +530,7 @@
  magnetization = 0.0_dp 
  natom = 0
  nghost = 0
+ nghost_projectile = 0
  nspin = 1
  poscar_file = ''
  temperature = 0.0_dp 

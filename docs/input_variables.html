@@ -13,7 +13,7 @@
 <p>
 <a href=#basis>basis</a> <a href=#scf>scf</a> <h3>Physical system setup input variables</h3>
 <p>
-<a href=#a1>a1</a> <a href=#a2>a2</a> <a href=#a3>a3</a> <a href=#charge>charge</a> <a href=#electric_field_x>electric_field_x</a> <a href=#electric_field_y>electric_field_y</a> <a href=#electric_field_z>electric_field_z</a> <a href=#length_unit>length_unit</a> <a href=#magnetization>magnetization</a> <a href=#natom>natom</a> <a href=#nghost>nghost</a> <a href=#nspin>nspin</a> <a href=#poscar_file>poscar_file</a> <a href=#temperature>temperature</a> <a href=#xyz_file>xyz_file</a> <h3>General input variables</h3>
+<a href=#a1>a1</a> <a href=#a2>a2</a> <a href=#a3>a3</a> <a href=#charge>charge</a> <a href=#electric_field_x>electric_field_x</a> <a href=#electric_field_y>electric_field_y</a> <a href=#electric_field_z>electric_field_z</a> <a href=#length_unit>length_unit</a> <a href=#magnetization>magnetization</a> <a href=#natom>natom</a> <a href=#nghost>nghost</a> <a href=#nghost_projectile>nghost_projectile</a> <a href=#nspin>nspin</a> <a href=#poscar_file>poscar_file</a> <a href=#temperature>temperature</a> <a href=#xyz_file>xyz_file</a> <h3>General input variables</h3>
 <p>
 <a href=#auto_auxil_fsam>auto_auxil_fsam</a> <a href=#auto_auxil_lmaxinc>auto_auxil_lmaxinc</a> <a href=#auto_occupation>auto_occupation</a> <a href=#auxil_basis>auxil_basis</a> <a href=#basis>basis</a> <a href=#comment>comment</a> <a href=#ecp_auxil_basis>ecp_auxil_basis</a> <a href=#ecp_basis>ecp_basis</a> <a href=#ecp_elements>ecp_elements</a> <a href=#ecp_quality>ecp_quality</a> <a href=#ecp_type>ecp_type</a> <a href=#eri3_filter_tolerance>eri3_filter_tolerance</a> <a href=#eri3_genuine>eri3_genuine</a> <a href=#even_tempered_alpha>even_tempered_alpha</a> <a href=#even_tempered_beta>even_tempered_beta</a> <a href=#even_tempered_n_list>even_tempered_n_list</a> <a href=#fft_coulomb_exchange>fft_coulomb_exchange</a> <a href=#fft_coulomb_hartree>fft_coulomb_hartree</a> <a href=#fft_coulomb_cutoff>fft_coulomb_cutoff</a> <a href=#fft_ecut>fft_ecut</a> <a href=#fft_ecut_postscf>fft_ecut_postscf</a> <a href=#fft_neighbors>fft_neighbors</a> <a href=#fft_read_density>fft_read_density</a> <a href=#fft_renormalize>fft_renormalize</a> <a href=#gaussian_type>gaussian_type</a> <a href=#incore>incore</a> <a href=#memory_evaluation>memory_evaluation</a> <a href=#move_nuclei>move_nuclei</a> <a href=#nstep>nstep</a> <a href=#scf>scf</a> <a href=#complex_scf>complex_scf</a> <a href=#bogoliubov_scf>bogoliubov_scf</a> <a href=#bogoliubov_sigma>bogoliubov_sigma</a> <a href=#tolforce>tolforce</a> <a href=#x2c>x2c</a> <a href=#c_speedlight>c_speedlight</a> <a href=#parabolic_conf>parabolic_conf</a> <a href=#rwconfinement>rwconfinement</a> <a href=#harmonium>harmonium</a> <h3>Self-consistency input variables</h3>
 <p>
@@ -1605,6 +1605,12 @@ Sets the number of atoms in the molecule. This is the number of lines to be read
 <i>Optional</i><br>
 Default: 0<br><br>
 Sets the number of ghost atoms in the molecule. Used to place basis function where there is no atom. Useful for Basis Set Superposition Error</li><br>
+<hr>
+<a name=nghost_projectile><li>                 <span style="display:inline-block;background:#EEEEEE;width:400px">               <b>nghost_projectile</b>  </span>  
+<br><br>
+<i>Optional</i><br>
+Default: 0<br><br>
+Sets the number of ghost atoms that move rigidly with the projectile (excit_name='ION' or 'ANTIION'). These are the last nghost_projectile ghost atoms of the list, just before the projectile. Their positions are given at t=0, like all the other atoms.</li><br>
 <hr>
 <a name=nspin><li>                 <span style="display:inline-block;background:#EEEEEE;width:400px">               <b>nspin</b>  </span>  
 <br><br>
