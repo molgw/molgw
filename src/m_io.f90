@@ -2290,7 +2290,7 @@ subroutine plot_cube_wfn_cmplx(nstate, nocc_dim, basis, occupation, c_matrix_cmp
         do ispin=1, nspin
           nocc_max=nocc(ispin)
           phi_cmplx(1:nocc_max, ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc_max, ispin) )
-          write(ocuberho(ispin), '(50(e16.8,2x))') SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc_max, ispin) ) * spin_fact
+          write(ocuberho(ispin), '(50(e16.8,2x))') SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc_max, ispin) )
         end do
 
       end do
@@ -2413,7 +2413,7 @@ subroutine calc_density_in_disc_cmplx_regular(nstate, nocc_dim, basis, occupatio
           if( (rr(1)**2+rr(2)**2)**0.5_dp <= r_disc ) then
             call calculate_basis_functions_r(basis, rr, basis_function_r)
             phi_cmplx(1:nocc(ispin), ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc(ispin), ispin) )
-            charge_layer(iz)=charge_layer(iz)+SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) * spin_fact
+            charge_layer(iz)=charge_layer(iz)+SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) )
           end if
 
         end do
@@ -2557,7 +2557,7 @@ subroutine plot_cube_diff_cmplx(basis, occupation, c_matrix_cmplx, initialize)
         call calculate_basis_functions_r(basis, rr(:, ir), basis_function_r)
         do ispin=1, nspin
           phi_cmplx(1:nocc(ispin), ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc(ispin), ispin) )
-          cube_density_start(ir, ispin)=SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) * spin_fact
+          cube_density_start(ir, ispin)=SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) )
         end do
       end do
       !$OMP END DO
@@ -2608,7 +2608,7 @@ subroutine plot_cube_diff_cmplx(basis, occupation, c_matrix_cmplx, initialize)
         call calculate_basis_functions_r(basis, rr(:, ir), basis_function_r)
 
         phi_cmplx(1:nocc(ispin), ispin) = MATMUL( basis_function_r(:) , c_matrix_cmplx(:, 1:nocc(ispin), ispin) )
-        dens_diff(ir) = SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) * spin_fact &
+        dens_diff(ir) = SUM( ABS(phi_cmplx(:, ispin))**2 * occupation(1:nocc(ispin), ispin) ) &
                                - cube_density_start(ir, ispin)
 
       end do
