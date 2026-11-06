@@ -1,0 +1,226 @@
+\documentclass[aps,prb,onecolumn]{revtex4-1}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{verbatim}
+
+\def\br{\mathbf{r}}
+\def\bR{\mathbf{R}}
+\def\bv{\mathbf{v}}
+\def\bp{\mathbf{p}}
+
+\newcommand\refeq[1]{Eq.~(\ref{#1})}
+
+\begin{document}
+
+\title{Boost-polarized basis sets for moving projectiles in \textsc{MOLGW}}
+\author{Notes generated with Claude}
+\date{Nov 5, 2026}
+
+\begin{abstract}
+In real-time TDDFT with a moving basis, the Gaussian functions centered on a projectile follow the nucleus
+but carry no electron translation factor.
+They cannot represent electrons that travel with the projectile, and the initial stationary state has a distorted density.
+This note describes how a standard basis set cc-pV$n$Z-PP is complemented with a few shells,
+derived from the Taylor expansion of the translation factor, to obtain a ``boost-polarized'' basis set boost$n$Z.
+The procedure is applied to krypton for $n=$ D, T, Q, 5.
+\end{abstract}
+
+\maketitle
+
+\section{Motivation}
+
+An atom moving at constant velocity $\bv$ has the exact one-electron orbitals~\cite{stengel2026}
+\begin{equation}
+\label{eq:boosted}
+  \psi(\br, t) = e^{i \bv \cdot \br} \, \chi(\br - \bv t) \, e^{-i(\epsilon + v^2/2) t} ,
+\end{equation}
+where $\chi$ and $\epsilon$ are the orbital and the orbital energy of the atom at rest (atomic units).
+Each electron carries the extra kinetic energy $v^2/2$, whereas the density is unchanged.
+
+In the moving-basis formalism, the basis functions $\varphi_\mu(\br - \bR(t))$ of the projectile follow the nucleus,
+but they do not carry the phase $e^{i \bv \cdot \br}$ (no electron translation factor).
+The stationary state of the moving atom is then obtained from the operator
+\begin{equation}
+  H - i D = \frac{(\bp - \bv)^2}{2} + V - \frac{v^2}{2} ,
+\end{equation}
+whose eigenstates in a complete basis are exactly \refeq{eq:boosted}.
+In a finite Gaussian basis, the phase $e^{i \bv \cdot \br}$ cannot be represented.
+The self-consistent stationary state then expands the density to gain momentum along $\bv$
+and only part of the boost energy is recovered.
+
+\textsc{MOLGW} measures this with the boost diagnostic printed after the stationary loop:
+\begin{equation}
+  \mathrm{ratio} = \frac{E_\mathrm{stationary} - E_\mathrm{SCF}}{N_P \, v^2/2} ,
+\end{equation}
+where $N_P$ is the L\"owdin electron count on the projectile.
+The ratio is 1 in a complete basis.
+For an isolated Kr atom at $v=1$~a.u., cc-pVQZ-PP gives only 0.53 and an exchange-correlation energy off by 0.27~Ha
+(see Table~\ref{tab:results}).
+
+\section{Construction}
+
+\subsection{Taylor expansion of the translation factor}
+
+Expanding the translation factor of \refeq{eq:boosted} with $\bv$ along $z$,
+\begin{equation}
+  e^{i v z} \chi = \chi + i v \, z \chi - \frac{v^2}{2} z^2 \chi + \ldots ,
+\end{equation}
+the basis has to represent the functions $z^k \chi$ for the occupied orbitals $\chi$.
+For a Cartesian Gaussian, multiplication by $z^k$ only raises the angular momentum and keeps the exponent:
+\begin{equation}
+  z^k \, x^a y^b z^c e^{-\alpha r^2} = x^a y^b z^{c+k} e^{-\alpha r^2} .
+\end{equation}
+Hence $z^k \chi$ is spanned by shells of angular momentum $l+k$ (and lower, through the $r^2$ components)
+that use the exponents of the shells describing $\chi$.
+
+\subsection{Contraction coefficients}
+
+\textsc{MOLGW} basis files give the contraction coefficients for normalized primitives,
+whose normalization factor scales as $\alpha^{(2l+3)/4}$.
+A contracted shell $\sum_i c_i g_i^{(l)}$ multiplied by $z^k$ therefore becomes the contracted shell of angular momentum $l+k$
+\begin{equation}
+  c_i \rightarrow c_i \, \alpha_i^{-k/2} ,
+\end{equation}
+with the same exponents $\alpha_i$.
+The overall normalization is restored by \textsc{MOLGW}.
+
+\subsection{Selected shells}
+
+For Kr with the small-core pseudopotential (26 electrons: 3s, 3p, 3d, 4s, 4p),
+the shells added to cc-pV$n$Z-PP are
+\begin{itemize}
+  \item first order ($k=1$): an $l+1$ shell for every s, p, and d shell (s$\to$p, p$\to$d, d$\to$f), with coefficients $c_i/\sqrt{\alpha_i}$;
+  \item second order ($k=2$): a $l+2$ shell for every d shell (d$\to$g), with coefficients $c_i/\alpha_i$.
+\end{itemize}
+The second order is only useful for the 3d shell: it holds 10 of the 26 electrons and is compact,
+so that its $z^2 \chi$ components require tight g functions that cc-pV$n$Z-PP does not contain.
+The second-order shells from s and p (s$\to$d, p$\to$f) bring no improvement
+and spoil the conditioning (Table~\ref{tab:variants}).
+
+\subsection{Pruning}
+
+An added single-primitive shell is dropped when its exponent lies within a factor $\rho$
+of an existing single-primitive exponent of the same angular momentum.
+Without this pruning, the basis is nearly linearly dependent:
+the overcompleteness filter (\texttt{min\_overlap}) removes functions,
+and the moving-basis propagation has to work in the filtered space.
+The factor is $\rho = 1.25$ by default.
+It is increased when the resulting basis still needs filtering:
+for Kr, $\rho = 1.25$ is sufficient for D, T, and Q,
+whereas 5Z requires $\rho = 1.4$ (with $\rho = 1.25$, 6 of 193 functions are filtered, with a condition number of $10^7$).
+
+\subsection{Procedure}
+
+\begin{enumerate}
+  \item Read the shells of cc-pV$n$Z-PP.
+  \item Build the candidate shells: $l+1$ from every s, p, d shell, $l+2$ from every d shell, with the coefficients above.
+  \item Append each candidate in turn, unless it is a single primitive within a factor $\rho$ of an existing single primitive of the same $l$ (original or already added).
+  \item Write the resulting basis file Kr\_boost$n$Z.
+  \item Check that the overlap matrix needs no filtering (``Retaining $N$ among $N$'' in the output)
+        and evaluate the boost diagnostic for the isolated atom; increase $\rho$ if functions are filtered.
+\end{enumerate}
+The script \texttt{make\_boost\_basis.py} (see the appendix) implements steps 1--4.
+
+\section{Results}
+
+Table~\ref{tab:results} compares the standard and boost-polarized basis sets for an isolated Kr projectile
+at $v = 1$~a.u.\ (LDA, pure Gaussians, \texttt{include\_etf\_in\_ecp='yes'}, \texttt{ecp\_quality='vh'},
+stationary initial state).
+$\Delta E_\mathrm{xc}$ is the change of the exchange-correlation energy between the SCF and the stationary states;
+it vanishes in a complete basis since the density is unchanged.
+The total energy is conserved during the propagation to better than $10^{-8}$~Ha for all the boost-polarized basis sets.
+
+\begin{table}[h]
+\caption{\label{tab:results}
+Isolated Kr at $v=1$~a.u.: number of basis functions, condition number of the overlap matrix,
+boost ratio, and change of the exchange-correlation energy (Ha).}
+\begin{ruledtabular}
+\begin{tabular}{lrcrr|lrcrr}
+ Basis      & $N_\mathrm{bf}$ & cond($S$)        & ratio & $\Delta E_\mathrm{xc}$ &
+ Basis      & $N_\mathrm{bf}$ & cond($S$)        & ratio & $\Delta E_\mathrm{xc}$ \\
+\hline
+ cc-pVDZ-PP &  23 & $7.5\times 10^{2}$     & 0.266 & $-0.151$ & boostDZ &  82 & $2.9\times 10^{4}$ & 0.918 & $-0.002$ \\
+ cc-pVTZ-PP &  39 & $9.3\times 10^{2}$     & 0.398 & $+0.087$ & boostTZ & 107 & $2.9\times 10^{4}$ & 0.950 & $-0.010$ \\
+ cc-pVQZ-PP &  64 & $1.4\times 10^{3}$     & 0.526 & $+0.269$ & boostQZ & 144 & $4.2\times 10^{5}$ & 0.966 & $-0.040$ \\
+ cc-pV5Z-PP & 100 & $7.7\times 10^{3}$     & 0.586 & $+0.321$ & boost5Z & 175 & $2.4\times 10^{5}$ & 0.975 & $-0.040$ \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+Table~\ref{tab:variants} shows the variants tested on top of cc-pVQZ-PP.
+Each additional order on the 3d shell (d$\to$g, d$\to$h, d$\to$i) improves the result,
+with decreasing returns.
+The boost$n$Z basis sets stop at d$\to$g, as a compromise between quality and size.
+
+\begin{table}[h]
+\caption{\label{tab:variants}
+Variants built on cc-pVQZ-PP, isolated Kr at $v=1$~a.u.
+The variant ``+ s$\to$d, p$\to$f'' requires filtering and its energy drifts with the full-basis propagation.}
+\begin{ruledtabular}
+\begin{tabular}{lrrr}
+ Added shells                                   & $N_\mathrm{bf}$ (kept/total) & ratio & $\Delta E_\mathrm{xc}$ \\
+\hline
+ none (cc-pVQZ-PP)                              &  64/64   & 0.526 & $+0.269$ \\
+ $l+1$, pruned                                  & 108/108  & 0.889 & $-0.102$ \\
+ $l+1$, pruned, + s$\to$d, p$\to$f              & 149/159  & 0.892 & $-0.102$ \\
+ $l+1$, pruned, + d$\to$g (boostQZ)             & 144/144  & 0.966 & $-0.040$ \\
+ $l+1$, pruned, + d$\to$g, d$\to$h              & 188/188  & 0.985 & $-0.013$ \\
+ $l+1$, pruned, + d$\to$g, d$\to$h, d$\to$i     & 240/240  & 0.990 & $-0.006$ \\
+\end{tabular}
+\end{ruledtabular}
+\end{table}
+
+\section{Usage in \textsc{MOLGW}}
+
+The basis files are in \texttt{basis/Kr\_boostDZ}, \texttt{Kr\_boostTZ}, \texttt{Kr\_boostQZ}, and \texttt{Kr\_boost5Z}.
+No dedicated auxiliary basis is provided: the auxiliary basis of the parent basis set is used.
+\begin{verbatim}
+  ecp_type           = 'PP'
+  ecp_elements       = 'Kr'
+  ecp_basis          = 'boostTZ'
+  ecp_auxil_basis    = 'cc-pVTZ-PP-RI'
+  include_etf_in_ecp = 'yes'
+  tddft_wfn_t0       = 'STATIONARY'
+\end{verbatim}
+The boost diagnostic is printed after the stationary loop and is written in the \texttt{rt-tddft stationary state}
+section of \texttt{molgw.yaml}.
+It is meaningful when the projectile starts away from the target,
+and only with \texttt{include\_etf\_in\_ecp='yes'} for a projectile with a pseudopotential.
+The test \texttt{Kr\_boostDZ\_rt\_pure.in} checks the boostDZ basis.
+
+\section{Limitations}
+
+\begin{itemize}
+  \item The basis sets were designed and checked at $v = 1$~a.u.
+        At higher velocities, higher orders of the expansion are needed:
+        the series converges only when $v R \lesssim 1$, where $R$ is the extent of the orbital.
+        Only a traveling basis (basis functions with the factor $e^{i\bv\cdot\br}$) removes this limitation.
+  \item Only krypton with the small-core pseudopotential has been treated.
+        For another element, the second-order shells should be added for its compact occupied shells,
+        which are not necessarily d shells.
+  \item The auxiliary basis of the parent basis set is not adapted to the products of the added functions.
+        Tests with a larger auxiliary basis (aug-cc-pV5Z-PP-RI) changed the boost ratio by less than $10^{-3}$.
+  \item Cartesian Gaussians add the $r^2$ components and slightly improve the ratio (0.896 instead of 0.890 for the $l+1$ QZ variant),
+        but they generally need overcompleteness filtering.
+\end{itemize}
+
+\begin{thebibliography}{1}
+\bibitem{stengel2026}
+M.~Stengel, M.~Royo, and E.~Artacho, Phys.\ Rev.\ Lett.\ \textbf{136}, 196401 (2026).
+\end{thebibliography}
+
+\appendix
+
+\section{Generation script}
+
+Usage (from the \textsc{MOLGW} root folder):
+\begin{verbatim}
+  utils/make_boost_basis/make_boost_basis.py basis/Kr_cc-pVQZ-PP basis/Kr_boostQZ
+\end{verbatim}
+The options \verb|--order K:L[,L...]| (orders and source angular momenta, default \verb|--order 1:0,1,2 --order 2:2|),
+\verb|--prune RHO| (pruning factor $\rho$, default 1.25), and \verb|--lmax| (maximum angular momentum of an added shell)
+tune the construction; \verb|--help| describes them.
+With the default parameters, the script reproduces Kr\_boostDZ, Kr\_boostTZ, and Kr\_boostQZ,
+and Kr\_boost5Z with \verb|--prune 1.4|.
+
+\end{document}
