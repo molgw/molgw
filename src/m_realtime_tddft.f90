@@ -2288,7 +2288,8 @@ subroutine write_restart_tddft(nstate, time_cur, occupation, c_matrix_tddft)
   complex(dp), intent(in)     :: c_matrix_tddft(:, :, :)
   !=====
   integer                    :: restartfile
-  integer                    :: istate, ispin
+  integer                    :: istate, ispin, icenter
+  real(dp)                   :: xatom_t(3, ncenter_nuclei), xbasis_t(3, ncenter_basis)
   !=====
 
   if( .NOT. is_iomaster) return
@@ -2296,6 +2297,18 @@ subroutine write_restart_tddft(nstate, time_cur, occupation, c_matrix_tddft)
   call timer_restart_tddft_file%start()
 
   write(stdout, '(/,a,f19.10)') ' Writing a RESTART_TDDFT file, time_cur= ', time_cur
+
+  ! Positions at the time of the stored coefficients:
+  ! the predictor-corrector leaves the projectile at an intermediate time of the last step
+  xatom_t(:, :)  = xatom(:, 1:ncenter_nuclei)
+  xbasis_t(:, :) = xbasis(:, 1:ncenter_basis)
+  do icenter=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+    xatom_t(:, icenter) = xatom_start(:, icenter) + vel_nuclei(:, icenter) * ( time_cur - time_read )
+  end do
+  do icenter=1, ncenter_basis
+    if( basis_center_moving(icenter) ) &
+      xbasis_t(:, icenter) = xbasis_start(:, icenter) + vel_basis(:, icenter) * ( time_cur - time_read )
+  end do
 
   open(newunit=restartfile, file='RESTART_TDDFT', form='unformatted', action='write')
   ! nspin
@@ -2310,8 +2323,8 @@ subroutine write_restart_tddft(nstate, time_cur, occupation, c_matrix_tddft)
   write(restartfile) ncenter_nuclei
   write(restartfile) ncenter_basis
   write(restartfile) zatom(1:ncenter_nuclei)
-  write(restartfile) xatom(:, 1:ncenter_nuclei)
-  write(restartfile) xbasis(:, 1:ncenter_basis)
+  write(restartfile) xatom_t(:, :)
+  write(restartfile) xbasis_t(:, :)
   ! Complex wavefunction coefficients C
   do ispin=1, nspin
     do istate=1, nocc
