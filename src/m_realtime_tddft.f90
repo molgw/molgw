@@ -107,6 +107,7 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
   integer                    :: itau
   integer                    :: iwrite_step
   real(dp)                   :: time_cur
+  complex(dp)                :: nelect_ps
   complex(dp), allocatable    :: p_matrix_cmplx(:, :, :)
   real(dp), allocatable       :: p_matrix_real(:, :, :)
   logical                    :: is_identity_ ! keep this varibale
@@ -543,8 +544,9 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
                                           * time_step
     end if
 
-    write(stdout, '(1x,a,2(1x,es16.8))') 'Electron count from Tr(PS): ', &
-                                        SUM( SUM( p_matrix_cmplx(:, :, :), DIM=3 ) * s_matrix(:, :) )
+    ! not inside the write statement: electron_count writes to stdout
+    nelect_ps = electron_count(time_cur, occupation, c_matrix_cmplx, s_matrix)
+    write(stdout, '(1x,a,2(1x,es16.8))') 'Electron count from Tr(PS): ', nelect_ps
 
     !
     ! Print tddft values into diferent files: 1) standart output; 2) time_data.dat; 3) dipole_time.dat; 4) excitation_time.dat;
@@ -1470,6 +1472,61 @@ subroutine mb_related_updates(basis,                &
   end if
 
 end subroutine mb_related_updates
+
+
+!=========================================================================
+! Electron count Tr(P S) for the current coefficients, with P and S at the same time.
+! With a moving basis, the predictor-corrector leaves the projectile at an intermediate time of the step:
+! S is then evaluated at the end-of-step positions for this diagnostic only, and the positions are restored.
+function electron_count(time_cur, occupation, c_matrix_cmplx, s_matrix) result(nelect)
+  real(dp), intent(in)    :: time_cur
+  real(dp), intent(in)    :: occupation(:, :)
+  complex(dp), intent(in) :: c_matrix_cmplx(:, :, :)
+  real(dp), intent(in)    :: s_matrix(:, :)
+  complex(dp)             :: nelect
+  !=====
+  integer                  :: nbf, icenter
+  complex(dp), allocatable :: p_matrix_cmplx(:, :, :)
+  real(dp), allocatable    :: s_end(:, :), xatom_save(:, :), xbasis_save(:, :)
+  !=====
+
+  nbf = SIZE(s_matrix, DIM=1)
+  allocate(p_matrix_cmplx(nbf, nbf, nspin))
+  call setup_density_matrix_cmplx(c_matrix_cmplx, occupation, p_matrix_cmplx)
+  allocate(s_end, SOURCE=s_matrix)
+
+  if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) then
+    allocate(xatom_save, SOURCE=xatom)
+    allocate(xbasis_save, SOURCE=xbasis)
+
+    ! Projectile at time_cur: only the target-projectile block of S changes for a rigid projectile
+    call move_projectile(xatom_start, xbasis_start, vel_nuclei(:, ncenter_nuclei) * (time_cur - time_read))
+    call moving_basis_set(basis_p)
+    call destroy_libcint(basis_p)
+    call destroy_libcint(basis_t)
+    call init_libcint(basis_t, basis_p)
+    call init_libcint(basis_p)
+    call recalc_overlap(basis_t, basis_p, s_end)
+
+    ! Restore the positions left by the predictor-corrector
+    do icenter=1, ncenter_nuclei
+      call change_position_one_atom(icenter, xatom_save(:, icenter))
+    end do
+    do icenter=1, ncenter_basis
+      call change_basis_center_one_atom(icenter, xbasis_save(:, icenter))
+    end do
+    call moving_basis_set(basis_p)
+    call destroy_libcint(basis_p)
+    call destroy_libcint(basis_t)
+    call init_libcint(basis_t, basis_p)
+    call init_libcint(basis_p)
+    deallocate(xatom_save, xbasis_save)
+  end if
+
+  nelect = SUM( SUM(p_matrix_cmplx(:, :, :), DIM=3) * s_end(:, :) )
+  deallocate(p_matrix_cmplx, s_end)
+
+end function electron_count
 
 
 !=========================================================================
