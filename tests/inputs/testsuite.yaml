@@ -3934,6 +3934,24 @@ h2_h_collision_rt-tddft_force.in:
     -   RT-TDDFT work on projectile:
             reference: -1.0888771625
             tolerance: 1.0e-07
+h_he_rt_restart_1.in:
+    description: RT-TDDFT H -> He collision with a moving basis, first part up to t=0.5 that writes RESTART_TDDFT
+    keywords: [DFT, RT-TDDFT, restart]
+    checks:
+    -   SCF Total Energy:
+            reference: -3.2740967157
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -2.6251730986
+            tolerance: 1.0e-07
+h_he_rt_restart_2.in:
+    description: RT-TDDFT H -> He collision restarted at t=0.5; the reference is the energy of an uninterrupted run up to t=1.0
+    keywords: [DFT, RT-TDDFT, restart]
+    dependence: [h_he_rt_restart_1.in]
+    checks:
+    -   RT-TDDFT Total Energy:
+            reference: -2.5604560188
+            tolerance: 1.0e-06
 ne_gw2sosex_psd.in:
     description: PSD-ized 2SOSEX self-energy
     keywords: [GW, HF]

@@ -1,0 +1,22 @@
+&molgw
+  comment                        = 'H -> He collision with a moving basis, second part: restarts from RESTART_TDDFT at t=0.5 and must match an uninterrupted run'
+  scf                            = 'lda'
+  basis                          = 'cc-pVTZ'
+  auxil_basis                    = 'cc-pVTZ-RI'
+  eri3_genuine                   = 'yes'
+  natom                          = 1
+  postscf                        = 'real_time'
+  tddft_predictor_corrector      = 'MB_PC1'
+  tddft_propagator               = 'CN'
+  tddft_wfn_t0                   = 'STATIONARY'
+  length_unit                    = 'bohr'
+  excit_name                     = 'ION'
+  vel_projectile                 = 0.0 0.0 1.0
+  time_step                      = 0.05
+  time_sim                       = 1.0
+  write_step                     = 0.05
+  read_tddft_restart             = 'yes'
+  print_tddft_restart            = 'no'
+/
+He       0.0     0.0     0.0
+H        0.0     1.0    -3.0
