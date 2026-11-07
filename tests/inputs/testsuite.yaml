@@ -3921,6 +3921,19 @@ he_h_collision_rt-tddft_force.in:
     -   RT-TDDFT work on projectile:
             reference: -0.8735542178
             tolerance: 1.0e-07
+h2_h_collision_rt-tddft_force.in:
+    description: RT-TDDFT with a two-atom projectile (natom_projectile=2) and force calculation, one electron
+    keywords: [DFT, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -0.3770210711
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: 0.7145130640
+            tolerance: 1.0e-07
+    -   RT-TDDFT work on projectile:
+            reference: -1.0888771625
+            tolerance: 1.0e-07
 ne_gw2sosex_psd.in:
     description: PSD-ized 2SOSEX self-energy
     keywords: [GW, HF]

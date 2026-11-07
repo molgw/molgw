@@ -2351,6 +2351,16 @@ natom:
   comment: Sets the number of atoms in the molecule. This is the number of lines to
     be read in the following section of the input file if no xyz file is provided.
 
+natom_projectile:
+  family: system
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'no'
+  default: 1
+  comment: Sets the number of atoms of the projectile (e.g. 2 for H2) when excit_name is a projectile.
+    These are the last natom_projectile lines of the atom list, after the ghosts.
+    All of them move rigidly with vel_projectile.
+
 nghost:
   family: system
   datatype: integer

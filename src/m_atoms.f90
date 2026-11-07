@@ -87,7 +87,7 @@ subroutine init_atoms(natom_in, nghost_in, nghost_projectile_in, nucleus_wo_basi
   natom_read = SIZE(zatom_read(:))
   nghost_ = nghost_in
   ! here x_read contains all coordinates: first (natom_in-nprojectile) real atoms, then (nghost) ghost atoms
-  ! and the last but not least (nprojectile) projectile (which is 0 or 1)
+  ! and the last but not least the (nprojectile) projectile atoms, which move rigidly together
 
   ! xatom and zatom designate the physical nuclei that generate a Coulomb potential
   allocate(xatom(3, ncenter_nuclei))
@@ -102,9 +102,9 @@ subroutine init_atoms(natom_in, nghost_in, nghost_projectile_in, nucleus_wo_basi
   vel_nuclei(:, :) = 0.0_dp
   vel_basis(:, :) = 0.0_dp
 
-  if( nprojectile /= 0 ) then
-    vel_nuclei(:, ncenter_nuclei) = vel_projectile(:)
-  end if
+  do iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+    vel_nuclei(:, iatom) = vel_projectile(:)
+  end do
 
   ! Allocate force arrays (tiny memory footprint anyway)
   allocate(force(3, ncenter_nuclei))
@@ -120,7 +120,7 @@ subroutine init_atoms(natom_in, nghost_in, nghost_projectile_in, nucleus_wo_basi
   ! List of atoms is organized as follows:
   ! 1. physical atoms   :    nucleus | basis
   ! 2. ghost atoms      :      no    | basis
-  ! 3. projectile       :    nucleus |   yes if 'ION' / no if 'NUCLEUS' or 'ANTINUCLEUS'
+  ! 3. projectile atoms :    nucleus |   yes if 'ION' / no if 'NUCLEUS' or 'ANTINUCLEUS'
   !
   ! ncenter_nuclei contains the number of sites having a nucleus
   ! ncenter_basis  contains the number of sites having basis functions
@@ -128,19 +128,20 @@ subroutine init_atoms(natom_in, nghost_in, nghost_projectile_in, nucleus_wo_basi
   xatom(:, 1:ncenter_nuclei-nprojectile) = x_read(:, 1:ncenter_nuclei-nprojectile)
   zatom(1:ncenter_nuclei-nprojectile)   = zatom_read(1:ncenter_nuclei-nprojectile)
   if( nprojectile /= 0 ) then
-    xatom(:, ncenter_nuclei) = x_read(:, natom_read)
-    zatom(ncenter_nuclei)   = zatom_read(natom_read)
+    xatom(:, ncenter_nuclei-nprojectile+1:ncenter_nuclei) = x_read(:, natom_read-nprojectile+1:natom_read)
+    zatom(ncenter_nuclei-nprojectile+1:ncenter_nuclei)   = zatom_read(natom_read-nprojectile+1:natom_read)
   end if
 
   if( excit_name == "ANTINUCLEUS" .OR. excit_name == "ANTIION" ) then
-    zatom(ncenter_nuclei) = -zatom(ncenter_nuclei)
+    zatom(ncenter_nuclei-nprojectile+1:ncenter_nuclei) = -zatom(ncenter_nuclei-nprojectile+1:ncenter_nuclei)
   end if
   !
   ! In case of a projectile excitation, offer the possibility to tweak
   ! the charge of the projectile with an input variable
-  ! Remember that the projectile always comes last in the atom list.
+  ! Remember that the projectile atoms always come last in the atom list.
   if( excit_name == "NUCLEUS" .OR. excit_name == "ANTINUCLEUS" ) then
-    zatom(ncenter_nuclei) = zatom(ncenter_nuclei) * projectile_charge_scaling
+    zatom(ncenter_nuclei-nprojectile+1:ncenter_nuclei) = zatom(ncenter_nuclei-nprojectile+1:ncenter_nuclei) &
+                                                         * projectile_charge_scaling
   end if
 
   !! Setup basis identity and centers
@@ -305,7 +306,7 @@ end subroutine change_basis_center_one_atom
 
 
 !=========================================================================
-! Rigid displacement of the projectile nucleus and of all the basis centers moving with it
+! Rigid displacement of the projectile nuclei and of all the basis centers moving with them
 subroutine move_projectile(xatom_start, xbasis_start, displacement)
   real(dp), intent(in)  :: xatom_start(:, :), xbasis_start(:, :)
   real(dp), intent(in)  :: displacement(3)
@@ -313,7 +314,9 @@ subroutine move_projectile(xatom_start, xbasis_start, displacement)
   integer :: icenter
   !=====
 
-  xatom(:, ncenter_nuclei) = xatom_start(:, ncenter_nuclei) + displacement(:)
+  do icenter=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+    xatom(:, icenter) = xatom_start(:, icenter) + displacement(:)
+  end do
   do icenter=1, ncenter_basis
     if( basis_center_moving(icenter) ) xbasis(:, icenter) = xbasis_start(:, icenter) + displacement(:)
   end do
@@ -468,9 +471,11 @@ subroutine output_positions()
   end do
   if( nprojectile > 0 ) then
     write(stdout, '(a)') ' == projectile'
-    write(stdout, '(1x,a,i3,2x,a8,a,3(1x,f12.6),6x,3(1x,f12.6))') 'atom  ', ncenter_nuclei, &
-                                                            element_name_long(zatom(ncenter_nuclei)), ': ',  &
-                                                            xatom(:, ncenter_nuclei), xatom(:, ncenter_nuclei)*bohr_A
+    do iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+      write(stdout, '(1x,a,i3,2x,a8,a,3(1x,f12.6),6x,3(1x,f12.6))') 'atom  ', iatom, &
+                                                              element_name_long(zatom(iatom)), ': ',  &
+                                                              xatom(:, iatom), xatom(:, iatom)*bohr_A
+    end do
   end if
 
 
@@ -482,21 +487,24 @@ end subroutine output_positions
 !=========================================================================
 subroutine output_projectile_position()
   !=====
+  integer :: iatom
   !=====
 
   write(stdout, *)
   if( nprojectile > 0 ) then
     write(stdout, '(a)') ' === projectile position: ----------bohr---------------    |||   ------------- angstrom----------==='
 
-    if( zatom(ncenter_nuclei) > 0 ) then
-      write(stdout, '(1x,a,i3,2x,a2,a,3(1x,f12.6),6x,3(1x,f12.6))') 'atom  ', ncenter_nuclei, &
-                                                            element_name(zatom(ncenter_nuclei)), ': ',  &
-                                                            xatom(:, ncenter_nuclei), xatom(:, ncenter_nuclei)*bohr_A
-    else
-      write(stdout, '(1x,a,i3,2x,a4,a2,a,3(1x,f12.6),6x,3(1x,f12.6))') 'atom  ', ncenter_nuclei, &
-                                                            'anti', element_name(zatom(ncenter_nuclei)), ': ',  &
-                                                            xatom(:, ncenter_nuclei), xatom(:, ncenter_nuclei)*bohr_A
-    end if
+    do iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+      if( zatom(iatom) > 0 ) then
+        write(stdout, '(1x,a,i3,2x,a2,a,3(1x,f12.6),6x,3(1x,f12.6))') 'atom  ', iatom, &
+                                                              element_name(zatom(iatom)), ': ',  &
+                                                              xatom(:, iatom), xatom(:, iatom)*bohr_A
+      else
+        write(stdout, '(1x,a,i3,2x,a4,a2,a,3(1x,f12.6),6x,3(1x,f12.6))') 'atom  ', iatom, &
+                                                              'anti', element_name(zatom(iatom)), ': ',  &
+                                                              xatom(:, iatom), xatom(:, iatom)*bohr_A
+      end if
+    end do
 
   end if
 

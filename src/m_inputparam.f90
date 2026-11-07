@@ -997,7 +997,12 @@ subroutine read_inputfile_namelist()
 #endif
 
   call init_excitation_type()
-  nprojectile = MERGE(1, 0, excit_type%form==EXCIT_PROJECTILE_WO_BASIS .OR. excit_type%form == EXCIT_PROJECTILE_W_BASIS)
+  ! A projectile is made of the last natom_projectile atoms, which move rigidly together
+  nprojectile = MERGE(natom_projectile, 0, &
+                      excit_type%form==EXCIT_PROJECTILE_WO_BASIS .OR. excit_type%form == EXCIT_PROJECTILE_W_BASIS)
+  if( natom_projectile < 1 ) then
+    call die('read_inputfile_namelist: natom_projectile must be at least 1')
+  end if
   ! The projectile basis functions are identified by their non-zero velocity (see split_basis_set)
   if( excit_type%form == EXCIT_PROJECTILE_W_BASIS .AND. ALL( ABS(vel_projectile(:)) <= 1.0e-4_dp ) ) then
     call die('read_inputfile_namelist: excit_name=''ION'' requires a non-zero vel_projectile (one component larger than 1.0e-4)')
@@ -1318,8 +1323,8 @@ subroutine setup_nuclei(inputfile, basis, auxil_basis, small_basis, ecp_basis, e
             ecp_basis_name(iatom)     = standardize_basis_name(TRIM(ctmp1))
           end if
         else
-          ! when excitation is a bare projectile, assume the last atom has no basis functions
-          if( excit_type%form == EXCIT_PROJECTILE_WO_BASIS .AND. iatom == natom_read) then
+          ! when excitation is a bare projectile, assume the projectile atoms have no basis functions
+          if( excit_type%form == EXCIT_PROJECTILE_WO_BASIS .AND. iatom > natom_read - nprojectile ) then
             nucleus_wo_basis(iatom) = .TRUE.
           else
             ncenter_basis = ncenter_basis + 1

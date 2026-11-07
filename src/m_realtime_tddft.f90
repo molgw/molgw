@@ -775,7 +775,7 @@ subroutine stationary_c_matrix(basis,               &
   !====
   integer, parameter            :: nhist_diis = 6
   integer                       :: ihist, nhist_current, icycle, ncycle_max = 50
-  integer                       :: ispin, istate, nstate
+  integer                       :: ispin, istate, nstate, iatom
   complex(dp), allocatable       :: p_matrix_cmplx(:, :, :)
   complex(dp), allocatable       :: m_matrix_small(:, :, :) ! M' = X**H * ( H - i*D ) * X
   complex(dp), allocatable       :: m_eigenvec_small(:, :, :)
@@ -804,8 +804,8 @@ subroutine stationary_c_matrix(basis,               &
     allocate(h_ecp_static(basis%nbf, basis%nbf), h_ecp_etf(basis%nbf, basis%nbf))
     h_ecp_static(:, :) = 0.0_dp
     h_ecp_etf(:, :)    = (0.0_dp, 0.0_dp)
-    call setup_nucleus_ecp(basis, h_ecp_static, [ncenter_nuclei])
-    call setup_nucleus_ecp_etf(basis, h_ecp_etf, [ncenter_nuclei])
+    call setup_nucleus_ecp(basis, h_ecp_static, [( iatom, iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei )])
+    call setup_nucleus_ecp_etf(basis, h_ecp_etf, [( iatom, iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei )])
     en_scf%excit = en_scf%excit - REAL( SUM( h_ecp_etf(:, :) * CONJG(SUM(p_matrix_cmplx(:, :, :), DIM=3)) ), dp) &
                                 + SUM( h_ecp_static(:, :) * REAL(SUM(p_matrix_cmplx(:, :, :), DIM=3), dp) )
     deallocate(h_ecp_static, h_ecp_etf)
@@ -951,7 +951,7 @@ subroutine stationary_boost_diagnostic(basis, s_matrix, en_scf, en_stat, p_scf_r
   complex(dp), intent(in)                :: p_matrix_cmplx(:, :, :)
   !=====
   real(dp)                 :: etot_scf, etot_stat, ekin_boost, ratio, vv, nelect_p, density_change
-  integer                  :: nbf_t
+  integer                  :: nbf_t, iatom
   integer                  :: nbf
   real(dp), allocatable    :: s_sqrt(:, :), p_real(:, :), ps_sqrt(:, :)
   character(len=200)       :: msg
@@ -1008,10 +1008,12 @@ subroutine stationary_boost_diagnostic(basis, s_matrix, en_scf, en_stat, p_scf_r
   ! Without the ETF, a non-local ECP on the projectile breaks the Galilean invariance:
   ! the exact energy change is not N_P v² / 2 any more
   if( nelement_ecp > 0 .AND. .NOT. include_etf_in_ecp_ ) then
-    if( ANY( ABS( element_ecp(:) - zatom(ncenter_nuclei) ) < 1.0e-5_dp ) ) then
-      write(stdout, '(1x,a,/)') 'No boost diagnostic for a projectile with ECP: requires include_etf_in_ecp=''yes'''
-      return
-    end if
+    do iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+      if( ANY( ABS( element_ecp(:) - zatom(iatom) ) < 1.0e-5_dp ) ) then
+        write(stdout, '(1x,a,/)') 'No boost diagnostic for a projectile with ECP: requires include_etf_in_ecp=''yes'''
+        return
+      end if
+    end do
   end if
 
   ratio = ( etot_stat - etot_scf ) / ekin_boost
@@ -1229,7 +1231,7 @@ subroutine setup_fixed_basis_force(basis, p_matrix_cmplx)
   type(basis_set), intent(in)          :: basis
   complex(dp), intent(in)              :: p_matrix_cmplx(:, :, :)
   !=====
-  integer                             :: idir
+  integer                             :: idir, iatom
   real(dp)                            :: h_nuc_grad(basis%nbf, basis%nbf, ncenter_nuclei+1, 3)
   !=====
 
@@ -1237,14 +1239,18 @@ subroutine setup_fixed_basis_force(basis, p_matrix_cmplx)
 
   call setup_nucleus_grad(basis, h_nuc_grad)
 
-  ! Get the electron-nucleus force
-  do idir=1, 3
-    force_projectile(idir) = -SUM( SUM(p_matrix_cmplx(:, :, :), DIM=3) * h_nuc_grad(:, :, ncenter_nuclei, idir) )
+  ! Get the electron-nucleus force on the rigid projectile: sum over its nuclei
+  force_projectile(:) = 0.0_dp
+  do iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+    do idir=1, 3
+      force_projectile(idir) = force_projectile(idir) &
+                               - SUM( SUM(p_matrix_cmplx(:, :, :), DIM=3) * h_nuc_grad(:, :, iatom, idir) )
+    end do
   end do
 
-  ! Add the nucleus-nucleus force
+  ! Add the nucleus-nucleus force (the forces internal to the projectile cancel)
   call nucleus_nucleus_force()
-  force_projectile(:) = force_projectile(:) + force_nuc_nuc(:, ncenter_nuclei)
+  force_projectile(:) = force_projectile(:) + SUM( force_nuc_nuc(:, ncenter_nuclei-nprojectile+1:ncenter_nuclei), DIM=2 )
 
 end subroutine setup_fixed_basis_force
 
@@ -3067,7 +3073,7 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
   logical              :: calc_excit_
   integer              :: ispin, idir, iatom
   complex(dp)          :: p_matrix_cmplx(basis%nbf, basis%nbf, nspin)
-  integer              :: projectile_list(1), fixed_atom_list(ncenter_nuclei-nprojectile)
+  integer              :: projectile_list(nprojectile), fixed_atom_list(ncenter_nuclei-nprojectile)
   real(dp), allocatable :: hamiltonian_projectile(:, :)
   complex(dp), allocatable :: h_ecp_projectile_cmplx(:, :)
   !=====
@@ -3123,14 +3129,13 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
 
     !
     ! Move the projectile
-    call change_position_one_atom(ncenter_nuclei, &
-                                  xatom_start(:, ncenter_nuclei) + vel_nuclei(:, ncenter_nuclei) * ( time_cur - time_read ))
+    call move_projectile(xatom_start, xbasis_start, vel_nuclei(:, ncenter_nuclei) * ( time_cur - time_read ))
 
     call nucleus_nucleus_energy(en_tddft%nuc_nuc)
 
     !
     ! Nucleus-electron interaction due to the projectile only
-    projectile_list(1) = ncenter_nuclei
+    projectile_list(:) = [( iatom, iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei )]
     allocate(hamiltonian_projectile(basis%nbf, basis%nbf))
     call setup_nucleus(basis, hamiltonian_projectile, projectile_list)
 
@@ -3166,7 +3171,7 @@ subroutine setup_hamiltonian_cmplx(basis,                   &
 
     !
     ! Nucleus-electron interaction due to the projectile only
-    projectile_list(1) = ncenter_nuclei
+    projectile_list(:) = [( iatom, iatom=ncenter_nuclei-nprojectile+1, ncenter_nuclei )]
     allocate(hamiltonian_projectile(basis%nbf, basis%nbf))
     call setup_nucleus(basis, hamiltonian_projectile, projectile_list)
     if( include_etf_in_ecp_ ) then
