@@ -39,6 +39,8 @@ module m_realtime_tddft
   integer, private                    :: nocc
   real(dp), private                   :: dipole(3)
   real(dp), private                   :: time_read !defaut=0.0_dp
+  ! time at which the energies of the current step are evaluated (t+dt/2 for PC1 and MB_PC1)
+  real(dp), private                   :: time_energy = 0.0_dp
   real(dp), allocatable, private       :: xatom_start(:, :)
   real(dp), allocatable, private       :: xbasis_start(:, :)
   real(dp), allocatable, private       :: excit_field_time(:, :)
@@ -478,6 +480,7 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
     call lowdin_pdos_cmplx(basis, s_matrix_sqrt, c_matrix_cmplx, occupation, file_lowdin, time_min)
   end if
 
+  time_energy = time_min
   call print_in_tddft_files(time_min, 0)
   en_tddft%time = time_min
   write(time_key, '(i8)') 0
@@ -604,11 +607,9 @@ subroutine realtime_tddft_propagation(basis, auxil_basis, occupation, c_matrix, 
 
     if ( ABS(time_cur / (calc_charge_step)- NINT(time_cur / (calc_charge_step))) < 1.0e-4 ) then
       if ( print_charge_tddft_ ) then
-        if ( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) then
-          call setup_sqrt_overlap(s_matrix, s_matrix_sqrt)
-        end if
         !call mulliken_pdos_cmplx(basis, s_matrix, c_matrix_cmplx, occupation, file_mulliken, time_cur)
-        call lowdin_pdos_cmplx(basis, s_matrix_sqrt, c_matrix_cmplx, occupation, file_lowdin, time_cur)
+        ! S and the projectile position at time_cur, as the coefficients
+        call lowdin_charge_end_of_step(basis, time_cur, occupation, c_matrix_cmplx, s_matrix, s_matrix_sqrt)
       end if
     end if
 
@@ -1485,7 +1486,7 @@ function electron_count(time_cur, occupation, c_matrix_cmplx, s_matrix) result(n
   real(dp), intent(in)    :: s_matrix(:, :)
   complex(dp)             :: nelect
   !=====
-  integer                  :: nbf, icenter
+  integer                  :: nbf
   complex(dp), allocatable :: p_matrix_cmplx(:, :, :)
   real(dp), allocatable    :: s_end(:, :), xatom_save(:, :), xbasis_save(:, :)
   !=====
@@ -1496,37 +1497,101 @@ function electron_count(time_cur, occupation, c_matrix_cmplx, s_matrix) result(n
   allocate(s_end, SOURCE=s_matrix)
 
   if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) then
-    allocate(xatom_save, SOURCE=xatom)
-    allocate(xbasis_save, SOURCE=xbasis)
-
-    ! Projectile at time_cur: only the target-projectile block of S changes for a rigid projectile
-    call move_projectile(xatom_start, xbasis_start, vel_nuclei(:, ncenter_nuclei) * (time_cur - time_read))
-    call moving_basis_set(basis_p)
-    call destroy_libcint(basis_p)
-    call destroy_libcint(basis_t)
-    call init_libcint(basis_t, basis_p)
-    call init_libcint(basis_p)
+    call save_projectile_positions(xatom_save, xbasis_save)
+    call set_projectile_time(time_cur)
+    ! only the target-projectile block of S changes for a rigid projectile
     call recalc_overlap(basis_t, basis_p, s_end)
-
-    ! Restore the positions left by the predictor-corrector
-    do icenter=1, ncenter_nuclei
-      call change_position_one_atom(icenter, xatom_save(:, icenter))
-    end do
-    do icenter=1, ncenter_basis
-      call change_basis_center_one_atom(icenter, xbasis_save(:, icenter))
-    end do
-    call moving_basis_set(basis_p)
-    call destroy_libcint(basis_p)
-    call destroy_libcint(basis_t)
-    call init_libcint(basis_t, basis_p)
-    call init_libcint(basis_p)
-    deallocate(xatom_save, xbasis_save)
+    call restore_projectile_positions(xatom_save, xbasis_save)
   end if
 
   nelect = SUM( SUM(p_matrix_cmplx(:, :, :), DIM=3) * s_end(:, :) )
   deallocate(p_matrix_cmplx, s_end)
 
 end function electron_count
+
+
+!=========================================================================
+! Lowdin charges of the current coefficients, with S and the projectile position at the same time time_cur
+subroutine lowdin_charge_end_of_step(basis, time_cur, occupation, c_matrix_cmplx, s_matrix, s_matrix_sqrt)
+  type(basis_set), intent(in) :: basis
+  real(dp), intent(in)        :: time_cur
+  real(dp), intent(in)        :: occupation(:, :)
+  complex(dp), intent(in)     :: c_matrix_cmplx(:, :, :)
+  real(dp), intent(in)        :: s_matrix(:, :)
+  real(dp), allocatable, intent(inout) :: s_matrix_sqrt(:, :)
+  !=====
+  real(dp), allocatable    :: s_end(:, :), xatom_save(:, :), xbasis_save(:, :)
+  !=====
+
+  call save_projectile_positions(xatom_save, xbasis_save)
+  call set_projectile_time(time_cur)
+  if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) then
+    allocate(s_end, SOURCE=s_matrix)
+    call recalc_overlap(basis_t, basis_p, s_end)
+    call setup_sqrt_overlap(s_end, s_matrix_sqrt)
+    deallocate(s_end)
+  end if
+  ! The position written in the file is that of the projectile at time_cur
+  call lowdin_pdos_cmplx(basis, s_matrix_sqrt, c_matrix_cmplx, occupation, file_lowdin, time_cur)
+  call restore_projectile_positions(xatom_save, xbasis_save)
+
+end subroutine lowdin_charge_end_of_step
+
+
+!=========================================================================
+subroutine save_projectile_positions(xatom_save, xbasis_save)
+  real(dp), allocatable, intent(out) :: xatom_save(:, :), xbasis_save(:, :)
+  !=====
+
+  allocate(xatom_save, SOURCE=xatom)
+  allocate(xbasis_save, SOURCE=xbasis)
+
+end subroutine save_projectile_positions
+
+
+!=========================================================================
+! Move the projectile to time time_cur, and update the moving basis and LIBCINT accordingly
+subroutine set_projectile_time(time_cur)
+  real(dp), intent(in) :: time_cur
+  !=====
+
+  call move_projectile(xatom_start, xbasis_start, vel_nuclei(:, ncenter_nuclei) * (time_cur - time_read))
+  if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) call update_projectile_basis()
+
+end subroutine set_projectile_time
+
+
+!=========================================================================
+! Restore the positions saved by save_projectile_positions, and update the moving basis and LIBCINT accordingly
+subroutine restore_projectile_positions(xatom_save, xbasis_save)
+  real(dp), allocatable, intent(inout) :: xatom_save(:, :), xbasis_save(:, :)
+  !=====
+  integer :: icenter
+  !=====
+
+  do icenter=1, ncenter_nuclei
+    call change_position_one_atom(icenter, xatom_save(:, icenter))
+  end do
+  do icenter=1, ncenter_basis
+    call change_basis_center_one_atom(icenter, xbasis_save(:, icenter))
+  end do
+  if( excit_type%form == EXCIT_PROJECTILE_W_BASIS ) call update_projectile_basis()
+  deallocate(xatom_save, xbasis_save)
+
+end subroutine restore_projectile_positions
+
+
+!=========================================================================
+subroutine update_projectile_basis()
+  !=====
+
+  call moving_basis_set(basis_p)
+  call destroy_libcint(basis_p)
+  call destroy_libcint(basis_t)
+  call init_libcint(basis_t, basis_p)
+  call init_libcint(basis_p)
+
+end subroutine update_projectile_basis
 
 
 !=========================================================================
@@ -1567,6 +1632,14 @@ subroutine predictor_corrector(basis,                  &
   !=====
 
   nstate = SIZE(c_matrix_orth_cmplx, DIM=1)
+
+  ! PC1 and MB_PC1 evaluate the Hamiltonian, the energies and the forces at the middle of the step only
+  select case (tddft_predictor_corrector)
+  case('PC1', 'MB_PC1')
+    time_energy = time_cur - 0.5_dp * time_step
+  case default
+    time_energy = time_cur
+  end select
 
   write(stdout, '(/,1x,a)') 'PREDICTOR-CORRECTOR BLOCK'
 
@@ -2111,32 +2184,48 @@ subroutine print_in_tddft_files(time_cur, itau)
   real(dp), intent(in)   :: time_cur
   integer, intent(in)    :: itau
   !=====
+  real(dp) :: work_p, work_p_nonconserv
   !=====
 
   if( .NOT. is_iomaster ) return
+
+  ! The work is accumulated up to time_cur with the force evaluated at time_energy:
+  ! bring it back to time_energy so that energies, positions and work refer to the same time
+  work_p            = en_tddft%work_p
+  work_p_nonconserv = en_tddft%work_p_nonconserv
+  if( tddft_force_ .AND. itau > 0 ) then
+    work_p            = work_p - DOT_PRODUCT( force_projectile(:), vel_nuclei(:, ncenter_nuclei) ) &
+                                 * ( time_cur - time_energy )
+    work_p_nonconserv = work_p_nonconserv - DOT_PRODUCT( force_projectile_nonconserv(:), vel_nuclei(:, ncenter_nuclei) ) &
+                                            * ( time_cur - time_energy )
+  end if
 
   write(stdout, '(/,1x,a)') &
      '==================================================================================================='
   write(stdout, '(1x,a,i8,a)') &
      '===================== RT-TDDFT values for time step  ', itau, ' ================================='
   write(stdout, '(a34,1x,f19.10)') 'RT-TDDFT Simulation time    (au):', time_cur
+  if( ABS( time_energy - time_cur ) > 1.0e-10_dp ) then
+    write(stdout, '(a34,1x,f19.10)') 'RT-TDDFT Evaluation time    (au):', time_energy
+  end if
   write(stdout, '(a34,1x,f19.10)') 'RT-TDDFT Total Energy       (Ha):', en_tddft%total
   if( tddft_force_ ) then
-    write(stdout, '(a34,1x,f19.10)') 'RT-TDDFT work on projectile (Ha):', en_tddft%work_p + en_tddft%work_p_nonconserv
+    write(stdout, '(a34,1x,f19.10)') 'RT-TDDFT work on projectile (Ha):', work_p + work_p_nonconserv
   end if
 
   select case(excit_type%form)
   case(EXCIT_PROJECTILE_WO_BASIS, EXCIT_PROJECTILE_W_BASIS)
+    ! energies, projectile position and work at time_energy
     write(file_time_data, "(f10.4,*(2x,es16.8e3))") &
-       time_cur, en_tddft%total, xatom(:, ncenter_nuclei), en_tddft%nuc_nuc, en_tddft%nucleus, &
+       time_energy, en_tddft%total, xatom(:, ncenter_nuclei), en_tddft%nuc_nuc, en_tddft%nucleus, &
        en_tddft%kinetic, en_tddft%hartree, en_tddft%exx_hyb, en_tddft%xc, &
-       en_tddft%excit, en_tddft%id, en_tddft%work_p_nonconserv, en_tddft%work_p, &
-       en_tddft%total + en_tddft%work_p_nonconserv + en_tddft%work_p
+       en_tddft%excit, en_tddft%id, work_p_nonconserv, work_p, &
+       en_tddft%total + work_p_nonconserv + work_p
     call output_projectile_position()
 
   case(EXCIT_LIGHT)
     write(file_time_data, "(f10.4,8(2x,es16.8e3))") &
-     time_cur, en_tddft%total, en_tddft%nuc_nuc, en_tddft%nucleus, en_tddft%kinetic, &
+     time_energy, en_tddft%total, en_tddft%nuc_nuc, en_tddft%nucleus, en_tddft%kinetic, &
      en_tddft%hartree, en_tddft%exx_hyb, en_tddft%xc, en_tddft%excit
     write(file_dipole_time, '(f12.5,3(1x,e16.8e3),4x,3(1x,e16.8e3))') time_cur, excit_field_time(:, itau), dipole(:)
     write(stdout, '(a31,1x,3f19.10)') 'RT-TDDFT Dipole Moment    (D):', dipole(:) * au_debye

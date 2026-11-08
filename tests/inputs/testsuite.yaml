@@ -3919,7 +3919,7 @@ he_h_collision_rt-tddft_force.in:
             reference: -0.9236896915
             tolerance: 1.0e-07
     -   RT-TDDFT work on projectile:
-            reference: -0.8735542178
+            reference: -0.8795732230
             tolerance: 1.0e-07
 h2_h_collision_rt-tddft_force.in:
     description: RT-TDDFT with a two-atom projectile (natom_projectile=2) and force calculation, one electron
@@ -3932,7 +3932,7 @@ h2_h_collision_rt-tddft_force.in:
             reference: 0.7145130640
             tolerance: 1.0e-07
     -   RT-TDDFT work on projectile:
-            reference: -1.0888771625
+            reference: -1.0912256895
             tolerance: 1.0e-07
 h_he_rt_restart_1.in:
     description: RT-TDDFT H -> He collision with a moving basis, first part up to t=0.5 that writes RESTART_TDDFT
