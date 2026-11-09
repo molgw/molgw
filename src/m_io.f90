@@ -2518,12 +2518,15 @@ subroutine plot_cube_diff_cmplx(basis, occupation, c_matrix_cmplx, initialize)
       zmax =MAX(MAXVAL( xatom(3, :) ), MAXVAL( xbasis(3, :) ))
 
       ! Second find the extreme positions for all the final positions
-      xmin = MIN(xmin , xatom(1, ncenter_nuclei) + vel_projectile(1) * time_sim )
-      ymin = MIN(ymin , xatom(2, ncenter_nuclei) + vel_projectile(2) * time_sim )
-      zmin = MIN(zmin , xatom(3, ncenter_nuclei) + vel_projectile(3) * time_sim )
-      xmax = MAX(xmax , xatom(1, ncenter_nuclei) + vel_projectile(1) * time_sim )
-      ymax = MAX(ymax , xatom(2, ncenter_nuclei) + vel_projectile(2) * time_sim )
-      zmax = MAX(zmax , xatom(3, ncenter_nuclei) + vel_projectile(3) * time_sim )
+      ! include the final positions of all the projectile nuclei
+      do icenter=ncenter_nuclei-nprojectile+1, ncenter_nuclei
+        xmin = MIN(xmin , xatom(1, icenter) + vel_projectile(1) * time_sim )
+        ymin = MIN(ymin , xatom(2, icenter) + vel_projectile(2) * time_sim )
+        zmin = MIN(zmin , xatom(3, icenter) + vel_projectile(3) * time_sim )
+        xmax = MAX(xmax , xatom(1, icenter) + vel_projectile(1) * time_sim )
+        ymax = MAX(ymax , xatom(2, icenter) + vel_projectile(2) * time_sim )
+        zmax = MAX(zmax , xatom(3, icenter) + vel_projectile(3) * time_sim )
+      end do
 
       xmin = xmin - length
       ymin = ymin - length

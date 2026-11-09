@@ -1,0 +1,24 @@
+&molgw
+  comment                        = 'Isolated He projectile at v=1 carrying two ghost centers 1.5 bohr ahead and behind, plus a fixed ghost far away'
+  scf                            = 'lda'
+  basis                          = 'cc-pVTZ'
+  auxil_basis                    = 'cc-pVTZ-RI'
+  eri3_genuine                   = 'yes'
+  natom                          = 0
+  nghost                         = 3
+  nghost_projectile              = 2
+  postscf                        = 'real_time'
+  tddft_predictor_corrector      = 'MB_PC1'
+  tddft_propagator               = 'CN'
+  tddft_wfn_t0                   = 'STATIONARY'
+  length_unit                    = 'bohr'
+  excit_name                     = 'ION'
+  vel_projectile                 = 0.0 0.0 1.0
+  time_step                      = 0.05
+  time_sim                       = 0.5
+  write_step                     = 0.05
+/
+H       30.0     0.0    -5.0
+H        0.0     0.0    -3.5
+H        0.0     0.0    -6.5
+He       0.0     0.0    -5.0

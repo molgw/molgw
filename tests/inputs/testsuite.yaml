@@ -676,6 +676,29 @@ Kr_boostDZ_rt_filtered.in:
     -   RT-TDDFT Total Energy:
             reference: -450.9074034332
             tolerance: 1.0e-06
+he_ghost_projectile_rt.in:
+    description: Isolated He projectile at v=1 carrying two ghost centers, ahead and behind, that move rigidly with it (nghost_projectile), plus a fixed ghost far away (energy must be conserved)
+    keywords: [DFT, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -2.8339899977
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -1.8923961936
+            tolerance: 1.0e-06
+    -   Ratio (1 for a complete basis):
+            reference: 0.941594
+            tolerance: 1.0e-05
+    -   'Density change int|rho - rho_SCF| (electrons)':
+            reference: 0.081912
+            tolerance: 1.0e-05
+    checks_yaml:
+    -   rt-tddft stationary state/projectile electrons:
+            reference: 2.0
+            tolerance: 1.0e-05
+    -   rt-tddft stationary state/density change:
+            reference: 0.081912
+            tolerance: 1.0e-05
 kr_cart_eri3_genuine.in:
     description: Kr atom with ECP, cartesian gaussians and genuine 3-center RI (nearly singular 2-center Coulomb matrix)
     keywords: [DFT, ECP, RI]
@@ -3896,8 +3919,39 @@ he_h_collision_rt-tddft_force.in:
             reference: -0.9236896915
             tolerance: 1.0e-07
     -   RT-TDDFT work on projectile:
-            reference: -0.8735542178
+            reference: -0.8795732230
             tolerance: 1.0e-07
+h2_h_collision_rt-tddft_force.in:
+    description: RT-TDDFT with a two-atom projectile (natom_projectile=2) and force calculation, one electron
+    keywords: [DFT, RT-TDDFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -0.3770210711
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: 0.7145130640
+            tolerance: 1.0e-07
+    -   RT-TDDFT work on projectile:
+            reference: -1.0912256895
+            tolerance: 1.0e-07
+h_he_rt_restart_1.in:
+    description: RT-TDDFT H -> He collision with a moving basis, first part up to t=0.5 that writes RESTART_TDDFT
+    keywords: [DFT, RT-TDDFT, restart]
+    checks:
+    -   SCF Total Energy:
+            reference: -3.2740967157
+            tolerance: 1.0e-07
+    -   RT-TDDFT Total Energy:
+            reference: -2.6251730986
+            tolerance: 1.0e-07
+h_he_rt_restart_2.in:
+    description: RT-TDDFT H -> He collision restarted at t=0.5; the reference is the energy of an uninterrupted run up to t=1.0
+    keywords: [DFT, RT-TDDFT, restart]
+    dependence: [h_he_rt_restart_1.in]
+    checks:
+    -   RT-TDDFT Total Energy:
+            reference: -2.5604560188
+            tolerance: 1.0e-06
 ne_gw2sosex_psd.in:
     description: PSD-ized 2SOSEX self-energy
     keywords: [GW, HF]

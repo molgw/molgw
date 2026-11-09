@@ -407,6 +407,16 @@ subroutine split_basis_set(basis, basis_t, basis_p)
   basis_t%nshell        = basis%nshell - basis_p%nshell
   basis_t%gaussian_type = basis%gaussian_type
 
+  ! The moving-basis code assumes that the moving functions come after all the fixed ones
+  do ibf = 1, basis_t%nbf
+    if( ANY( ABS(basis%bff(ibf)%v0) > 1.0e-4 ) ) &
+      call die('split_basis_set: the basis functions moving with the projectile must come last')
+  end do
+  do ishell = 1, basis_t%nshell
+    if( ANY( ABS(basis%shell(ishell)%v0) > 1.0e-4 ) ) &
+      call die('split_basis_set: the basis shells moving with the projectile must come last')
+  end do
+
   !! allocate bff, bfc and shell for T/P basis_set
   !! then assign each of them one by one from the original big basis_set
 
