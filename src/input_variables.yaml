@@ -1176,6 +1176,41 @@ nomega_chi_real:
   default: 2
   comment: Sets the number of frequencies for the response function on the real axis in contour deformation technique.
 
+srg_s:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 500.0
+  comment: EXPERIMENTAL. Sets the flow parameter s (in Hartree^-2) of the similarity renormalization group (SRG) static self-energy used by SRG_QSGW.
+    Large s tends to the usual qsGW self-energy.
+
+srg_method:
+  family: post
+  datatype: characters
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 'POLES'
+  comment: EXPERIMENTAL. Selects the evaluation of the SRG self-energy of SRG_QSGW. POLES uses the RPA excitation energies and residues (Casida).
+    CONTOUR uses W at imaginary and complex frequencies only, with no diagonalization of the RPA problem.
+
+srg_grid_file:
+  family: post
+  datatype: characters
+  mandatory: 'no'
+  experimental: 'yes'
+  default: ''
+  comment: EXPERIMENTAL. Name of a file containing the imaginary frequencies used by srg_method=CONTOUR (first line the number of frequencies, then one frequency in Hartree per line, as written by the greenX minimax grid generator in wcoord.txt).
+    When empty, a geometric grid of srg_nomega frequencies is used.
+
+srg_nomega:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 8
+  comment: EXPERIMENTAL. Sets the number of imaginary frequencies used by srg_method=CONTOUR.
+
 nomega_sigma:
   family: post
   datatype: integer

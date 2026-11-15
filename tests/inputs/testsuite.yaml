@@ -1582,6 +1582,19 @@ be_qsgw_ri.in:
     -   gKS LUMO energy:
             reference: 1.282521
             tolerance: 0.0001
+be_srg_qsgw_poles.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the RPA poles
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6145824277
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -8.946840
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 1.278414
+            tolerance: 0.0001
 be_qspt2.in:
     description: QSPT2 Be atom cc-pVDZ without RI
     keywords: [GW, MP2]
@@ -4920,4 +4933,20 @@ h2o_g0w0@pbe0_scgw.in:
     -   scGW AC HOMO energy:
             reference: -11.521599
             tolerance: 1.0e-04
+be_srg_qsgw_contour.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the contour deformation without Casida
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6145891951
+            tolerance: 1.0e-06
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6485794922
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -8.946600
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 1.278325
+            tolerance: 0.0001
 ...

@@ -30,6 +30,7 @@ module m_scf_loop
   use m_linear_response
   use m_restart
   use m_gw_selfenergy_analytic
+  use m_gw_selfenergy_srg
   use m_pt_selfenergy
 
 
@@ -79,6 +80,8 @@ subroutine scf_loop(is_restart, &
   real(dp), allocatable   :: hamiltonian_xc(:, :, :)
   real(dp), allocatable   :: hamiltonian_pbealpha(:, :)
   real(dp), allocatable   :: selfenergy_ao(:, :, :)
+  integer                 :: istate_srg
+  real(dp), allocatable   :: z_srg(:)
   real(dp), allocatable   :: diag_tmp(:, :)
   !=====
 
@@ -249,6 +252,56 @@ subroutine scf_loop(is_restart, &
 
       call dump_out_matrix(.FALSE., '=== Self-energy ===', selfenergy_ao)
       call wpol%destroy()
+
+      hamiltonian_xc(:, :, :) = hamiltonian_xc(:, :, :) + selfenergy_ao(:, :, :)
+      deallocate(selfenergy_ao)
+
+    end if
+
+    !
+    ! SRG-QSGW self energy
+    !
+    if( calc_type%selfenergy_approx == GW_SRG .AND. calc_type%selfenergy_technique == QS &
+        .AND. ( iscf > 5 .OR. is_restart ) ) then
+
+      call selfenergy_set_state_range(nstate, occupation, range='all')
+      allocate(selfenergy_ao(basis%nbf, basis%nbf, nspin))
+
+      if( TRIM(srg_method) == 'CONTOUR' ) then
+        allocate(z_srg(nstate))
+        ! No RPA poles are needed
+        call gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, selfenergy_ao, &
+                                          en_gks%rpa, en_gks%gw, z_srg)
+        en_gks%total = en_gks%total + en_gks%rpa
+        write(stdout, '(/,a,f19.10)') ' RPA Total energy (Ha): ', en_gks%total
+        write(stdout, '(a,f19.10)') ' Galitskii-Migdal Total energy (Ha): ', en_gks%total - en_gks%rpa + en_gks%gw
+        write(stdout, '(a,2f19.10)') ' RPA and Galitskii-Migdal correlation energies (Ha): ', en_gks%rpa, en_gks%gw
+        write(stdout, '(/,1x,a)') 'SRG quasiparticle renormalization factors Z'
+        do istate_srg=1, nstate
+          write(stdout, '(1x,i5,2x,f12.6)') istate_srg, z_srg(istate_srg)
+        end do
+        deallocate(z_srg)
+      else
+        call wpol%init(nstate, occupation, 0)
+        call wpol%enforce_approximation('RPA')
+        call polarizability(basis, occupation, energy, c_matrix, wpol, en_rpa=en_gks%rpa, en_gw=en_gks%gw)
+
+        if( ABS(en_gks%rpa) > 1.e-6_dp) then
+          en_gks%total = en_gks%total + en_gks%rpa
+          write(stdout, '(/,a,f19.10)') ' RPA Total energy (Ha): ', en_gks%total
+        end if
+
+        allocate(z_srg(nstate))
+        call gw_selfenergy_srg_qs(occupation, energy, c_matrix, s_matrix, wpol, selfenergy_ao, z_srg)
+        call wpol%destroy()
+        write(stdout, '(/,1x,a)') 'SRG quasiparticle renormalization factors Z'
+        do istate_srg=1, nstate
+          write(stdout, '(1x,i5,2x,f12.6)') istate_srg, z_srg(istate_srg)
+        end do
+        deallocate(z_srg)
+      end if
+
+      call dump_out_matrix(.FALSE., '=== Self-energy ===', selfenergy_ao)
 
       hamiltonian_xc(:, :, :) = hamiltonian_xc(:, :, :) + selfenergy_ao(:, :, :)
       deallocate(selfenergy_ao)
