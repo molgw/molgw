@@ -202,8 +202,11 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   !=====
   integer, parameter    :: NTEST=600
   integer, parameter    :: NBLKMAX=100
+  integer               :: nact, i1, ic0, nc
   integer, parameter    :: NNODES_MAX=3000000
-  integer, parameter    :: NODE_BLOCK=64
+  integer, parameter    :: NODE_CHUNK=256
+  integer               :: nodeblock
+  complex(dp)           :: fv(NODE_CHUNK)
   integer               :: nstate, nocc, nvirt, ntrans, npair
   integer               :: nfreq, nrow, nref, iref, kfreq, nnodes, nref_loc, jloc
   integer               :: pstate, qstate, rstate, istate, astate, itrans, ipair, jnode, inode, nblock, ir_loc, nr_loc, nb
@@ -336,10 +339,11 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   allocate(stpair(npair), zsum(nstate))
   stpair(:) = 0.0_dp
   zsum(:)   = 0.0_dp
-  allocate(znode(NODE_BLOCK), sig(npair, NODE_BLOCK), zk(nfreq, NODE_BLOCK), aa(NODE_BLOCK))
+  nodeblock = MAX(64, MIN(2048, INT( 1.5e8_dp / ( 16.0_dp * REAL(npair, dp) ) )))
+  allocate(znode(nodeblock), sig(npair, nodeblock), zk(nfreq, nodeblock), aa(nodeblock))
 
-  do jnode=1, nnodes, NODE_BLOCK
-    nb = MIN(NODE_BLOCK, nnodes - jnode + 1)
+  do jnode=1, nnodes, nodeblock
+    nb = MIN(nodeblock, nnodes - jnode + 1)
     do inode=1, nb
       znode(inode) = CMPLX(xnode(jnode+inode-1), delta, KIND=dp)
     end do
@@ -357,19 +361,31 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
       call ZGEMM('N', 'N', npair, nb, nfreq, (1.0_dp, 0.0_dp), wref(1, 1, ir_loc), npair, zk, nfreq, &
                  (1.0_dp, 0.0_dp), sig, npair)
 
-      ! Residue terms when the quadrature gives the wrong denominator
-      !$OMP PARALLEL DO PRIVATE(inode) SCHEDULE(STATIC)
-      do ipair=1, npair
-        if( nblk(ipair, ir_loc) == 0 ) cycle
-        do inode=1, nb
-          if( rstate <= nocc .AND. REAL(aa(inode), dp) < 0.0_dp ) then
-            sig(ipair, inode) = sig(ipair, inode) - srg_ac_eval(nblk(ipair, ir_loc), coef(1, 1, ipair, ir_loc), aa(inode))
-          else if( rstate > nocc .AND. REAL(aa(inode), dp) >= 0.0_dp ) then
-            sig(ipair, inode) = sig(ipair, inode) + srg_ac_eval(nblk(ipair, ir_loc), coef(1, 1, ipair, ir_loc), aa(inode))
-          end if
+      ! Residue terms when the quadrature gives the wrong denominator: contiguous nodes since x increases
+      if( rstate <= nocc ) then
+        nact = COUNT( REAL(aa(1:nb), dp) < 0.0_dp )
+        i1 = 1
+      else
+        nact = COUNT( REAL(aa(1:nb), dp) >= 0.0_dp )
+        i1 = nb - nact + 1
+      end if
+      if( nact > 0 ) then
+        !$OMP PARALLEL DO PRIVATE(fv, ic0, nc) SCHEDULE(STATIC)
+        do ipair=1, npair
+          if( nblk(ipair, ir_loc) == 0 ) cycle
+          ! Chunks of nodes small enough to stay in the cache
+          do ic0=0, nact-1, NODE_CHUNK
+            nc = MIN(NODE_CHUNK, nact - ic0)
+            call srg_ac_eval_nodes(nblk(ipair, ir_loc), coef(1, 1, ipair, ir_loc), nc, aa(i1+ic0:i1+ic0+nc-1), fv)
+            if( rstate <= nocc ) then
+              sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) - fv(1:nc)
+            else
+              sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) + fv(1:nc)
+            end if
+          end do
         end do
-      end do
-      !$OMP END PARALLEL DO
+        !$OMP END PARALLEL DO
+      end if
     end do
 
     ! St_pq -= (1/pi) Im [ K_s(e_p - z, e_q - z) Sigma_c,pq(z) ] w
@@ -556,6 +572,7 @@ subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq)
   complex(dp), intent(out) :: wpq(:, :)
   !=====
   integer                  :: naux, ntrans, nstate, itrans, iaux, jaux, pstate, qstate, rstate, ipair, info
+  integer                  :: nchunk, rfirst, nr, ir
   logical                  :: is_imag
   complex(dp)              :: ff
   real(dp), allocatable    :: atmp(:, :), xre(:, :), xim(:, :), yre(:, :), yim(:, :), wre(:, :), wim(:, :)
@@ -618,21 +635,30 @@ subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq)
   end if
   deallocate(atmp, xre)
 
-  ! Contraction with the 3-center integrals, one r at a time: W_{pq;r} = sum_PQ B(P,p,r) Wt(P,Q) B(Q,q,r)
-  allocate(yre(naux, nstate), yim(naux, nstate), wtmp_re(nstate, nstate), wtmp_im(nstate, nstate))
-  do rstate=1, nstate
-    call DGEMM('N', 'N', naux, nstate, naux, 1.0_dp, wre, naux, eri_3center_mo(1, 1, rstate, 1), naux, 0.0_dp, yre, naux)
-    call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yre, naux, 0.0_dp, wtmp_re, nstate)
-    if( is_imag ) then
-      wtmp_im(:, :) = 0.0_dp
-    else
-      call DGEMM('N', 'N', naux, nstate, naux, 1.0_dp, wim, naux, eri_3center_mo(1, 1, rstate, 1), naux, 0.0_dp, yim, naux)
-      call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yim, naux, 0.0_dp, wtmp_im, nstate)
-    end if
-    do qstate=1, nstate
-      do pstate=1, qstate
-        ipair = pstate + qstate * (qstate - 1) / 2
-        wpq(ipair, rstate) = CMPLX(wtmp_re(pstate, qstate), wtmp_im(pstate, qstate), KIND=dp)
+  ! Contraction with the 3-center integrals: W_{pq;r} = sum_PQ B(P,p,r) Wt(P,Q) B(Q,q,r)
+  ! The product Wt B is done for chunks of r at once
+  nchunk = MAX(1, MIN(nstate, INT( 2.0e7_dp / REAL(naux, dp) / REAL(nstate, dp) )))
+  allocate(yre(naux, nstate*nchunk), yim(naux, nstate*nchunk), wtmp_re(nstate, nstate), wtmp_im(nstate, nstate))
+  do rfirst=1, nstate, nchunk
+    nr = MIN(nchunk, nstate - rfirst + 1)
+    call DGEMM('N', 'N', naux, nstate*nr, naux, 1.0_dp, wre, naux, eri_3center_mo(1, 1, rfirst, 1), naux, 0.0_dp, yre, naux)
+    if( .NOT. is_imag ) &
+      call DGEMM('N', 'N', naux, nstate*nr, naux, 1.0_dp, wim, naux, eri_3center_mo(1, 1, rfirst, 1), naux, 0.0_dp, yim, naux)
+    do ir=1, nr
+      rstate = rfirst + ir - 1
+      call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yre(1, (ir-1)*nstate+1), naux, &
+                 0.0_dp, wtmp_re, nstate)
+      if( is_imag ) then
+        wtmp_im(:, :) = 0.0_dp
+      else
+        call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yim(1, (ir-1)*nstate+1), naux, &
+                   0.0_dp, wtmp_im, nstate)
+      end if
+      do qstate=1, nstate
+        do pstate=1, qstate
+          ipair = pstate + qstate * (qstate - 1) / 2
+          wpq(ipair, rstate) = CMPLX(wtmp_re(pstate, qstate), wtmp_im(pstate, qstate), KIND=dp)
+        end do
       end do
     end do
   end do

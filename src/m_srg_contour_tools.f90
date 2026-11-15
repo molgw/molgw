@@ -20,8 +20,16 @@ module m_srg_contour_tools
   ! Tuning of the continued-fraction fit (development knobs set from the driver)
   real(dp), public    :: srg_ac_rel = 1.0e-12_dp
   integer, public     :: srg_ac_stack = 2
+  real(dp), public    :: srg_node_thn = 1.0_dp
+  integer, public     :: srg_node_ordn = 8
 
 contains
+
+  pure function cabs2(zz) result(rr)
+    complex(dp), intent(in) :: zz
+    real(dp)                :: rr
+    rr = REAL(zz, dp)**2 + AIMAG(zz)**2
+  end function cabs2
 
 
 !=========================================================================
@@ -138,7 +146,7 @@ subroutine srg_lsq_weights(pinv, omtest, aa, zk)
   integer               :: nfreq, ntest, na, ia, jtest
   real(dp)              :: sgn
   real(dp), allocatable :: tre(:, :), tim(:, :), zre(:, :), zim(:, :)
-  complex(dp)           :: tt
+  real(dp)              :: ar, ai, den
   !=====
 
   ! Weights z_k(a) such that sum_k z_k [ -2 Om / (w_k^2 + Om^2) ] = 1/(a + Om) if Re(a) >= 0 or 1/(a - Om) if Re(a) < 0
@@ -147,15 +155,19 @@ subroutine srg_lsq_weights(pinv, omtest, aa, zk)
   na    = SIZE(aa)
 
   allocate(tre(ntest, na), tim(ntest, na), zre(nfreq, na), zim(nfreq, na))
+  !$OMP PARALLEL DO PRIVATE(ia, sgn, jtest, ar, ai, den)
   do ia=1, na
     sgn = 1.0_dp
     if( REAL(aa(ia), dp) < 0.0_dp ) sgn = -1.0_dp
+    ar = REAL(aa(ia), dp)
+    ai = AIMAG(aa(ia))
     do jtest=1, ntest
-      tt = 1.0_dp / ( aa(ia) + sgn * omtest(jtest) )
-      tre(jtest, ia) = REAL(tt, dp)
-      tim(jtest, ia) = AIMAG(tt)
+      den = ( ar + sgn * omtest(jtest) )**2 + ai**2
+      tre(jtest, ia) =  ( ar + sgn * omtest(jtest) ) / den
+      tim(jtest, ia) = -ai / den
     end do
   end do
+  !$OMP END PARALLEL DO
 
   call DGEMM('N', 'N', nfreq, na, ntest, 1.0_dp, pinv, nfreq, tre, ntest, 0.0_dp, zre, nfreq)
   call DGEMM('N', 'N', nfreq, na, ntest, 1.0_dp, pinv, nfreq, tim, ntest, 0.0_dp, zim, nfreq)
@@ -180,7 +192,7 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
   real(dp), intent(out)    :: coef(5, nblkmax)
   !=====
   integer            :: RSTACK, ISTACK
-  integer, parameter :: CSTACK = 32
+  integer, parameter :: CSTACK = 4
   real(dp),parameter    :: eps = 1d-16
   real(dp)              :: rel
 
@@ -194,7 +206,7 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
   integer                       :: kbest,pbest,cbest_cls
   complex(dp)               :: zz(nZ),FF(nZ),GG(nZ),A0(nZ),A1(nZ),B0(nZ),B1(nZ),Sf(nZ)
   complex(dp)               :: an,bn,A2,B2,Sn,r
-  real(dp)              :: nrm
+  real(dp)              :: nrm, den, rr
   logical                       :: found
 
   RSTACK = srg_ac_stack
@@ -235,7 +247,7 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
 
   resmax = 0d0
   do i=1,nZ
-    resmax(cls(i)) = max(resmax(cls(i)),abs(FF(i))**2)
+    resmax(cls(i)) = max(resmax(cls(i)),cabs2(FF(i)))
   end do
   thresh = maxval(resmax)*rel
 
@@ -252,7 +264,12 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
         res(i) = -1d0
       else
         nrem(cls(i)) = nrem(cls(i)) + 1
-        res(i) = abs(A1(i)/B1(i)-FF(i))**2
+        den = cabs2(B1(i))
+        if( den > 0d0 ) then
+          res(i) = cabs2(A1(i)-FF(i)*B1(i)) / den
+        else
+          res(i) = -1d0
+        end if
         if(.not.(res(i) < huge(1d0))) res(i) = -1d0
         resmax(cls(i)) = max(resmax(cls(i)),res(i))
       end if
@@ -316,9 +333,14 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
             bn = b + c*(zz(m)-z)
             A2 = bn*A1(m) + an*A0(m)
             B2 = bn*B1(m) + an*B0(m)
-            r  = A2/B2 - FF(m)
-            if(abs(r)**2 < huge(1d0)) then
-              rtot = rtot + abs(r)**2
+            den = cabs2(B2)
+            if( den > 0d0 ) then
+              rr = cabs2(A2 - FF(m)*B2) / den
+            else
+              rr = huge(1d0)
+            end if
+            if( rr < huge(1d0) ) then
+              rtot = rtot + rr
             else
               rtot = rtot + 1d300
             end if
@@ -337,7 +359,7 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
     if(nrem(3) >= 1) then
       do i=1,ntop(3)
         k = top(i,3)
-        a = abs(GG(k))**2
+        a = cabs2(GG(k))
         if(a <= 0d0) cycle
         b = real(GG(k))
         c = -aimag(GG(k))/aimag(zz(k))
@@ -354,9 +376,14 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
           bn = b + c*(zz(m)-z)
           A2 = bn*A1(m) + an*A0(m)
           B2 = bn*B1(m) + an*B0(m)
-          r  = A2/B2 - FF(m)
-          if(abs(r)**2 < huge(1d0)) then
-            rtot = rtot + abs(r)**2
+          den = cabs2(B2)
+          if( den > 0d0 ) then
+            rr = cabs2(A2 - FF(m)*B2) / den
+          else
+            rr = huge(1d0)
+          end if
+          if( rr < huge(1d0) ) then
+            rtot = rtot + rr
           else
             rtot = rtot + 1d300
           end if
@@ -400,7 +427,7 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
       A1(m) = A2
       B0(m) = B1(m)
       B1(m) = B2
-      nrm = 1d0/max(abs(A1(m)),abs(B1(m)))
+      nrm = 1d0/max(abs(REAL(A1(m),dp))+abs(AIMAG(A1(m))),abs(REAL(B1(m),dp))+abs(AIMAG(B1(m))))
       A0(m) = A0(m)*nrm
       A1(m) = A1(m)*nrm
       B0(m) = B0(m)*nrm
@@ -419,38 +446,65 @@ function srg_ac_eval(nblk, coef, ww) result(fval)
   complex(dp), intent(in) :: ww
   complex(dp)             :: fval
   !=====
-  integer     :: kblk
-  complex(dp) :: z2, A0, A1, B0, B1, Sf, an, bn, A2, B2
-  real(dp)    :: nrm
+  complex(dp) :: ww1(1), fval1(1)
   !=====
 
-  z2 = ww * ww
-  A0 = (1.0_dp, 0.0_dp)
-  A1 = (0.0_dp, 0.0_dp)
-  B0 = (0.0_dp, 0.0_dp)
-  B1 = (1.0_dp, 0.0_dp)
-  Sf = (1.0_dp, 0.0_dp)
-
-  do kblk=1, nblk
-    an = coef(1, kblk) * Sf
-    bn = coef(2, kblk) + coef(3, kblk) * (z2 - coef(5, kblk))
-    Sf = (z2 - coef(5, kblk))**2 + coef(4, kblk)
-    A2 = bn * A1 + an * A0
-    B2 = bn * B1 + an * B0
-    A0 = A1
-    A1 = A2
-    B0 = B1
-    B1 = B2
-    nrm = 1.0_dp / MAX(ABS(A0), ABS(A1), ABS(B0), ABS(B1))
-    A0 = A0 * nrm
-    A1 = A1 * nrm
-    B0 = B0 * nrm
-    B1 = B1 * nrm
-  end do
-
-  fval = A1 / B1
+  ww1(1) = ww
+  call srg_ac_eval_nodes(nblk, coef, 1, ww1, fval1)
+  fval = fval1(1)
 
 end function srg_ac_eval
+
+
+!=========================================================================
+subroutine srg_ac_eval_nodes(nblk, coef, nw, ww, fval)
+
+  ! Continued fraction evaluated backwards at nw frequencies, in real arithmetic so that the loop over frequencies vectorizes
+  ! f = a1 / ( D_1 ),  D_k = b_k + c_k (z-z_k) + a_{k+1} ( (z-z_k)^2 + d_k ) / D_{k+1},  D_n = b_n + c_n (z-z_n)
+
+  integer, intent(in)      :: nblk, nw
+  real(dp), intent(in)     :: coef(5, nblk)
+  complex(dp), intent(in)  :: ww(nw)
+  complex(dp), intent(out) :: fval(nw)
+  !=====
+  integer  :: kblk, iw
+  real(dp) :: z2r(nw), z2i(nw), ddr(nw), ddi(nw)
+  real(dp) :: ur, ui, sr, si, inv, qr, qi, ak1, bk, ck, dk, zk
+  !=====
+
+  do iw=1, nw
+    z2r(iw) = REAL(ww(iw), dp)**2 - AIMAG(ww(iw))**2
+    z2i(iw) = 2.0_dp * REAL(ww(iw), dp) * AIMAG(ww(iw))
+    ddr(iw) = coef(2, nblk) + coef(3, nblk) * ( z2r(iw) - coef(5, nblk) )
+    ddi(iw) = coef(3, nblk) * z2i(iw)
+  end do
+
+  do kblk=nblk-1, 1, -1
+    ak1 = coef(1, kblk+1)
+    bk  = coef(2, kblk)
+    ck  = coef(3, kblk)
+    dk  = coef(4, kblk)
+    zk  = coef(5, kblk)
+    !$OMP SIMD PRIVATE(ur, ui, sr, si, inv, qr, qi)
+    do iw=1, nw
+      ur  = z2r(iw) - zk
+      ui  = z2i(iw)
+      sr  = ur * ur - ui * ui + dk
+      si  = 2.0_dp * ur * ui
+      inv = 1.0_dp / ( ddr(iw) * ddr(iw) + ddi(iw) * ddi(iw) )
+      qr  = ( sr * ddr(iw) + si * ddi(iw) ) * inv
+      qi  = ( si * ddr(iw) - sr * ddi(iw) ) * inv
+      ddr(iw) = bk + ck * ur + ak1 * qr
+      ddi(iw) = ck * ui + ak1 * qi
+    end do
+  end do
+
+  do iw=1, nw
+    inv = coef(1, 1) / ( ddr(iw) * ddr(iw) + ddi(iw) * ddi(iw) )
+    fval(iw) = CMPLX( ddr(iw) * inv, -ddi(iw) * inv, KIND=dp )
+  end do
+
+end subroutine srg_ac_eval_nodes
 
 
 !=========================================================================
@@ -464,11 +518,13 @@ subroutine srg_contour_nodes(nOrb, e, flow, delta, Omax, nnodes_max, nnodes, xno
   integer, intent(out)  :: nnodes
   real(dp), intent(out) :: xnode(nnodes_max), wnode(nnodes_max)
   !=====
-  integer,parameter             :: ordN = 8, ordF = 10
-  real(dp)              :: thN = 0.5d0, thF = 3d0, gfar = 0.3d0, Lext = 500d0
+  integer,parameter             :: ordF = 10
+  integer                       :: ordN
+  real(dp)              :: thN, thF = 3d0, gfar = 0.3d0, Lext = 500d0
   integer                       :: p,q,npair,i,k,nz,ord
   real(dp)              :: Rn,elo,ehi,x,w,xa,xb,dist,xs,xe
-  real(dp)              :: tN(ordN),wN(ordN),tF(ordF),wF(ordF)
+  real(dp),allocatable  :: tN(:),wN(:)
+  real(dp)              :: tF(ordF),wF(ordF)
   real(dp),allocatable  :: zlo(:),zhi(:),tmp(:)
   logical :: innear
 
@@ -477,6 +533,9 @@ subroutine srg_contour_nodes(nOrb, e, flow, delta, Omax, nnodes_max, nnodes, xno
 
 ! Gauss-Legendre rules on (-1,1)
 
+  ordN = srg_node_ordn
+  thN  = srg_node_thn
+  allocate(tN(ordN), wN(ordN))
   call coeffs_gausslegint(-1.0_dp, 1.0_dp, tN, wN, ordN)
   call coeffs_gausslegint(-1.0_dp, 1.0_dp, tF, wF, ordF)
 
