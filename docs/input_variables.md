@@ -4086,7 +4086,7 @@ Calls for a smaller basis set used to represent the virtual orbital space with f
 
 **Description:**
 
-EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s). The spacing is D=max(delta,min(srg_dfac*delta,srg_dmax)), so it is delta at low srg_s and srg_dfac*delta at high srg_s.
+EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s). The spacing is D=min(srg_dfac*delta,srg_dmax), so it is srg_dmax at low srg_s and srg_dfac*delta at high srg_s.
 
 
 ---

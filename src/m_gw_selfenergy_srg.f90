@@ -243,9 +243,9 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   delta = 1.0_dp / SQRT(srg_s)
   omin  = 0.5_dp * gap
   omax  = 1.3_dp * ( MAXVAL(ee) - MINVAL(ee) )
-  rpool = MAX(30.0_dp, 1.5_dp * ( MAXVAL(ee) - MINVAL(ee) ))
+  rpool = 1.2_dp * omax
   tiny_w = 1.0e-9_dp
-  dstep = MAX(delta, MIN(srg_dfac * delta, srg_dmax))
+  dstep = MIN(srg_dfac * delta, srg_dmax)
 
   nfreq = srg_nomega
   call srg_read_grid(srg_grid_file, nfreq, wk)
