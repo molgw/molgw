@@ -15,7 +15,7 @@ module m_scf
   use m_mpi
   use m_inputparam
   use m_scalapack
-  use m_linear_algebra, only: invert
+  use m_linear_algebra, only: invert, diagonalize_wo_vectors
 
 
   implicit none
@@ -164,6 +164,17 @@ end subroutine destroy_scf
 
 
 !=========================================================================
+subroutine reset_scf_history()
+  implicit none
+  !=====
+  !=====
+
+  nhist_current = 0
+
+end subroutine reset_scf_history
+
+
+!=========================================================================
 subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot)
   real(dp), intent(in)    :: s_matrix(:, :)
   real(dp), intent(in)    :: x_matrix(:, :)
@@ -263,12 +274,14 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
   real(dp), intent(inout) :: ham(:, :, :)
   !=====
   integer                :: ispin
-  integer                :: ihist
+  integer                :: ihist, jhist, ndiis
   real(dp), allocatable   :: matrix_tmp1(:, :)
   real(dp), allocatable   :: matrix_tmp2(:, :)
   real(dp), allocatable   :: a_matrix(:, :)
   real(dp), allocatable   :: a_matrix_inv(:, :)
   real(dp), allocatable   :: residual_pred(:, :, :)
+  real(dp), allocatable   :: corr_matrix(:, :)
+  real(dp), allocatable   :: corr_eigval(:)
 #if defined(HAVE_SCALAPACK)
   real(dp)               :: residual, work(1)
   real(dp), allocatable   :: s_matrix_distrib(:, :)
@@ -284,8 +297,6 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
   write(stdout, '(/,1x,a)') 'Pulay DIIS mixing'
 
 
-  allocate(a_matrix(nhist_current+1, nhist_current+1))
-  allocate(a_matrix_inv(nhist_current+1, nhist_current+1))
 
   !
   ! Calculate the new residual as proposed in
@@ -358,33 +369,64 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
   a_matrix_hist(1, 2:nhist_current) = a_matrix_hist(2:nhist_current, 1)
 
 
-  a_matrix(1:nhist_current, 1:nhist_current) = a_matrix_hist(1:nhist_current, 1:nhist_current)
+  !
+  ! Discard the oldest residuals when they are linearly dependent (small residual space)
+  ! The stored history is left untouched
+  ndiis = nhist_current
+  do while( ndiis > 1 )
+    allocate(corr_matrix(ndiis, ndiis), corr_eigval(ndiis))
+    if( ANY( a_matrix_hist(1:ndiis, 1:ndiis) /= a_matrix_hist(1:ndiis, 1:ndiis) ) &
+        .OR. ANY( [ ( a_matrix_hist(ihist, ihist), ihist=1, ndiis ) ] <= 0.0_dp ) ) then
+      corr_eigval(1) = 0.0_dp
+    else
+      do jhist=1, ndiis
+        do ihist=1, ndiis
+          corr_matrix(ihist, jhist) = a_matrix_hist(ihist, jhist) / SQRT( a_matrix_hist(ihist, ihist) * a_matrix_hist(jhist, jhist) )
+        end do
+      end do
+      call diagonalize_wo_vectors(' ', corr_matrix, corr_eigval)
+    end if
+    deallocate(corr_matrix)
+    if( corr_eigval(1) > 1.0e-10_dp ) then
+      deallocate(corr_eigval)
+      exit
+    end if
+    deallocate(corr_eigval)
+    ndiis = ndiis - 1
+  end do
+  if( ndiis < nhist_current ) write(stdout, '(1x,a,i3,a,i3)') 'DIIS history reduced because of linear dependence: ', &
+                                                             nhist_current, ' -> ', ndiis
+
+  allocate(a_matrix(ndiis+1, ndiis+1))
+  allocate(a_matrix_inv(ndiis+1, ndiis+1))
+
+  a_matrix(1:ndiis, 1:ndiis) = a_matrix_hist(1:ndiis, 1:ndiis)
 
 
   !
   ! DIIS algorithm from Pulay (1980)
   !
-  a_matrix(1:nhist_current, nhist_current+1) = -1.0_dp
-  a_matrix(nhist_current+1, 1:nhist_current) = -1.0_dp
-  a_matrix(nhist_current+1, nhist_current+1) =  0.0_dp
+  a_matrix(1:ndiis, ndiis+1) = -1.0_dp
+  a_matrix(ndiis+1, 1:ndiis) = -1.0_dp
+  a_matrix(ndiis+1, ndiis+1) =  0.0_dp
 
   a_matrix_inv(:, :) = a_matrix(:, :)
   call invert(a_matrix_inv)
 
-  alpha_diis(1:nhist_current) = -a_matrix_inv(1:nhist_current, nhist_current+1)
+  alpha_diis(1:ndiis) = -a_matrix_inv(1:ndiis, ndiis+1)
 
   ! Renormalize the coefficients
   ! It should not be needed in principle, but sometimes it is
-  if( ABS( SUM(alpha_diis(1:nhist_current)) -1.0_dp ) > 1.0e-4_dp ) then
+  if( ABS( SUM(alpha_diis(1:ndiis)) -1.0_dp ) > 1.0e-4_dp ) then
     call issue_warning('DIIS coefficients rescaled')
-    alpha_diis(1:nhist_current) = alpha_diis(1:nhist_current) / SUM( alpha_diis(1:nhist_current) )
+    alpha_diis(1:ndiis) = alpha_diis(1:ndiis) / SUM( alpha_diis(1:ndiis) )
   end if
 
   !
   ! Output the residual history and coefficients
   !
-  write(stdout, '(a,4x,30(2x,es12.5))') '  Residuals:', ( SQRT(a_matrix(ihist, ihist)) , ihist=1, nhist_current )
-  write(stdout, '(a,30(2x,f12.6))')     ' Alpha DIIS: ', alpha_diis(1:nhist_current)
+  write(stdout, '(a,4x,30(2x,es12.5))') '  Residuals:', ( SQRT(a_matrix(ihist, ihist)) , ihist=1, ndiis )
+  write(stdout, '(a,30(2x,f12.6))')     ' Alpha DIIS: ', alpha_diis(1:ndiis)
 
 
   !
@@ -393,7 +435,7 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
   !residual_pred(:,:,:) = 0.0_dp
   !ham(:,:,:)           = 0.0_dp
   !p_matrix(:,:,:)      = 0.0_dp
-  !do ihist=1,nhist_current
+  !do ihist=1,ndiis
   !  residual_pred(:,:,:) = residual_pred(:,:,:) + alpha_diis(ihist) * res_hist(:,:,:,ihist)
   !  ham(:,:,:)           = ham(:,:,:)           + alpha_diis(ihist) * ham_hist(:,:,:,ihist)
   !  p_matrix(:,:,:)      = p_matrix(:,:,:)      + alpha_diis(ihist) * p_matrix_hist(:,:,:,ihist)
@@ -411,7 +453,7 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
     p_matrix_distrib(:, :, :) = 0.0_dp
     do ispin=1, nspin
 
-      do ihist=1, nhist_current
+      do ihist=1, ndiis
         call PDGEADD('N', nstate_scf, nstate_scf, alpha_diis(ihist), res_hist(:, :, ispin, ihist), 1, 1,descr,&
                      1.0_dp, residual_pred(:, :, ispin), 1, 1, descr)
         call PDGEADD('N', nbf_scf, nbf_scf, alpha_diis(ihist), ham_hist(:, :, ispin, ihist), 1, 1,desch,&
@@ -434,11 +476,11 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
   deallocate(ham_distrib, p_matrix_distrib)
 
 #else
-  call DGEMV('N', nstate_scf*nstate_scf*nspin, nhist_current, 1.0d0, res_hist     , nstate_scf*nstate_scf*nspin, &
+  call DGEMV('N', nstate_scf*nstate_scf*nspin, ndiis, 1.0d0, res_hist     , nstate_scf*nstate_scf*nspin, &
              alpha_diis, 1, 0.0d0, residual_pred, 1)
-  call DGEMV('N', nbf_scf*nbf_scf*nspin      , nhist_current, 1.0d0, ham_hist     , nbf_scf*nbf_scf*nspin      , &
+  call DGEMV('N', nbf_scf*nbf_scf*nspin      , ndiis, 1.0d0, ham_hist     , nbf_scf*nbf_scf*nspin      , &
              alpha_diis, 1, 0.0d0, ham, 1)
-  call DGEMV('N', nbf_scf*nbf_scf*nspin      , nhist_current, 1.0d0, p_matrix_hist, nbf_scf*nbf_scf*nspin      , &
+  call DGEMV('N', nbf_scf*nbf_scf*nspin      , ndiis, 1.0d0, p_matrix_hist, nbf_scf*nbf_scf*nspin      , &
              alpha_diis, 1, 0.0d0, p_matrix, 1)
 
   write(stdout, '(a,2x,es12.5,/)') ' DIIS predicted residual:', NORM2( residual_pred(:, :, :) ) * SQRT(REAL(nspin, dp))

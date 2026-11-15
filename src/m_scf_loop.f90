@@ -81,6 +81,7 @@ subroutine scf_loop(is_restart, &
   real(dp), allocatable   :: hamiltonian_pbealpha(:, :)
   real(dp), allocatable   :: selfenergy_ao(:, :, :)
   integer                 :: istate_srg
+  logical                 :: qs_requested, qs_applied, qs_history_reset
   real(dp), allocatable   :: z_srg(:)
   real(dp), allocatable   :: diag_tmp(:, :)
   !=====
@@ -126,6 +127,12 @@ subroutine scf_loop(is_restart, &
   !
   ! Start the big scf loop
   !
+  qs_requested = calc_type%selfenergy_technique == QS .AND. &
+                 ( calc_type%selfenergy_approx == GW .OR. calc_type%selfenergy_approx == COHSEX &
+                   .OR. calc_type%selfenergy_approx == GW_SRG .OR. calc_type%selfenergy_approx == PT2 )
+  qs_applied = .FALSE.
+  qs_history_reset = .FALSE.
+
   scf_cycles: do iscf=1, nscf
     write(stdout, '(/,1x,a)') '-------------------------------------------'
     write(stdout, '(a,1x,i4,/)') ' *** SCF cycle No:', iscf
@@ -233,6 +240,7 @@ subroutine scf_loop(is_restart, &
         .AND. calc_type%selfenergy_technique == QS  &
         .AND. ( iscf > 5 .OR. is_restart ) ) then
 
+      qs_applied = .TRUE.
 
       call wpol%init(nstate, occupation, 0)
       call wpol%enforce_approximation('RPA')
@@ -263,6 +271,8 @@ subroutine scf_loop(is_restart, &
     !
     if( calc_type%selfenergy_approx == GW_SRG .AND. calc_type%selfenergy_technique == QS &
         .AND. ( iscf > 5 .OR. is_restart ) ) then
+
+      qs_applied = .TRUE.
 
       call selfenergy_set_state_range(nstate, occupation, range='all')
       allocate(selfenergy_ao(basis%nbf, basis%nbf, nspin))
@@ -312,6 +322,8 @@ subroutine scf_loop(is_restart, &
     ! QSPT2
     !
     if( calc_type%selfenergy_approx == PT2 .AND. calc_type%selfenergy_technique == QS .AND. ( iscf > 5 .OR. is_restart ) ) then
+
+      qs_applied = .TRUE.
 
       !
       ! Set the range of states on which to evaluate the self-energy
@@ -369,6 +381,11 @@ subroutine scf_loop(is_restart, &
     end if
 
     ! DIIS or simple mixing on the hamiltonian
+    ! The mixing history built without the QS self-energy is not consistent with it
+    if( qs_applied .AND. .NOT. qs_history_reset ) then
+      call reset_scf_history()
+      qs_history_reset = .TRUE.
+    end if
     call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total)
 
 
@@ -431,6 +448,10 @@ subroutine scf_loop(is_restart, &
 
 
     scf_has_converged = check_converged(p_matrix)
+    if( scf_has_converged .AND. qs_requested .AND. .NOT. qs_applied ) then
+      write(stdout, '(1x,a,/)') 'The QS self-energy has not been applied yet: the SCF continues'
+      scf_has_converged = .FALSE.
+    end if
     inquire(file='STOP', exist=stopfile_found)
 
     if( scf_has_converged .OR. stopfile_found ) exit
