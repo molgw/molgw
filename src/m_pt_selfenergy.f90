@@ -555,8 +555,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
       do astate=nhomo_G+1, nvirtual_G-1
         if( MODULO( astate - (nhomo_G+1) , poorman%nproc ) /= poorman%rank ) cycle
 
+        !$OMP SINGLE
         selfenergy3 = 0.0_dp
         selfenergy4 = 0.0_dp
+        !$OMP END SINGLE
 
         !$OMP DO REDUCTION(+:selfenergy3, selfenergy4)
         do bstate=nhomo_G+1, nvirtual_G-1
@@ -661,8 +663,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
       do astate=nhomo_G+1, nvirtual_G-1
         if( MODULO( astate - (nhomo_G+1) , poorman%nproc ) /= poorman%rank ) cycle
 
+        !$OMP SINGLE
         selfenergy1(:) = (0.0_dp, 0.0_dp)
         selfenergy2(:) = (0.0_dp, 0.0_dp)
+        !$OMP END SINGLE
 
         ! B1 i,j    a
         !$OMP DO COLLAPSE(2) REDUCTION(+:selfenergy1, selfenergy2)
@@ -688,8 +692,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         selfenergy(:, SOX_, pstate, pqspin)    = selfenergy(:, SOX_, pstate, pqspin)    + selfenergy2(:)
         !$OMP END SINGLE
 
+        !$OMP SINGLE
         selfenergy1(:) = (0.0_dp, 0.0_dp)
         selfenergy2(:) = (0.0_dp, 0.0_dp)
+        !$OMP END SINGLE
 
         ! B2 i    a,b
         !$OMP DO COLLAPSE(2) REDUCTION(+:selfenergy1, selfenergy2)
@@ -725,8 +731,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
 
           !$OMP DO REDUCTION(+:selfenergy1, selfenergy2)
           do bstate=nhomo_G+1, nvirtual_G-1
@@ -761,8 +769,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy1, selfenergy2)
           do bstate=nhomo_G+1, nvirtual_G-1
             eri_paib = evaluate_eri_mo(pstate, astate, pqspin, istate, bstate, pqspin)
@@ -795,8 +805,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy1, selfenergy2)
           do jstate=ncore_G+1, nhomo_G
             eri_pija = evaluate_eri_mo(pstate, istate, pqspin, jstate, astate, pqspin)
@@ -828,8 +840,10 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do kstate=ncore_G+1, nhomo_G
           if( MODULO( kstate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy1, selfenergy2)
           do lstate=ncore_G+1, nhomo_G
             eri_pkla = evaluate_eri_mo(pstate, kstate, pqspin, lstate, astate, pqspin)
@@ -865,9 +879,11 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy0(:) = (0.0_dp, 0.0_dp)
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy0, selfenergy1, selfenergy2)
           do cstate=nhomo_G+1, nvirtual_G-1
             do jstate=ncore_G+1, nhomo_G
@@ -911,9 +927,11 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy0(:) = (0.0_dp, 0.0_dp)
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy0, selfenergy1, selfenergy2)
           do bstate=nhomo_G+1, nvirtual_G-1
             do jstate=ncore_G+1, nhomo_G
@@ -956,9 +974,11 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy0(:) = (0.0_dp, 0.0_dp)
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy0, selfenergy1, selfenergy2)
           do bstate=nhomo_G+1, nvirtual_G-1
             do jstate=ncore_G+1, nhomo_G
@@ -1001,9 +1021,11 @@ subroutine pt3_selfenergy(selfenergy_approx, selfenergy_technique, basis, occupa
         do istate=ncore_G+1, nhomo_G
           if( MODULO( istate + (astate-1) * (nhomo_G-ncore_G) , poorman%nproc ) /= poorman%rank ) cycle
 
+          !$OMP SINGLE
           selfenergy0(:) = (0.0_dp, 0.0_dp)
           selfenergy1(:) = (0.0_dp, 0.0_dp)
           selfenergy2(:) = (0.0_dp, 0.0_dp)
+          !$OMP END SINGLE
           !$OMP DO REDUCTION(+:selfenergy0, selfenergy1, selfenergy2)
           do bstate=nhomo_G+1, nvirtual_G-1
             do jstate=ncore_G+1, nhomo_G
