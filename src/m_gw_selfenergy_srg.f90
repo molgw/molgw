@@ -209,6 +209,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   !=====
   integer, parameter    :: NTEST=600
   integer, parameter    :: NBLKMAX=100
+  real(dp), parameter   :: ROW_WINDOW=0.1_dp
   integer               :: nact, i1, ic0, nc
   integer, parameter    :: NNODES_MAX=3000000
   integer, parameter    :: NODE_CHUNK=256
@@ -218,6 +219,8 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   integer               :: nfreq, nrow, nref, iref, kfreq, nnodes, nref_loc, jloc
   integer               :: pstate, qstate, rstate, istate, astate, itrans, ipair, jnode, inode, nblock, ir_loc, nr_loc, nb
   real(dp)              :: tiny_w
+  integer               :: irow, nrowfull
+  logical, allocatable  :: keeprow(:)
   real(dp)              :: mu, gap, delta, omin, omax, rpool, dstep, wglobal
   real(dp)              :: t0, t1, t2, t3, t4
   complex(dp)           :: dlt, gz
@@ -261,6 +264,11 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   nfreq = srg_nomega
   call srg_read_grid(srg_grid_file, nfreq, wk)
   nrow = INT(rpool / dstep)
+  ! Keep only the row points within a window of a frequency |(e_p+e_q)/2 - e_r| that the residue terms need
+  allocate(keeprow(nrow))
+  call srg_select_row(nstate, ee, dstep, ROW_WINDOW, nrow, keeprow)
+  nrowfull = nrow
+  nrow = COUNT(keeprow)
   nref = nfreq + nrow
 
   write(stdout, '(1x,a,f12.5)')    'Contour height delta = 1/sqrt(s)               : ', delta
@@ -279,8 +287,11 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   do kfreq=1, nfreq
     omref(kfreq) = CMPLX(0.0_dp, wk(kfreq), KIND=dp)
   end do
-  do iref=1, nrow
-    omref(nfreq+iref) = CMPLX(dstep * iref, delta, KIND=dp)
+  iref = 0
+  do irow=1, nrowfull
+    if( .NOT. keeprow(irow) ) cycle
+    iref = iref + 1
+    omref(nfreq+iref) = CMPLX(dstep * irow, delta, KIND=dp)
   end do
 
   ! 3-center integrals (P|p q) with sqrt(v) included
@@ -697,6 +708,34 @@ subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq)
   deallocate(wre, wim, yre, yim, wtmp_re, wtmp_im)
 
 end subroutine srg_wref_one_frequency
+
+
+!=========================================================================
+subroutine srg_select_row(nstate, ee, dstep, window, nrow, keeprow)
+
+  integer, intent(in)   :: nstate, nrow
+  real(dp), intent(in)  :: ee(:), dstep, window
+  logical, intent(out)  :: keeprow(nrow)
+  !=====
+  integer  :: pstate, qstate, rstate, ilo, ihi, ncell
+  real(dp) :: omega
+  !=====
+
+  ! Frequencies needed by the residue terms are |(e_p+e_q)/2 - e_r|, row point i sits at i * dstep
+  keeprow(:) = .FALSE.
+  ncell = INT( window / dstep ) + 1
+  do rstate=1, nstate
+    do qstate=1, nstate
+      do pstate=1, qstate
+        omega = ABS( 0.5_dp * (ee(pstate) + ee(qstate)) - ee(rstate) )
+        ilo = MAX(1, INT( omega / dstep ) - ncell + 1)
+        ihi = MIN(nrow, INT( omega / dstep ) + ncell)
+        if( ilo <= ihi ) keeprow(ilo:ihi) = .TRUE.
+      end do
+    end do
+  end do
+
+end subroutine srg_select_row
 
 
 !=========================================================================
