@@ -1083,6 +1083,9 @@ subroutine read_inputfile_namelist()
     case('POLES')
     case('CONTOUR')
       if( srg_nomega < 4 ) call die('srg_method=CONTOUR requires srg_nomega >= 4')
+      if( srg_dfac < 1.0_dp .OR. srg_dmax <= 0.0_dp ) call die('srg_dfac must be >= 1 and srg_dmax > 0')
+      if( srg_s < 50.0_dp .AND. srg_nomega < 16 .AND. LEN_TRIM(srg_grid_file) == 0 ) &
+        call issue_warning('srg_method=CONTOUR with small srg_s is inaccurate with few frequencies: consider srg_nomega >= 16')
     case default
       call die('srg_method must be POLES or CONTOUR')
     end select

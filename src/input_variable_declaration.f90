@@ -193,6 +193,8 @@
  character(len=256), protected :: srg_method
  character(len=256), protected :: srg_grid_file
  integer, protected :: srg_nomega
+ real(dp), protected :: srg_dfac
+ real(dp), protected :: srg_dmax
  integer, protected :: nomega_sigma
  integer, protected :: nomega_sigma_calc
  integer, protected :: nstep_dav

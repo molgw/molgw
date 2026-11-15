@@ -131,6 +131,8 @@
 [srg_method](#srg_method)
 [srg_grid_file](#srg_grid_file)
 [srg_nomega](#srg_nomega)
+[srg_dfac](#srg_dfac)
+[srg_dmax](#srg_dmax)
 [nomega_sigma](#nomega_sigma)
 [nomega_sigma_calc](#nomega_sigma_calc)
 [nstep_dav](#nstep_dav)
@@ -4070,6 +4072,42 @@ Calls for a smaller basis set used to represent the virtual orbital space with f
 
 
 ---
+### srg_dfac
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 2.0
+
+**Description:**
+
+EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s). The spacing is D=max(delta,min(srg_dfac*delta,srg_dmax)), so it is delta at low srg_s and srg_dfac*delta at high srg_s.
+
+
+---
+### srg_dmax
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 0.1
+
+**Description:**
+
+EXPERIMENTAL. Sets the largest spacing in Hartree of the W reference points used by srg_method=CONTOUR, see srg_dfac.
+
+
+---
 ### srg_grid_file
 
 **experimental**
@@ -4120,7 +4158,7 @@ EXPERIMENTAL. Selects the evaluation of the SRG self-energy of SRG_QSGW. POLES u
 
 **Description:**
 
-EXPERIMENTAL. Sets the number of imaginary frequencies used by srg_method=CONTOUR.
+EXPERIMENTAL. Sets the number of imaginary frequencies used by srg_method=CONTOUR. 8 is sufficient for srg_s of 100 or more; 16 or more is recommended for srg_s below 50.
 
 
 ---

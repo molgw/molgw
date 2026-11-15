@@ -208,7 +208,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   integer               :: nfreq, nrow, nref, iref, kfreq, nnodes, nref_loc, jloc
   integer               :: pstate, qstate, rstate, istate, astate, itrans, ipair, jnode, inode, nblock, ir_loc, nr_loc, nb
   real(dp)              :: tiny_w
-  real(dp)              :: mu, gap, delta, omin, omax, rpool, dstep, dfac, wglobal
+  real(dp)              :: mu, gap, delta, omin, omax, rpool, dstep, wglobal
   real(dp)              :: t0, t1, t2, t3, t4
   complex(dp)           :: dlt, gz
   real(dp), allocatable :: ee(:), wk(:), omtest(:), pinv(:, :), bt(:, :)
@@ -244,9 +244,8 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   omin  = 0.5_dp * gap
   omax  = 1.3_dp * ( MAXVAL(ee) - MINVAL(ee) )
   rpool = MAX(30.0_dp, 1.5_dp * ( MAXVAL(ee) - MINVAL(ee) ))
-  dfac  = 2.0_dp
   tiny_w = 1.0e-9_dp
-  dstep = dfac * delta
+  dstep = MAX(delta, MIN(srg_dfac * delta, srg_dmax))
 
   nfreq = srg_nomega
   call srg_read_grid(srg_grid_file, nfreq, wk)

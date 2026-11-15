@@ -238,6 +238,8 @@
  write(unit_yaml, '(4x,a,9x,es16.8)') 'selfenergy_tdhf_gamma:', selfenergy_tdhf_gamma 
  write(unit_yaml, '(4x,a,10x,es16.8)') 'selfenergy_tdhf_zeta:', selfenergy_tdhf_zeta 
  write(unit_yaml, '(4x,a,19x,a)') 'small_basis:', yaml_single_quoted(TRIM(small_basis)) 
+ write(unit_yaml, '(4x,a,22x,es16.8)') 'srg_dfac:', srg_dfac 
+ write(unit_yaml, '(4x,a,22x,es16.8)') 'srg_dmax:', srg_dmax 
  write(unit_yaml, '(4x,a,17x,a)') 'srg_grid_file:', yaml_single_quoted(TRIM(srg_grid_file)) 
  write(unit_yaml, '(4x,a,20x,a)') 'srg_method:', yaml_single_quoted(TRIM(srg_method)) 
  write(unit_yaml, '(4x,a,20x,i8)') 'srg_nomega:', srg_nomega 

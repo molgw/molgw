@@ -1210,6 +1210,24 @@ srg_nomega:
   experimental: 'yes'
   default: 8
   comment: EXPERIMENTAL. Sets the number of imaginary frequencies used by srg_method=CONTOUR.
+    8 is sufficient for srg_s of 100 or more; 16 or more is recommended for srg_s below 50.
+
+srg_dfac:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 2.0
+  comment: EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s).
+    The spacing is D=max(delta,min(srg_dfac*delta,srg_dmax)), so it is delta at low srg_s and srg_dfac*delta at high srg_s.
+
+srg_dmax:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 0.1
+  comment: EXPERIMENTAL. Sets the largest spacing in Hartree of the W reference points used by srg_method=CONTOUR, see srg_dfac.
 
 nomega_sigma:
   family: post

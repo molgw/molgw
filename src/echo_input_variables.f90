@@ -238,6 +238,8 @@
   write(stdout, '(1x,a32,2x,es16.8)') 'selfenergy_tdhf_gamma', selfenergy_tdhf_gamma 
   write(stdout, '(1x,a32,2x,es16.8)') 'selfenergy_tdhf_zeta', selfenergy_tdhf_zeta 
   write(stdout, '(1x,a32,6x,a)') 'small_basis', TRIM(small_basis) 
+  write(stdout, '(1x,a32,2x,es16.8)') 'srg_dfac', srg_dfac 
+  write(stdout, '(1x,a32,2x,es16.8)') 'srg_dmax', srg_dmax 
   write(stdout, '(1x,a32,6x,a)') 'srg_grid_file', TRIM(srg_grid_file) 
   write(stdout, '(1x,a32,6x,a)') 'srg_method', TRIM(srg_method) 
   write(stdout, '(1x,a32,2x,i8)') 'srg_nomega', srg_nomega 
