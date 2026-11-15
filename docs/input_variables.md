@@ -4082,7 +4082,7 @@ Calls for a smaller basis set used to represent the virtual orbital space with f
 
 **Type:** real
 
-**Default:** 2.0
+**Default:** 1.5
 
 **Description:**
 
@@ -4100,7 +4100,7 @@ EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONT
 
 **Type:** real
 
-**Default:** 0.1
+**Default:** 0.07
 
 **Description:**
 

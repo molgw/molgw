@@ -22,6 +22,13 @@ module m_gw_selfenergy_srg
 
   implicit none
 
+  ! Continued-fraction coefficients of all pairs for one r, stored without padding:
+  ! the blocks of pair ip are c(:, off(ip)+1:off(ip+1))
+  type srg_coef_store
+    integer, allocatable  :: off(:)
+    real(dp), allocatable :: c(:, :)
+  end type
+
 contains
 
 
@@ -217,7 +224,8 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   real(dp), allocatable :: ee(:), wk(:), omtest(:), pinv(:, :), bt(:, :)
   real(dp), allocatable :: de(:), docc(:), xnode(:), wnode(:), stpair(:), zsum(:), selfenergy_mo(:, :, :)
   complex(dp), allocatable :: omref(:), wref(:, :, :), wloc(:, :, :), fref(:), znode(:), sig(:, :), zk(:, :), aa(:)
-  real(dp), allocatable :: coef(:, :, :, :)
+  type(srg_coef_store), allocatable :: cstore(:)
+  real(dp), allocatable :: ctmp(:, :, :)
   integer, allocatable  :: nblk(:, :)
   !=====
 
@@ -294,13 +302,20 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   nr_loc   = (nstate - world%rank + world%nproc - 1) / world%nproc
   nref_loc = (nref - world%rank + world%nproc - 1) / world%nproc
   call clean_allocate('W at reference frequencies', wref, npair, nref, MAX(1, nr_loc))
-  allocate(wloc(npair, MAX(1, nref_loc), nstate))
-  do jloc=1, nref_loc
-    iref = world%rank + 1 + (jloc - 1) * world%nproc
-    call srg_wref_one_frequency(omref(iref), bt, de, docc, wloc(:, jloc, :))
-  end do
-  call srg_redistribute_wref(npair, nref, nstate, wloc, wref)
-  deallocate(wloc)
+  if( world%nproc == 1 ) then
+    ! A single rank holds all the frequencies and all the r states: W is computed in place
+    do iref=1, nref
+      call srg_wref_one_frequency(omref(iref), bt, de, docc, wref(:, iref, :))
+    end do
+  else
+    allocate(wloc(npair, MAX(1, nref_loc), nstate))
+    do jloc=1, nref_loc
+      iref = world%rank + 1 + (jloc - 1) * world%nproc
+      call srg_wref_one_frequency(omref(iref), bt, de, docc, wloc(:, jloc, :))
+    end do
+    call srg_redistribute_wref(npair, nref, nstate, wloc, wref)
+    deallocate(wloc)
+  end if
   call srg_imag_axis_energies(bt, de, docc, en_rpa, en_gm)
   deallocate(bt, de, docc)
   wglobal = MAXVAL(ABS(wref))
@@ -309,7 +324,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   write(stdout, '(1x,a,f10.3,a)') 'Time for W at the reference frequencies: ', t1 - t0, ' s'
 
   ! Continued-fraction fits of W_{pq;r}(w), distributed over r
-  allocate(coef(5, NBLKMAX, npair, MAX(1, nr_loc)), nblk(npair, MAX(1, nr_loc)))
+  allocate(cstore(MAX(1, nr_loc)), nblk(npair, MAX(1, nr_loc)), ctmp(5, NBLKMAX, npair))
   nblk(:, :) = 0
   ir_loc = 0
   do rstate=1, nstate
@@ -321,13 +336,30 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
     do ipair=1, npair
       fref(:) = wref(ipair, :, ir_loc)
       if( MAXVAL(ABS(fref)) < tiny_w * wglobal ) cycle
-      call srg_ac_coeff(nref, omref, fref, NBLKMAX, nblk(ipair, ir_loc), coef(:, :, ipair, ir_loc))
+      call srg_ac_coeff(nref, omref, fref, NBLKMAX, nblk(ipair, ir_loc), ctmp(:, :, ipair))
     end do
     !$OMP END DO
     deallocate(fref)
     !$OMP END PARALLEL
+
+    ! Store the blocks of this r without padding
+    allocate(cstore(ir_loc)%off(npair+1))
+    cstore(ir_loc)%off(1) = 0
+    do ipair=1, npair
+      cstore(ir_loc)%off(ipair+1) = cstore(ir_loc)%off(ipair) + nblk(ipair, ir_loc)
+    end do
+    allocate(cstore(ir_loc)%c(5, MAX(1, cstore(ir_loc)%off(npair+1))))
+    !$OMP PARALLEL DO
+    do ipair=1, npair
+      if( nblk(ipair, ir_loc) == 0 ) cycle
+      cstore(ir_loc)%c(:, cstore(ir_loc)%off(ipair)+1:cstore(ir_loc)%off(ipair+1)) = ctmp(:, 1:nblk(ipair, ir_loc), ipair)
+    end do
+    !$OMP END PARALLEL DO
   end do
+  deallocate(ctmp)
   call SYSTEM_CLOCK_WALL(t2)
+  if( COUNT(nblk >= NBLKMAX) > 0 ) &
+    call issue_warning('SRG contour: some continued-fraction fits reached the maximum number of blocks, W elements are truncated')
   write(stdout, '(1x,a,f10.3,a,i6,a,i8)') 'Time for the continued-fraction fits: ', t2 - t1, ' s; max number of blocks: ', MAXVAL(nblk), ' fitted elements: ', COUNT(nblk > 0)
 
   ! Contour nodes
@@ -376,7 +408,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
           ! Chunks of nodes small enough to stay in the cache
           do ic0=0, nact-1, NODE_CHUNK
             nc = MIN(NODE_CHUNK, nact - ic0)
-            call srg_ac_eval_nodes(nblk(ipair, ir_loc), coef(1, 1, ipair, ir_loc), nc, aa(i1+ic0:i1+ic0+nc-1), fv)
+            call srg_ac_eval_nodes(nblk(ipair, ir_loc), cstore(ir_loc)%c(1, cstore(ir_loc)%off(ipair)+1), nc, aa(i1+ic0:i1+ic0+nc-1), fv)
             if( rstate <= nocc ) then
               sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) - fv(1:nc)
             else
