@@ -411,7 +411,7 @@
  srg_grid_file = ''
  srg_nblock_max = 200
  srg_nomega = 8
- srg_dfac = 1.5_dp 
+ srg_dfac = 1.0_dp 
  srg_dmax = 0.07_dp 
  nomega_sigma = 51
  nomega_sigma_calc = 1
