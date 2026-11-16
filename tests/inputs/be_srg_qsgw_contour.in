@@ -12,5 +12,6 @@ scf='SRG_QSGW'
  alpha_mixing=0.5
  mixing_scheme='simple'
  nscf=100
+ mpi_poorman='yes'
 /
 Be 0. 0. 0.

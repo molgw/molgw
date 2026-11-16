@@ -378,7 +378,7 @@ program molgw
     ! For self-consistent calculations (QSMP2, QSGW, QSCOHSEX) that depend on empty states,
     ! ignore the restart file if it is not a big one
     if( calc_type%selfenergy_technique == QS ) then
-      if( restart_type /= BIG_RESTART ) then
+      if( restart_type /= BIG_RESTART .AND. restart_type /= SCF_RESTART ) then
         call issue_warning('RESTART file has been ignored, since it does not contain the required empty states')
         is_restart = .FALSE.
       end if
@@ -494,7 +494,11 @@ program molgw
       call write_restart(BIG_RESTART, 'RESTART', basis, occupation, c_matrix, energy, hamiltonian_fock)
     else
       if( print_restart_ ) then
-        call write_restart(SMALL_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+        if( calc_type%selfenergy_technique == QS ) then
+          call write_restart(SCF_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+        else
+          call write_restart(SMALL_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+        end if
       end if
     end if
     if( pbc_ .AND. scf_has_converged ) then

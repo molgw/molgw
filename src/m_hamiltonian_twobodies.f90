@@ -48,8 +48,8 @@ subroutine setup_hartree(p_matrix, hartree_ao, ehartree)
   nbf = SIZE(hartree_ao, DIM=1)
 
   write(stdout, *) 'Calculate Hartree term using the 8 permutation symmetries'
-  !$OMP PARALLEL PRIVATE(index_ij, index_kl, ibf, jbf, kbf, lbf, stride, fact_ij, fact_kl)
   hartree_ao(:, :) = 0.0_dp
+  !$OMP PARALLEL PRIVATE(index_ij, index_kl, ibf, jbf, kbf, lbf, stride, fact_ij, fact_kl)
 
 #if defined(_OPENMP)
   stride = OMP_GET_NUM_THREADS()
@@ -554,8 +554,8 @@ subroutine setup_exchange(p_matrix, exchange_ao, eexchange)
   call timer_exchange%start()
 
   write(stdout, *) 'Calculate Exchange term using the 8 permutation symmetries'
-  !$OMP PARALLEL PRIVATE(index_ik, index_lj, ibf, jbf,  kbf, lbf, stride)
   exchange_ao(:, :, :) = 0.0_dp
+  !$OMP PARALLEL PRIVATE(index_ik, index_lj, ibf, jbf,  kbf, lbf, stride)
 
 #if defined(_OPENMP)
   stride = OMP_GET_NUM_THREADS()
@@ -641,8 +641,8 @@ subroutine setup_exchange_longrange(p_matrix, exchange_ao, eexchange)
   call timer_exchange%start()
 
   write(stdout, *) 'Calculate LR-Exchange term using the 8 permutation symmetries'
-  !$OMP PARALLEL PRIVATE(index_ik, index_lj, ibf, jbf, kbf, lbf, stride)
   exchange_ao(:, :, :) = 0.0_dp
+  !$OMP PARALLEL PRIVATE(index_ik, index_lj, ibf, jbf, kbf, lbf, stride)
 
 #if defined(_OPENMP)
   stride = OMP_GET_NUM_THREADS()

@@ -208,15 +208,15 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   real(dp), intent(out)               :: z_factor(:)
   !=====
   integer, parameter    :: NTEST=600
-  integer, parameter    :: NBLKMAX=100
   real(dp), parameter   :: ROW_WINDOW=0.1_dp
+  integer, parameter    :: WBATCH_ELEMENTS=2**26 ! complex elements of W exchanged per MPI round
   integer               :: nact, i1, ic0, nc
   integer, parameter    :: NNODES_MAX=3000000
   integer, parameter    :: NODE_CHUNK=256
   integer               :: nodeblock
   complex(dp)           :: fv(NODE_CHUNK)
   integer               :: nstate, nocc, nvirt, ntrans, npair
-  integer               :: nfreq, nrow, nref, iref, kfreq, nnodes, nref_loc, jloc
+  integer               :: nfreq, nrow, nref, iref, kfreq, nnodes, nref_loc, jloc, nref_loc_max, nbatch, nround, iround, jfirst, jlast
   integer               :: pstate, qstate, rstate, istate, astate, itrans, ipair, jnode, inode, nblock, ir_loc, nr_loc, nb
   real(dp)              :: tiny_w
   integer               :: irow, nrowfull
@@ -236,7 +236,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
 
   if( nspin /= 1 ) call die('SRG_QSGW with srg_method=CONTOUR is only implemented for spin-restricted calculations')
   if( .NOT. has_auxil_basis ) call die('SRG_QSGW with srg_method=CONTOUR requires an auxiliary basis')
-  if( nauxil_global /= nauxil_local ) call die('SRG_QSGW with srg_method=CONTOUR: distributed auxiliary basis not implemented')
+  if( nauxil_global /= nauxil_local ) call die('SRG_QSGW with srg_method=CONTOUR: distributed auxiliary basis not implemented, use mpi_poorman=yes with several MPI tasks')
 
   nstate = SIZE(energy, DIM=1)
   if( ncore_G /= 0 .OR. get_ncore_w() /= 0 .OR. nvirtual_G /= nstate+1 .OR. MIN(nvirtualw, nstate+1) /= nstate+1 ) &
@@ -312,6 +312,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   ! Each rank computes a subset of frequencies, then receives all frequencies for its own subset of r
   nr_loc   = (nstate - world%rank + world%nproc - 1) / world%nproc
   nref_loc = (nref - world%rank + world%nproc - 1) / world%nproc
+  nref_loc_max = (nref + world%nproc - 1) / world%nproc
   call clean_allocate('W at reference frequencies', wref, npair, nref, MAX(1, nr_loc))
   if( world%nproc == 1 ) then
     ! A single rank holds all the frequencies and all the r states: W is computed in place
@@ -319,12 +320,20 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
       call srg_wref_one_frequency(omref(iref), bt, de, docc, wref(:, iref, :))
     end do
   else
-    allocate(wloc(npair, MAX(1, nref_loc), nstate))
-    do jloc=1, nref_loc
-      iref = world%rank + 1 + (jloc - 1) * world%nproc
-      call srg_wref_one_frequency(omref(iref), bt, de, docc, wloc(:, jloc, :))
+    ! W is computed and exchanged by batches of local frequencies: bounded buffers and MPI counts
+    if( 2_int8 * npair * nstate >= 2_int8**31 ) call die('SRG_QSGW CONTOUR: too many orbital pairs for the MPI redistribution of W')
+    nbatch = MAX(1, MIN(nref_loc_max, WBATCH_ELEMENTS / (npair * nstate)))
+    nround = (nref_loc_max + nbatch - 1) / nbatch
+    allocate(wloc(npair, nbatch, nstate))
+    do iround=1, nround
+      jfirst = (iround - 1) * nbatch + 1
+      jlast  = MIN(iround * nbatch, nref_loc)
+      do jloc=jfirst, jlast
+        iref = world%rank + 1 + (jloc - 1) * world%nproc
+        call srg_wref_one_frequency(omref(iref), bt, de, docc, wloc(:, jloc-jfirst+1, :))
+      end do
+      call srg_redistribute_wref(npair, nref, nstate, nbatch, iround, wloc, wref)
     end do
-    call srg_redistribute_wref(npair, nref, nstate, wloc, wref)
     deallocate(wloc)
   end if
   call srg_imag_axis_energies(bt, de, docc, en_rpa, en_gm)
@@ -335,7 +344,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   write(stdout, '(1x,a,f10.3,a)') 'Time for W at the reference frequencies: ', t1 - t0, ' s'
 
   ! Continued-fraction fits of W_{pq;r}(w), distributed over r
-  allocate(cstore(MAX(1, nr_loc)), nblk(npair, MAX(1, nr_loc)), ctmp(5, NBLKMAX, npair))
+  allocate(cstore(MAX(1, nr_loc)), nblk(npair, MAX(1, nr_loc)), ctmp(5, srg_nblock_max, npair))
   nblk(:, :) = 0
   ir_loc = 0
   do rstate=1, nstate
@@ -347,7 +356,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
     do ipair=1, npair
       fref(:) = wref(ipair, :, ir_loc)
       if( MAXVAL(ABS(fref)) < tiny_w * wglobal ) cycle
-      call srg_ac_coeff(nref, omref, fref, NBLKMAX, nblk(ipair, ir_loc), ctmp(:, :, ipair))
+      call srg_ac_coeff(nref, omref, fref, srg_nblock_max, nblk(ipair, ir_loc), ctmp(:, :, ipair))
     end do
     !$OMP END DO
     deallocate(fref)
@@ -369,8 +378,8 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   end do
   deallocate(ctmp)
   call SYSTEM_CLOCK_WALL(t2)
-  if( COUNT(nblk >= NBLKMAX) > 0 ) &
-    call issue_warning('SRG contour: some continued-fraction fits reached the maximum number of blocks, W elements are truncated')
+  if( COUNT(nblk >= srg_nblock_max) > 0 ) &
+    call issue_warning('SRG contour: some continued-fraction fits reached srg_nblock_max, W elements are truncated: increase srg_nblock_max')
   write(stdout, '(1x,a,f10.3,a,i6,a,i8)') 'Time for the continued-fraction fits: ', t2 - t1, ' s; max number of blocks: ', MAXVAL(nblk), ' fitted elements: ', COUNT(nblk > 0)
 
   ! Contour nodes
@@ -489,26 +498,29 @@ end subroutine gw_selfenergy_srg_contour_qs
 
 
 !=========================================================================
-subroutine srg_redistribute_wref(npair, nref, nstate, wloc, wref)
-  integer, intent(in)        :: npair, nref, nstate
+subroutine srg_redistribute_wref(npair, nref, nstate, nbatch, iround, wloc, wref)
+  integer, intent(in)        :: npair, nref, nstate, nbatch, iround
   complex(dp), intent(in)    :: wloc(:, :, :)
-  complex(dp), intent(out)   :: wref(:, :, :)
+  complex(dp), intent(inout) :: wref(:, :, :)
   !=====
-  integer               :: nproc, irank, rstate, jloc, ir_loc, iref, nref_me, nr_me
-  integer               :: ipos, jpos, nref_p, nr_q
+  integer               :: nproc, irank, rstate, jb, jloc, ir_loc, iref, nref_me, nr_me, nb_me
+  integer               :: ipos, jpos, nref_p, nr_q, nb_p
   integer, allocatable  :: scount(:), sdispl(:), rcount(:), rdispl(:)
   real(dp), allocatable :: sbuf(:), rbuf(:)
   !=====
 
+  ! Exchange the frequencies (iround-1)*nbatch+1 : iround*nbatch of every rank: all the pairs for the r states of the receiver
   nproc   = world%nproc
   nref_me = (nref - world%rank + nproc - 1) / nproc
   nr_me   = (nstate - world%rank + nproc - 1) / nproc
+  nb_me   = MAX(0, MIN(iround * nbatch, nref_me) - (iround - 1) * nbatch)
   allocate(scount(nproc), sdispl(nproc), rcount(nproc), rdispl(nproc))
   do irank=0, nproc-1
     nr_q   = (nstate - irank + nproc - 1) / nproc
     nref_p = (nref - irank + nproc - 1) / nproc
-    scount(irank+1) = 2 * npair * nref_me * nr_q
-    rcount(irank+1) = 2 * npair * nref_p * nr_me
+    nb_p   = MAX(0, MIN(iround * nbatch, nref_p) - (iround - 1) * nbatch)
+    scount(irank+1) = 2 * npair * nb_me * nr_q
+    rcount(irank+1) = 2 * npair * nb_p * nr_me
   end do
   sdispl(1) = 0
   rdispl(1) = 0
@@ -518,13 +530,13 @@ subroutine srg_redistribute_wref(npair, nref, nstate, wloc, wref)
   end do
   allocate(sbuf(SUM(scount)), rbuf(SUM(rcount)))
 
-  ! Pack: for each destination rank, its r states, then my frequencies, then pairs
+  ! Pack: for each destination rank, its r states, then my frequencies of this round, then pairs
   do irank=0, nproc-1
     ipos = sdispl(irank+1)
     do rstate=irank+1, nstate, nproc
-      do jloc=1, nref_me
-        sbuf(ipos+1:ipos+2*npair:2) = REAL(wloc(:, jloc, rstate), dp)
-        sbuf(ipos+2:ipos+2*npair:2) = AIMAG(wloc(:, jloc, rstate))
+      do jb=1, nb_me
+        sbuf(ipos+1:ipos+2*npair:2) = REAL(wloc(:, jb, rstate), dp)
+        sbuf(ipos+2:ipos+2*npair:2) = AIMAG(wloc(:, jb, rstate))
         ipos = ipos + 2 * npair
       end do
     end do
@@ -533,12 +545,14 @@ subroutine srg_redistribute_wref(npair, nref, nstate, wloc, wref)
   call world%alltoallv(sbuf, scount, sdispl, rbuf, rcount, rdispl)
   deallocate(sbuf)
 
-  ! Unpack: from each source rank, my r states, then its frequencies, then pairs
+  ! Unpack: from each source rank, my r states, then its frequencies of this round, then pairs
   do irank=0, nproc-1
     jpos = rdispl(irank+1)
     nref_p = (nref - irank + nproc - 1) / nproc
+    nb_p   = MAX(0, MIN(iround * nbatch, nref_p) - (iround - 1) * nbatch)
     do ir_loc=1, nr_me
-      do jloc=1, nref_p
+      do jb=1, nb_p
+        jloc = (iround - 1) * nbatch + jb
         iref = irank + 1 + (jloc - 1) * nproc
         wref(:, iref, ir_loc) = CMPLX(rbuf(jpos+1:jpos+2*npair:2), rbuf(jpos+2:jpos+2*npair:2), KIND=dp)
         jpos = jpos + 2 * npair

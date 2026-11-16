@@ -31,6 +31,7 @@ module m_restart
   integer, parameter ::        SMALL_RESTART = 1
   integer, parameter ::          BIG_RESTART = 2
   integer, parameter ::        BASIS_RESTART = 3
+  integer, parameter ::          SCF_RESTART = 4
 
 
 
@@ -70,6 +71,8 @@ subroutine write_restart(restart_type, restart_filename, basis, occupation, c_ma
     write(stdout, '(/,a)') ' Writing a small RESTART file'
   case(BIG_RESTART)
     write(stdout, '(/,a)') ' Writing a big RESTART file'
+  case(SCF_RESTART)
+    write(stdout, '(/,a)') ' Writing an unconverged-SCF RESTART file'
   case default
     call die('write_restart: bug')
   end select
@@ -107,7 +110,7 @@ subroutine write_restart(restart_type, restart_filename, basis, occupation, c_ma
     ! write only occupied states in SMALL_RESTART
     nstate_stored = get_number_occupied_states(occupation)
   else
-    ! Or write down all the states in BIG_RESTART
+    ! Or write down all the states in BIG_RESTART and SCF_RESTART
     nstate_stored = nstate
   end if
 
@@ -196,9 +199,10 @@ subroutine read_restart(restart_type, restart_filename, basis, &
   end if
 
 
-  ! RESTART file type SMALL_RESTART=1 or BIG_RESTART=2
+  ! RESTART file type SMALL_RESTART=1, BIG_RESTART=2 or SCF_RESTART=4
   read(restartfile) restart_type_read
-  if( restart_type_read /= SMALL_RESTART .AND. restart_type_read /= BIG_RESTART ) then
+  if( restart_type_read /= SMALL_RESTART .AND. restart_type_read /= BIG_RESTART &
+      .AND. restart_type_read /= SCF_RESTART ) then
     call issue_warning('RESTART file: Type not readable. Skipping the reading')
     restart_type = NO_RESTART
     close(restartfile)
@@ -383,7 +387,8 @@ subroutine read_restart(restart_type, restart_filename, basis, &
   end if
 
 
-  if( ignore_bigrestart_ .OR. restart_type_read == SMALL_RESTART .OR. .NOT. PRESENT(hamiltonian_fock) &
+  if( ignore_bigrestart_ .OR. restart_type_read == SMALL_RESTART .OR. restart_type_read == SCF_RESTART &
+      .OR. .NOT. PRESENT(hamiltonian_fock) &
       .OR. .NOT. same_spin ) then
 
     close(restartfile)

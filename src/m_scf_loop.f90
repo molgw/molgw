@@ -458,8 +458,13 @@ subroutine scf_loop(is_restart, &
 
     !
     ! Write down a "small" RESTART file at each step
+    ! Self-consistent methods that need empty states keep all the states
     if( print_restart_ ) then
-      call write_restart(SMALL_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+      if( qs_requested ) then
+        call write_restart(SCF_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+      else
+        call write_restart(SMALL_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+      end if
     end if
 
 
