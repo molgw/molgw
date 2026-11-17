@@ -244,10 +244,12 @@
  write(unit_yaml, '(4x,a,17x,a)') 'srg_grid_file:', yaml_single_quoted(TRIM(srg_grid_file)) 
  write(unit_yaml, '(4x,a,20x,a)') 'srg_method:', yaml_single_quoted(TRIM(srg_method)) 
  write(unit_yaml, '(4x,a,16x,i8)') 'srg_nblock_max:', srg_nblock_max 
+ write(unit_yaml, '(4x,a,14x,es16.8)') 'srg_nodes_coarse:', srg_nodes_coarse 
  write(unit_yaml, '(4x,a,11x,es16.8)') 'srg_nodes_per_delta:', srg_nodes_per_delta 
  write(unit_yaml, '(4x,a,20x,i8)') 'srg_nomega:', srg_nomega 
  write(unit_yaml, '(4x,a,25x,es16.8)') 'srg_s:', srg_s 
  write(unit_yaml, '(4x,a,10x,a)') 'srg_single_precision:', yesno_to_TrueFalse(srg_single_precision) 
+ write(unit_yaml, '(4x,a,17x,es16.8)') 'srg_stage_tol:', srg_stage_tol 
  write(unit_yaml, '(4x,a,20x,es16.8)') 'step_sigma:', step_sigma 
  write(unit_yaml, '(4x,a,15x,es16.8)') 'step_sigma_calc:', step_sigma_calc 
  write(unit_yaml, '(4x,a,22x,a)') 'stopping:', yaml_single_quoted(TRIM(stopping)) 

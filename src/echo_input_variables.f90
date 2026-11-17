@@ -244,10 +244,12 @@
   write(stdout, '(1x,a32,6x,a)') 'srg_grid_file', TRIM(srg_grid_file) 
   write(stdout, '(1x,a32,6x,a)') 'srg_method', TRIM(srg_method) 
   write(stdout, '(1x,a32,2x,i8)') 'srg_nblock_max', srg_nblock_max 
+  write(stdout, '(1x,a32,2x,es16.8)') 'srg_nodes_coarse', srg_nodes_coarse 
   write(stdout, '(1x,a32,2x,es16.8)') 'srg_nodes_per_delta', srg_nodes_per_delta 
   write(stdout, '(1x,a32,2x,i8)') 'srg_nomega', srg_nomega 
   write(stdout, '(1x,a32,2x,es16.8)') 'srg_s', srg_s 
   write(stdout, '(1x,a32,6x,a)') 'srg_single_precision', srg_single_precision 
+  write(stdout, '(1x,a32,2x,es16.8)') 'srg_stage_tol', srg_stage_tol 
   write(stdout, '(1x,a32,2x,es16.8)') 'step_sigma', step_sigma 
   write(stdout, '(1x,a32,2x,es16.8)') 'step_sigma_calc', step_sigma_calc 
   write(stdout, '(1x,a32,6x,a)') 'stopping', TRIM(stopping) 

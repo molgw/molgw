@@ -134,6 +134,8 @@
 [srg_fit](#srg_fit)
 [srg_single_precision](#srg_single_precision)
 [srg_nodes_per_delta](#srg_nodes_per_delta)
+[srg_nodes_coarse](#srg_nodes_coarse)
+[srg_stage_tol](#srg_stage_tol)
 [srg_nomega](#srg_nomega)
 [srg_dfac](#srg_dfac)
 [srg_dmax](#srg_dmax)
@@ -4184,6 +4186,24 @@ EXPERIMENTAL. Sets the maximum number of blocks of the continued-fraction fits o
 
 
 ---
+### srg_nodes_coarse
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 0.0
+
+**Description:**
+
+EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, number of Gauss nodes per delta used instead of srg_nodes_per_delta while the density-matrix convergence criterion of the previous SCF cycle is larger than srg_stage_tol (staged accuracy, cheaper early cycles). 0 switches the staging off.
+
+
+---
 ### srg_nodes_per_delta
 
 **experimental**
@@ -4253,6 +4273,24 @@ EXPERIMENTAL. Sets the flow parameter s (in Hartree^-2) of the similarity renorm
 **Description:**
 
 EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, performs the two contractions of the screened interaction with the 3-center integrals in single precision (the solves stay in double precision). This is about 1.4 times faster for the whole W evaluation and changes the self-energy by less than the accuracy of the quadrature in the cases tested. The noise of the single precision limits the convergence criterion of the SCF to about 1e-9, so use no for tolscf below 1e-9.
+
+
+---
+### srg_stage_tol
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** real
+
+**Default:** 0.0001
+
+**Description:**
+
+EXPERIMENTAL. Threshold on the density-matrix convergence criterion below which the full srg_nodes_per_delta is used (see srg_nodes_coarse). The switch is one-way, once the full number of nodes is used, it is kept.
 
 
 ---

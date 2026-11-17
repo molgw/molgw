@@ -1244,6 +1244,23 @@ srg_nodes_per_delta:
   comment: EXPERIMENTAL. Sets the number of Gauss nodes per delta=1/sqrt(srg_s) along the integration line when srg_method=CONTOUR and srg_fit=no.
     Larger values are more accurate (about 4 gives 1e-5 Ha, 5 gives 1e-7 Ha and 6 gives 1e-9 Ha on the self-energy for water) and cost proportionally more W solves.
 
+srg_nodes_coarse:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 0.0
+  comment: EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, number of Gauss nodes per delta used instead of srg_nodes_per_delta while the density-matrix convergence criterion of the previous SCF cycle is larger than srg_stage_tol (staged accuracy, cheaper early cycles).
+    0 switches the staging off.
+
+srg_stage_tol:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-4
+  comment: EXPERIMENTAL. Threshold on the density-matrix convergence criterion below which the full srg_nodes_per_delta is used (see srg_nodes_coarse). The switch is one-way, once the full number of nodes is used, it is kept.
+
 srg_nomega:
   family: post
   datatype: integer

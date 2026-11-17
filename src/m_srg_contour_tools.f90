@@ -22,6 +22,8 @@ module m_srg_contour_tools
   integer, public     :: srg_ac_stack = 2
   real(dp), public    :: srg_node_thn = 1.0_dp
   integer, public     :: srg_node_ordn = 8
+  logical, public     :: srg_full_nodes = .FALSE.   ! once the full node count is used, never go back to the coarse one
+  real(dp), public    :: srg_prev_rms = 1.0e10_dp   ! density criterion of the previous SCF cycle
 
 contains
 

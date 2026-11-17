@@ -222,7 +222,7 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   integer               :: irow, nrowfull
   logical, allocatable  :: keeprow(:)
   real(dp)              :: mu, gap, delta, omin, omax, rpool, dstep, wglobal
-  real(dp)              :: t0, t1, t2, t3, t4
+  real(dp)              :: t0, t1, t2, t3, t4, nodes_eff
   complex(dp)           :: dlt, gz
   real(dp), allocatable :: ee(:), wk(:), omtest(:), pinv(:, :), bt(:, :)
   real(dp), allocatable :: de(:), docc(:), xnode(:), wnode(:), stpair(:), zsum(:), selfenergy_mo(:, :, :)
@@ -487,7 +487,13 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
     ! Fit-free scheme: direct quadrature in a = x + i delta, one W solve per node shared by all r and all pairs
     call SYSTEM_CLOCK_WALL(t2)
     allocate(stpair(npair), zsum(nstate))
-    call srg_contour_direct(nstate, nocc, ee, delta, srg_s, nfreq, omtest, pinv, wref, bt, de, docc, srg_nodes_per_delta, stpair, zsum)
+    if( srg_nodes_coarse > 0.0_dp .AND. .NOT. srg_full_nodes .AND. srg_prev_rms > srg_stage_tol ) then
+      nodes_eff = MIN(srg_nodes_coarse, srg_nodes_per_delta)
+    else
+      nodes_eff = srg_nodes_per_delta
+      srg_full_nodes = .TRUE.
+    end if
+    call srg_contour_direct(nstate, nocc, ee, delta, srg_s, nfreq, omtest, pinv, wref, bt, de, docc, nodes_eff, stpair, zsum)
     deallocate(bt, de, docc)
 
   end if

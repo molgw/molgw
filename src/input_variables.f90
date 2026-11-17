@@ -140,6 +140,8 @@
     srg_fit,       &
     srg_single_precision,       &
     srg_nodes_per_delta,       &
+    srg_nodes_coarse,       &
+    srg_stage_tol,       &
     srg_nomega,       &
     srg_dfac,       &
     srg_dmax,       &
@@ -416,6 +418,8 @@
  srg_fit = 'False'
  srg_single_precision = 'True'
  srg_nodes_per_delta = 5.0_dp 
+ srg_nodes_coarse = 0.0_dp 
+ srg_stage_tol = 0.0001_dp 
  srg_nomega = 8
  srg_dfac = 1.0_dp 
  srg_dmax = 0.07_dp 

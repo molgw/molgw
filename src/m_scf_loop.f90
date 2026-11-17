@@ -279,6 +279,7 @@ subroutine scf_loop(is_restart, &
 
       if( TRIM(srg_method) == 'CONTOUR' ) then
         allocate(z_srg(nstate))
+        srg_prev_rms = scf_last_rms
         ! No RPA poles are needed
         call gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, selfenergy_ao, &
                                           en_gks%rpa, en_gks%gw, z_srg)

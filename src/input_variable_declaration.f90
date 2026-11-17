@@ -198,6 +198,8 @@
  character(len=3), protected :: srg_single_precision
  logical, protected :: srg_single_precision_
  real(dp), protected :: srg_nodes_per_delta
+ real(dp), protected :: srg_nodes_coarse
+ real(dp), protected :: srg_stage_tol
  integer, protected :: srg_nomega
  real(dp), protected :: srg_dfac
  real(dp), protected :: srg_dmax
