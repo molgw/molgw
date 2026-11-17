@@ -413,7 +413,7 @@
  srg_method = 'POLES'
  srg_grid_file = ''
  srg_nblock_max = 200
- srg_fit = 'True'
+ srg_fit = 'False'
  srg_single_precision = 'True'
  srg_nodes_per_delta = 5.0_dp 
  srg_nomega = 8

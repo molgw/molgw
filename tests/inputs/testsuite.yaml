@@ -4934,7 +4934,7 @@ h2o_g0w0@pbe0_scgw.in:
             reference: -11.521599
             tolerance: 1.0e-04
 be_srg_qsgw_contour.in:
-    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the contour deformation without Casida
+    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the contour deformation with continued-fraction fits (srg_fit=yes) without Casida
     keywords: [GW]
     checks:
     -   RPA Total energy:
@@ -4950,7 +4950,7 @@ be_srg_qsgw_contour.in:
             reference: 1.278325
             tolerance: 0.0001
 be_srg_qsgw_contour_nofit.in:
-    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the contour integral without fits and without Casida (srg_fit=no)
+    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the contour integral without fits and without Casida (srg_fit=no, the default)
     keywords: [GW]
     checks:
     -   RPA Total energy:

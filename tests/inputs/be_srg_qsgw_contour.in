@@ -2,6 +2,7 @@
 scf='SRG_QSGW'
  srg_s=500.0
  srg_method='CONTOUR'
+ srg_fit='yes'
  srg_nomega=8
  tolscf=1.0e-10
 

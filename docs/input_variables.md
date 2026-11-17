@@ -4090,7 +4090,7 @@ Calls for a smaller basis set used to represent the virtual orbital space with f
 
 **Description:**
 
-EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s). The spacing is D=min(srg_dfac*delta,srg_dmax), so it is srg_dmax at low srg_s and srg_dfac*delta at high srg_s. Smaller values are more accurate and need more blocks (see srg_nblock_max). Large molecules with diffuse basis sets may require 0.75 or smaller.
+EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s). The spacing is D=min(srg_dfac*delta,srg_dmax), so it is srg_dmax at low srg_s and srg_dfac*delta at high srg_s. Smaller values are more accurate and need more blocks (see srg_nblock_max). Large molecules with diffuse basis sets may require 0.75 or smaller. It is only used when srg_fit=yes.
 
 
 ---
@@ -4108,7 +4108,7 @@ EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONT
 
 **Description:**
 
-EXPERIMENTAL. Sets the largest spacing in Hartree of the W reference points used by srg_method=CONTOUR, see srg_dfac.
+EXPERIMENTAL. Sets the largest spacing in Hartree of the W reference points used by srg_method=CONTOUR, see srg_dfac. It is only used when srg_fit=yes.
 
 
 ---
@@ -4122,11 +4122,11 @@ EXPERIMENTAL. Sets the largest spacing in Hartree of the W reference points used
 
 **Type:** yes/no
 
-**Default:** True
+**Default:** False
 
 **Description:**
 
-EXPERIMENTAL. With srg_method=CONTOUR, yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits. no integrates directly in the variable a = x + i delta with one W solve per Gauss node, shared by all pairs and all intermediate states, without fits and without storing W (small memory, the nodes can be distributed over MPI tasks). The number of nodes is set by srg_nodes_per_delta. srg_dfac, srg_dmax and srg_nblock_max are not used when srg_fit=no.
+EXPERIMENTAL. With srg_method=CONTOUR, no (default) integrates directly in the variable a = x + i delta with one W solve per Gauss node, shared by all pairs and all intermediate states, without fits and without storing W (small memory, the nodes are distributed over MPI tasks, the number of nodes is set by srg_nodes_per_delta). yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits (srg_dfac, srg_dmax and srg_nblock_max are only used in this case); it needs much more memory and is slower for large systems.
 
 
 ---
@@ -4180,7 +4180,7 @@ EXPERIMENTAL. Selects the evaluation of the SRG self-energy of SRG_QSGW. POLES u
 
 **Description:**
 
-EXPERIMENTAL. Sets the maximum number of blocks of the continued-fraction fits of W used by srg_method=CONTOUR. A fit that reaches this limit is truncated and a warning is issued. Truncated fits make the self-energy noisy and can prevent the SCF from converging, so increase the limit when the warning appears. Finer reference-point spacings (smaller srg_dfac) need more blocks.
+EXPERIMENTAL. Sets the maximum number of blocks of the continued-fraction fits of W used by srg_method=CONTOUR. A fit that reaches this limit is truncated and a warning is issued. Truncated fits make the self-energy noisy and can prevent the SCF from converging, so increase the limit when the warning appears. Finer reference-point spacings (smaller srg_dfac) need more blocks. It is only used when srg_fit=yes.
 
 
 ---
