@@ -1085,6 +1085,7 @@ subroutine read_inputfile_namelist()
       if( srg_nomega < 4 ) call die('srg_method=CONTOUR requires srg_nomega >= 4')
       if( srg_dfac <= 0.0_dp .OR. srg_dmax <= 0.0_dp ) call die('srg_dfac and srg_dmax must be positive')
       if( srg_nblock_max < 10 ) call die('srg_method=CONTOUR requires srg_nblock_max >= 10')
+      if( .NOT. srg_fit_ .AND. srg_nodes_per_delta < 2.0_dp ) call die('srg_fit=no requires srg_nodes_per_delta >= 2')
       if( srg_s < 50.0_dp .AND. srg_nomega < 16 .AND. LEN_TRIM(srg_grid_file) == 0 ) &
         call issue_warning('srg_method=CONTOUR with small srg_s is inaccurate with few frequencies: consider srg_nomega >= 16')
     case default

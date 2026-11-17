@@ -1214,6 +1214,35 @@ srg_nblock_max:
     A fit that reaches this limit is truncated and a warning is issued. Truncated fits make the self-energy noisy and can prevent the SCF from converging, so increase the limit when the warning appears.
     Finer reference-point spacings (smaller srg_dfac) need more blocks.
 
+srg_fit:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: yes
+  comment: EXPERIMENTAL. With srg_method=CONTOUR, yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits.
+    no integrates directly in the variable a = x + i delta with one W solve per Gauss node, shared by all pairs and all intermediate states, without fits and without storing W
+    (small memory, the nodes can be distributed over MPI tasks). The number of nodes is set by srg_nodes_per_delta. srg_dfac, srg_dmax and srg_nblock_max are not used when srg_fit=no.
+
+srg_single_precision:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: yes
+  comment: EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, performs the two contractions of the screened interaction with the 3-center integrals in single precision (the solves stay in double precision).
+    This is about 1.4 times faster for the whole W evaluation and changes the self-energy by less than the accuracy of the quadrature in the cases tested.
+    The noise of the single precision limits the convergence criterion of the SCF to about 1e-9, so use no for tolscf below 1e-9.
+
+srg_nodes_per_delta:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 5.0
+  comment: EXPERIMENTAL. Sets the number of Gauss nodes per delta=1/sqrt(srg_s) along the integration line when srg_method=CONTOUR and srg_fit=no.
+    Larger values are more accurate (about 4 gives 1e-5 Ha, 5 gives 1e-7 Ha and 6 gives 1e-9 Ha on the self-energy for water) and cost proportionally more W solves.
+
 srg_nomega:
   family: post
   datatype: integer

@@ -4949,4 +4949,20 @@ be_srg_qsgw_contour.in:
     -   gKS LUMO energy:
             reference: 1.278325
             tolerance: 0.0001
+be_srg_qsgw_contour_nofit.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the contour integral without fits and without Casida (srg_fit=no)
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6145891990
+            tolerance: 1.0e-06
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6485794974
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -8.946599
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 1.278325
+            tolerance: 0.0001
 ...

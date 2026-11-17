@@ -263,12 +263,19 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
 
   nfreq = srg_nomega
   call srg_read_grid(srg_grid_file, nfreq, wk)
-  nrow = INT(rpool / dstep)
-  ! Keep only the row points within a window of a frequency |(e_p+e_q)/2 - e_r| that the residue terms need
-  allocate(keeprow(nrow))
-  call srg_select_row(nstate, ee, dstep, ROW_WINDOW, nrow, keeprow)
-  nrowfull = nrow
-  nrow = COUNT(keeprow)
+  if( srg_fit_ ) then
+    nrow = INT(rpool / dstep)
+    ! Keep only the row points within a window of a frequency |(e_p+e_q)/2 - e_r| that the residue terms need
+    allocate(keeprow(nrow))
+    call srg_select_row(nstate, ee, dstep, ROW_WINDOW, nrow, keeprow)
+    nrowfull = nrow
+    nrow = COUNT(keeprow)
+  else
+    ! Without fits W is only stored on the imaginary axis
+    nrowfull = 0
+    nrow     = 0
+    allocate(keeprow(0))
+  end if
   nref = nfreq + nrow
 
   write(stdout, '(1x,a,f12.5)')    'Contour height delta = 1/sqrt(s)               : ', delta
@@ -337,140 +344,153 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
     deallocate(wloc)
   end if
   call srg_imag_axis_energies(bt, de, docc, en_rpa, en_gm)
-  deallocate(bt, de, docc)
-  wglobal = MAXVAL(ABS(wref))
-  call world%max(wglobal)
+  if( srg_fit_ ) then
+    deallocate(bt, de, docc)
+    wglobal = MAXVAL(ABS(wref))
+    call world%max(wglobal)
+  end if
   call SYSTEM_CLOCK_WALL(t1)
   write(stdout, '(1x,a,f10.3,a)') 'Time for W at the reference frequencies: ', t1 - t0, ' s'
 
-  ! Continued-fraction fits of W_{pq;r}(w), distributed over r
-  allocate(cstore(MAX(1, nr_loc)), nblk(npair, MAX(1, nr_loc)), ctmp(5, srg_nblock_max, npair))
-  nblk(:, :) = 0
-  ir_loc = 0
-  do rstate=1, nstate
-    if( MODULO(rstate-1, world%nproc) /= world%rank ) cycle
-    ir_loc = ir_loc + 1
-    !$OMP PARALLEL PRIVATE(fref)
-    allocate(fref(nref))
-    !$OMP DO SCHEDULE(DYNAMIC)
-    do ipair=1, npair
-      fref(:) = wref(ipair, :, ir_loc)
-      if( MAXVAL(ABS(fref)) < tiny_w * wglobal ) cycle
-      call srg_ac_coeff(nref, omref, fref, srg_nblock_max, nblk(ipair, ir_loc), ctmp(:, :, ipair))
-    end do
-    !$OMP END DO
-    deallocate(fref)
-    !$OMP END PARALLEL
+  if( srg_fit_ ) then
 
-    ! Store the blocks of this r without padding
-    allocate(cstore(ir_loc)%off(npair+1))
-    cstore(ir_loc)%off(1) = 0
-    do ipair=1, npair
-      cstore(ir_loc)%off(ipair+1) = cstore(ir_loc)%off(ipair) + nblk(ipair, ir_loc)
-    end do
-    allocate(cstore(ir_loc)%c(5, MAX(1, cstore(ir_loc)%off(npair+1))))
-    !$OMP PARALLEL DO
-    do ipair=1, npair
-      if( nblk(ipair, ir_loc) == 0 ) cycle
-      cstore(ir_loc)%c(:, cstore(ir_loc)%off(ipair)+1:cstore(ir_loc)%off(ipair+1)) = ctmp(:, 1:nblk(ipair, ir_loc), ipair)
-    end do
-    !$OMP END PARALLEL DO
-  end do
-  deallocate(ctmp)
-  call SYSTEM_CLOCK_WALL(t2)
-  if( COUNT(nblk >= srg_nblock_max) > 0 ) &
-    call issue_warning('SRG contour: some continued-fraction fits reached srg_nblock_max, W elements are truncated: increase srg_nblock_max')
-  write(stdout, '(1x,a,f10.3,a,i6,a,i8)') 'Time for the continued-fraction fits: ', t2 - t1, ' s; max number of blocks: ', MAXVAL(nblk), ' fitted elements: ', COUNT(nblk > 0)
-
-  ! Contour nodes
-  allocate(xnode(NNODES_MAX), wnode(NNODES_MAX))
-  call srg_contour_nodes(nstate, ee, srg_s, delta, omax, NNODES_MAX, nnodes, xnode, wnode)
-  write(stdout, '(1x,a,i8)') 'Contour nodes: ', nnodes
-
-  ! Contour integral, by blocks of nodes
-  allocate(stpair(npair), zsum(nstate))
-  stpair(:) = 0.0_dp
-  zsum(:)   = 0.0_dp
-  nodeblock = MAX(64, MIN(2048, INT( 1.5e8_dp / ( 16.0_dp * REAL(npair, dp) ) )))
-  allocate(znode(nodeblock), sig(npair, nodeblock), zk(nfreq, nodeblock), aa(nodeblock))
-
-  do jnode=1, nnodes, nodeblock
-    nb = MIN(nodeblock, nnodes - jnode + 1)
-    do inode=1, nb
-      znode(inode) = CMPLX(xnode(jnode+inode-1), delta, KIND=dp)
-    end do
-    sig(:, 1:nb) = (0.0_dp, 0.0_dp)
-
+    ! Continued-fraction fits of W_{pq;r}(w), distributed over r
+    allocate(cstore(MAX(1, nr_loc)), nblk(npair, MAX(1, nr_loc)), ctmp(5, srg_nblock_max, npair))
+    nblk(:, :) = 0
     ir_loc = 0
     do rstate=1, nstate
       if( MODULO(rstate-1, world%nproc) /= world%rank ) cycle
       ir_loc = ir_loc + 1
-
-      aa(1:nb) = znode(1:nb) - ee(rstate)
-      call srg_lsq_weights(pinv, omtest, aa(1:nb), zk(:, 1:nb))
-
-      ! Imaginary-axis quadrature: sig(pq, node) += sum_k W_pq;r(i w_k) z_k(a)
-      call ZGEMM('N', 'N', npair, nb, nfreq, (1.0_dp, 0.0_dp), wref(1, 1, ir_loc), npair, zk, nfreq, &
-                 (1.0_dp, 0.0_dp), sig, npair)
-
-      ! Residue terms when the quadrature gives the wrong denominator: contiguous nodes since x increases
-      if( rstate <= nocc ) then
-        nact = COUNT( REAL(aa(1:nb), dp) < 0.0_dp )
-        i1 = 1
-      else
-        nact = COUNT( REAL(aa(1:nb), dp) >= 0.0_dp )
-        i1 = nb - nact + 1
-      end if
-      if( nact > 0 ) then
-        !$OMP PARALLEL DO PRIVATE(fv, ic0, nc) SCHEDULE(STATIC)
-        do ipair=1, npair
-          if( nblk(ipair, ir_loc) == 0 ) cycle
-          ! Chunks of nodes small enough to stay in the cache
-          do ic0=0, nact-1, NODE_CHUNK
-            nc = MIN(NODE_CHUNK, nact - ic0)
-            call srg_ac_eval_nodes(nblk(ipair, ir_loc), cstore(ir_loc)%c(1, cstore(ir_loc)%off(ipair)+1), nc, aa(i1+ic0:i1+ic0+nc-1), fv)
-            if( rstate <= nocc ) then
-              sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) - fv(1:nc)
-            else
-              sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) + fv(1:nc)
-            end if
-          end do
-        end do
-        !$OMP END PARALLEL DO
-      end if
-    end do
-
-    ! St_pq -= (1/pi) Im [ K_s(e_p - z, e_q - z) Sigma_c,pq(z) ] w
-    !$OMP PARALLEL DO PRIVATE(pstate, qstate, inode, dlt, gz) SCHEDULE(STATIC)
-    do ipair=1, npair
-      qstate = INT( ( 1.0_dp + SQRT(1.0_dp + 8.0_dp * REAL(ipair-1, dp)) ) / 2.0_dp )
-      pstate = ipair - qstate * (qstate - 1) / 2
-      if( pstate > qstate ) then
-        qstate = qstate + 1
-        pstate = ipair - qstate * (qstate - 1) / 2
-      end if
-      do inode=1, nb
-        stpair(ipair) = stpair(ipair) &
-             - AIMAG( srg_kernel_cmplx(ee(pstate)-znode(inode), ee(qstate)-znode(inode), srg_s) * sig(ipair, inode) ) &
-               * wnode(jnode+inode-1) / pi
+      !$OMP PARALLEL PRIVATE(fref)
+      allocate(fref(nref))
+      !$OMP DO SCHEDULE(DYNAMIC)
+      do ipair=1, npair
+        fref(:) = wref(ipair, :, ir_loc)
+        if( MAXVAL(ABS(fref)) < tiny_w * wglobal ) cycle
+        call srg_ac_coeff(nref, omref, fref, srg_nblock_max, nblk(ipair, ir_loc), ctmp(:, :, ipair))
       end do
-      ! Z: 1/Z_p = 1 - (1/pi) Im int g_s(e_p - z) Sigma_c,pp(z) dz, g_s(D) = (1 - exp(-2 s D^2)) / D^2
-      if( pstate == qstate ) then
-        do inode=1, nb
-          dlt  = ee(pstate) - znode(inode)
-          if( ABS(dlt) < 1.0e-3_dp ) then
-            gz = 2.0_dp * srg_s * ( 1.0_dp - srg_s * dlt**2 + 2.0_dp * srg_s**2 * dlt**4 / 3.0_dp )
-          else
-            gz = ( 1.0_dp - EXP(-2.0_dp * srg_s * dlt**2) ) / dlt**2
-          end if
-          zsum(pstate) = zsum(pstate) - AIMAG( gz * sig(ipair, inode) ) * wnode(jnode+inode-1) / pi
-        end do
-      end if
+      !$OMP END DO
+      deallocate(fref)
+      !$OMP END PARALLEL
+
+      ! Store the blocks of this r without padding
+      allocate(cstore(ir_loc)%off(npair+1))
+      cstore(ir_loc)%off(1) = 0
+      do ipair=1, npair
+        cstore(ir_loc)%off(ipair+1) = cstore(ir_loc)%off(ipair) + nblk(ipair, ir_loc)
+      end do
+      allocate(cstore(ir_loc)%c(5, MAX(1, cstore(ir_loc)%off(npair+1))))
+      !$OMP PARALLEL DO
+      do ipair=1, npair
+        if( nblk(ipair, ir_loc) == 0 ) cycle
+        cstore(ir_loc)%c(:, cstore(ir_loc)%off(ipair)+1:cstore(ir_loc)%off(ipair+1)) = ctmp(:, 1:nblk(ipair, ir_loc), ipair)
+      end do
+      !$OMP END PARALLEL DO
     end do
-    !$OMP END PARALLEL DO
-  end do
-  call world%sum(stpair)
-  call world%sum(zsum)
+    deallocate(ctmp)
+    call SYSTEM_CLOCK_WALL(t2)
+    if( COUNT(nblk >= srg_nblock_max) > 0 ) &
+      call issue_warning('SRG contour: some continued-fraction fits reached srg_nblock_max, W elements are truncated: increase srg_nblock_max')
+    write(stdout, '(1x,a,f10.3,a,i6,a,i8)') 'Time for the continued-fraction fits: ', t2 - t1, ' s; max number of blocks: ', MAXVAL(nblk), ' fitted elements: ', COUNT(nblk > 0)
+
+    ! Contour nodes
+    allocate(xnode(NNODES_MAX), wnode(NNODES_MAX))
+    call srg_contour_nodes(nstate, ee, srg_s, delta, omax, NNODES_MAX, nnodes, xnode, wnode)
+    write(stdout, '(1x,a,i8)') 'Contour nodes: ', nnodes
+
+    ! Contour integral, by blocks of nodes
+    allocate(stpair(npair), zsum(nstate))
+    stpair(:) = 0.0_dp
+    zsum(:)   = 0.0_dp
+    nodeblock = MAX(64, MIN(2048, INT( 1.5e8_dp / ( 16.0_dp * REAL(npair, dp) ) )))
+    allocate(znode(nodeblock), sig(npair, nodeblock), zk(nfreq, nodeblock), aa(nodeblock))
+
+    do jnode=1, nnodes, nodeblock
+      nb = MIN(nodeblock, nnodes - jnode + 1)
+      do inode=1, nb
+        znode(inode) = CMPLX(xnode(jnode+inode-1), delta, KIND=dp)
+      end do
+      sig(:, 1:nb) = (0.0_dp, 0.0_dp)
+
+      ir_loc = 0
+      do rstate=1, nstate
+        if( MODULO(rstate-1, world%nproc) /= world%rank ) cycle
+        ir_loc = ir_loc + 1
+
+        aa(1:nb) = znode(1:nb) - ee(rstate)
+        call srg_lsq_weights(pinv, omtest, aa(1:nb), zk(:, 1:nb))
+
+        ! Imaginary-axis quadrature: sig(pq, node) += sum_k W_pq;r(i w_k) z_k(a)
+        call ZGEMM('N', 'N', npair, nb, nfreq, (1.0_dp, 0.0_dp), wref(1, 1, ir_loc), npair, zk, nfreq, &
+                   (1.0_dp, 0.0_dp), sig, npair)
+
+        ! Residue terms when the quadrature gives the wrong denominator: contiguous nodes since x increases
+        if( rstate <= nocc ) then
+          nact = COUNT( REAL(aa(1:nb), dp) < 0.0_dp )
+          i1 = 1
+        else
+          nact = COUNT( REAL(aa(1:nb), dp) >= 0.0_dp )
+          i1 = nb - nact + 1
+        end if
+        if( nact > 0 ) then
+          !$OMP PARALLEL DO PRIVATE(fv, ic0, nc) SCHEDULE(STATIC)
+          do ipair=1, npair
+            if( nblk(ipair, ir_loc) == 0 ) cycle
+            ! Chunks of nodes small enough to stay in the cache
+            do ic0=0, nact-1, NODE_CHUNK
+              nc = MIN(NODE_CHUNK, nact - ic0)
+              call srg_ac_eval_nodes(nblk(ipair, ir_loc), cstore(ir_loc)%c(1, cstore(ir_loc)%off(ipair)+1), nc, aa(i1+ic0:i1+ic0+nc-1), fv)
+              if( rstate <= nocc ) then
+                sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) - fv(1:nc)
+              else
+                sig(ipair, i1+ic0:i1+ic0+nc-1) = sig(ipair, i1+ic0:i1+ic0+nc-1) + fv(1:nc)
+              end if
+            end do
+          end do
+          !$OMP END PARALLEL DO
+        end if
+      end do
+
+      ! St_pq -= (1/pi) Im [ K_s(e_p - z, e_q - z) Sigma_c,pq(z) ] w
+      !$OMP PARALLEL DO PRIVATE(pstate, qstate, inode, dlt, gz) SCHEDULE(STATIC)
+      do ipair=1, npair
+        qstate = INT( ( 1.0_dp + SQRT(1.0_dp + 8.0_dp * REAL(ipair-1, dp)) ) / 2.0_dp )
+        pstate = ipair - qstate * (qstate - 1) / 2
+        if( pstate > qstate ) then
+          qstate = qstate + 1
+          pstate = ipair - qstate * (qstate - 1) / 2
+        end if
+        do inode=1, nb
+          stpair(ipair) = stpair(ipair) &
+               - AIMAG( srg_kernel_cmplx(ee(pstate)-znode(inode), ee(qstate)-znode(inode), srg_s) * sig(ipair, inode) ) &
+                 * wnode(jnode+inode-1) / pi
+        end do
+        ! Z: 1/Z_p = 1 - (1/pi) Im int g_s(e_p - z) Sigma_c,pp(z) dz, g_s(D) = (1 - exp(-2 s D^2)) / D^2
+        if( pstate == qstate ) then
+          do inode=1, nb
+            dlt  = ee(pstate) - znode(inode)
+            if( ABS(dlt) < 1.0e-3_dp ) then
+              gz = 2.0_dp * srg_s * ( 1.0_dp - srg_s * dlt**2 + 2.0_dp * srg_s**2 * dlt**4 / 3.0_dp )
+            else
+              gz = ( 1.0_dp - EXP(-2.0_dp * srg_s * dlt**2) ) / dlt**2
+            end if
+            zsum(pstate) = zsum(pstate) - AIMAG( gz * sig(ipair, inode) ) * wnode(jnode+inode-1) / pi
+          end do
+        end if
+      end do
+      !$OMP END PARALLEL DO
+    end do
+    call world%sum(stpair)
+    call world%sum(zsum)
+  else
+
+    ! Fit-free scheme: direct quadrature in a = x + i delta, one W solve per node shared by all r and all pairs
+    call SYSTEM_CLOCK_WALL(t2)
+    allocate(stpair(npair), zsum(nstate))
+    call srg_contour_direct(nstate, nocc, ee, delta, srg_s, nfreq, omtest, pinv, wref, bt, de, docc, srg_nodes_per_delta, stpair, zsum)
+    deallocate(bt, de, docc)
+
+  end if
   z_factor(:) = 1.0_dp / ( 1.0_dp + zsum(:) )
 
   allocate(selfenergy_mo(nstate, nstate, nspin))
@@ -495,6 +515,223 @@ subroutine gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, 
   call timer_gw_self%stop()
 
 end subroutine gw_selfenergy_srg_contour_qs
+
+
+!=========================================================================
+subroutine srg_contour_direct(nstate, nocc, ee, delta, flow, nfreq, omtest, pinv, wref, bt, de, docc, nodes_per_delta, stpair, zsum)
+
+  ! Fit-free static SRG self-energy. Both the imaginary-axis part and the residue part of the contour integral are integrated
+  ! in the variable a = x + i delta (z = a + e_r) with Gauss panels that end exactly at x = 0, where the sign of the weights switches.
+  ! Wtilde(a) does not depend on r: one solve per node serves all pairs and all r and W is never stored.
+  ! The nodes are dense up to 1.1 max(de), then panels grow geometrically.
+
+  integer, intent(in)      :: nstate, nocc, nfreq
+  real(dp), intent(in)     :: ee(:), delta, flow, omtest(:), pinv(:, :)
+  complex(dp), intent(in)  :: wref(:, :, :)
+  real(dp), intent(in)     :: bt(:, :), de(:), docc(:), nodes_per_delta
+  real(dp), intent(out)    :: stpair(:), zsum(:)
+  !=====
+  integer, parameter       :: NTAIL=8, NBLOCK=1024
+  real(dp), parameter      :: TAIL_GROWTH=1.6_dp, XTAIL=600.0_dp, PANEL=2.0_dp
+  integer                  :: npair, nloc, npan_dense, ntailpan, nnode, jnode, inode, ipanel, i0, ng
+  integer                  :: ipair, pstate, qstate, rstate, ir_loc, nb, ng2, knode
+  integer, allocatable     :: pidx(:), qidx(:)
+  real(dp)                 :: xstruct, xlo, xhi, width, x
+  real(dp), allocatable    :: xn(:), wn(:), wblk(:), sgn(:)
+  complex(dp)              :: a1, a2, xx, phi, gz, ww, acc, accz
+  complex(dp), allocatable :: wpq(:, :), av(:), aarg(:, :), earg(:, :), aa(:), zk(:, :), sigt(:, :), dl(:, :), eblk(:, :)
+  real(dp)                 :: t0, t1
+  real(dp)                 :: a1r, a1i, a2r, a2i, e1r, e1i, e2r, e2i, xr, xi, nr_, ni_, den, phr, phi_, sr, si, kr, ki, accim
+  logical                  :: use_sp
+  real(kind=4), allocatable :: bsp(:, :)
+  !=====
+
+  npair = nstate * (nstate + 1) / 2
+  allocate(pidx(npair), qidx(npair))
+  do qstate=1, nstate
+    do pstate=1, qstate
+      ipair = pstate + qstate * (qstate - 1) / 2
+      pidx(ipair) = pstate
+      qidx(ipair) = qstate
+    end do
+  end do
+
+  ! Nodes: dense Gauss panels of width PANEL*delta up to xstruct, then growing panels
+  xstruct = 1.1_dp * MAXVAL(de)
+  nloc = MAX(2, NINT(nodes_per_delta * PANEL))
+  npan_dense = CEILING( xstruct / (PANEL * delta) )
+  ntailpan = 0
+  xhi = npan_dense * PANEL * delta
+  width = PANEL * delta
+  do while( xhi < XTAIL )
+    width = width * TAIL_GROWTH
+    xhi = xhi + width
+    ntailpan = ntailpan + 1
+  end do
+  nnode = npan_dense * nloc + ntailpan * NTAIL
+  allocate(xn(nnode), wn(nnode))
+  i0 = 0
+  do ipanel=1, npan_dense
+    xlo = (ipanel - 1) * PANEL * delta
+    call coeffs_gausslegint(xlo, xlo + PANEL * delta, xn(i0+1:i0+nloc), wn(i0+1:i0+nloc), nloc)
+    i0 = i0 + nloc
+  end do
+  xlo = npan_dense * PANEL * delta
+  width = PANEL * delta
+  do ipanel=1, ntailpan
+    width = width * TAIL_GROWTH
+    call coeffs_gausslegint(xlo, xlo + width, xn(i0+1:i0+NTAIL), wn(i0+1:i0+NTAIL), NTAIL)
+    xlo = xlo + width
+    i0 = i0 + NTAIL
+  end do
+  write(stdout, '(1x,a,i8,a,i4,a)') 'Quadrature nodes (one W solve each): ', nnode, ' with ', nloc, ' Gauss nodes per panel of 2 delta'
+
+  stpair(:) = 0.0_dp
+  zsum(:)   = 0.0_dp
+
+  ! Residue part: nodes are distributed over the MPI tasks
+  call SYSTEM_CLOCK_WALL(t0)
+  use_sp = srg_single_precision_
+  if( use_sp ) then
+    allocate(bsp(SIZE(eri_3center_mo, DIM=1), nstate*nstate))
+    bsp(:, :) = REAL(RESHAPE(eri_3center_mo(:, :, :, 1), (/ SIZE(eri_3center_mo, DIM=1), nstate*nstate /)), KIND=4)
+  end if
+  allocate(wpq(npair, nstate), av(nstate), sgn(nstate), aarg(nstate, nstate), earg(nstate, nstate))
+  do jnode=1+world%rank, nnode, world%nproc
+    x = xn(jnode)
+    call srg_wref_one_frequency(CMPLX(x, delta, KIND=dp), bt, de, docc, wpq, bsp)
+    ! Occupied r: a = -x + i delta and W(a) = conj(W(x + i delta)), weight -1; virtual r: a = x + i delta, weight +1
+    do rstate=1, nstate
+      if( rstate <= nocc ) then
+        av(rstate)  = CMPLX(-x, delta, KIND=dp)
+        sgn(rstate) = -1.0_dp
+      else
+        av(rstate)  = CMPLX(x, delta, KIND=dp)
+        sgn(rstate) = 1.0_dp
+      end if
+      do pstate=1, nstate
+        aarg(pstate, rstate) = ee(pstate) - ee(rstate) - av(rstate)
+        earg(pstate, rstate) = EXP( -flow * aarg(pstate, rstate)**2 )
+      end do
+    end do
+    !$OMP PARALLEL DO PRIVATE(pstate, qstate, rstate, a1, a2, xx, phi, gz, ww, acc, accz) SCHEDULE(STATIC)
+    do ipair=1, npair
+      pstate = pidx(ipair)
+      qstate = qidx(ipair)
+      acc  = (0.0_dp, 0.0_dp)
+      accz = (0.0_dp, 0.0_dp)
+      do rstate=1, nstate
+        if( rstate <= nocc ) then
+          ww = CONJG( wpq(ipair, rstate) )
+        else
+          ww = wpq(ipair, rstate)
+        end if
+        a1 = aarg(pstate, rstate)
+        a2 = aarg(qstate, rstate)
+        xx = ( a1**2 + a2**2 ) * flow
+        if( ABS(xx) < 1.0e-6_dp ) then
+          phi = 1.0_dp - 0.5_dp * xx + xx**2 / 6.0_dp
+        else
+          phi = ( 1.0_dp - earg(pstate, rstate) * earg(qstate, rstate) ) / xx
+        end if
+        acc = acc + sgn(rstate) * ( a1 + a2 ) * flow * phi * ww
+        if( pstate == qstate ) then
+          if( ABS(a1) < 1.0e-3_dp ) then
+            gz = 2.0_dp * flow * ( 1.0_dp - flow * a1**2 + 2.0_dp * flow**2 * a1**4 / 3.0_dp )
+          else
+            gz = ( 1.0_dp - earg(pstate, rstate)**2 ) / a1**2
+          end if
+          accz = accz + sgn(rstate) * gz * ww
+        end if
+      end do
+      stpair(ipair) = stpair(ipair) - AIMAG(acc) * wn(jnode) / pi
+      if( pstate == qstate ) zsum(pstate) = zsum(pstate) - AIMAG(accz) * wn(jnode) / pi
+    end do
+    !$OMP END PARALLEL DO
+  end do
+  deallocate(wpq, av, sgn, aarg, earg)
+  if( ALLOCATED(bsp) ) deallocate(bsp)
+  call SYSTEM_CLOCK_WALL(t1)
+  write(stdout, '(1x,a,f10.3,a)') 'Time for the residue part (W solves and kernel sums): ', t1 - t0, ' s'
+
+  ! Imaginary-axis part: both sides of the step, the intermediate states r are distributed over the MPI tasks
+  ! The weights zk(a) do not depend on r: they are computed once for all nodes
+  ng2 = 2 * nnode
+  allocate(aa(ng2), wblk(ng2), zk(nfreq, ng2))
+  do knode=1, ng2
+    if( knode <= nnode ) then
+      aa(knode)   = CMPLX(xn(knode), delta, KIND=dp)
+      wblk(knode) = wn(knode)
+    else
+      aa(knode)   = CMPLX(-xn(knode-nnode), delta, KIND=dp)
+      wblk(knode) = wn(knode-nnode)
+    end if
+  end do
+  call srg_lsq_weights(pinv, omtest, aa, zk)
+  allocate(sigt(NBLOCK, npair), dl(NBLOCK, nstate), eblk(NBLOCK, nstate))
+  do rstate=1, nstate
+    if( MODULO(rstate-1, world%nproc) /= world%rank ) cycle
+    ir_loc = ( rstate - 1 - world%rank ) / world%nproc + 1
+    do i0=0, ng2-1, NBLOCK
+      nb = MIN(NBLOCK, ng2 - i0)
+      ! sigt(node, pair) = sum_k zk(k, node) W_pq;r(i w_k)
+      call ZGEMM('T', 'T', nb, npair, nfreq, (1.0_dp, 0.0_dp), zk(:, i0+1:i0+nb), nfreq, wref(:, :, ir_loc), npair, (0.0_dp, 0.0_dp), sigt, NBLOCK)
+      do pstate=1, nstate
+        do inode=1, nb
+          dl(inode, pstate)   = ee(pstate) - ee(rstate) - aa(i0+inode)
+          eblk(inode, pstate) = EXP( -flow * dl(inode, pstate)**2 )
+        end do
+      end do
+      !$OMP PARALLEL DO PRIVATE(pstate, qstate, inode, a1r, a1i, a2r, a2i, e1r, e1i, e2r, e2i, xr, xi, nr_, ni_, den, phr, phi_, sr, si, kr, ki, accim) SCHEDULE(STATIC)
+      do ipair=1, npair
+        pstate = pidx(ipair)
+        qstate = qidx(ipair)
+        accim  = 0.0_dp
+        !$OMP SIMD PRIVATE(a1r, a1i, a2r, a2i, e1r, e1i, e2r, e2i, xr, xi, nr_, ni_, den, phr, phi_, sr, si, kr, ki) REDUCTION(+:accim)
+        do inode=1, nb
+          a1r = REAL(dl(inode, pstate), dp);  a1i = AIMAG(dl(inode, pstate))
+          a2r = REAL(dl(inode, qstate), dp);  a2i = AIMAG(dl(inode, qstate))
+          e1r = REAL(eblk(inode, pstate), dp); e1i = AIMAG(eblk(inode, pstate))
+          e2r = REAL(eblk(inode, qstate), dp); e2i = AIMAG(eblk(inode, qstate))
+          xr  = ( a1r*a1r - a1i*a1i + a2r*a2r - a2i*a2i ) * flow
+          xi  = 2.0_dp * ( a1r*a1i + a2r*a2i ) * flow
+          nr_ = 1.0_dp - ( e1r*e2r - e1i*e2i )
+          ni_ = -( e1r*e2i + e1i*e2r )
+          den = xr*xr + xi*xi
+          phr  = MERGE( 1.0_dp - 0.5_dp*xr + ( xr*xr - xi*xi ) / 6.0_dp, ( nr_*xr + ni_*xi ) / den, den < 1.0e-12_dp )
+          phi_ = MERGE( -0.5_dp*xi + xr*xi / 3.0_dp, ( ni_*xr - nr_*xi ) / den, den < 1.0e-12_dp )
+          sr = ( a1r + a2r ) * flow
+          si = ( a1i + a2i ) * flow
+          kr = sr*phr - si*phi_
+          ki = sr*phi_ + si*phr
+          accim = accim + wblk(i0+inode) * ( kr * AIMAG(sigt(inode, ipair)) + ki * REAL(sigt(inode, ipair), dp) )
+        end do
+        stpair(ipair) = stpair(ipair) - accim / pi
+      end do
+      !$OMP END PARALLEL DO
+      do pstate=1, nstate
+        ipair = pstate + pstate * (pstate - 1) / 2
+        accz = (0.0_dp, 0.0_dp)
+        do inode=1, nb
+          a1 = dl(inode, pstate)
+          if( ABS(a1) < 1.0e-3_dp ) then
+            gz = 2.0_dp * flow * ( 1.0_dp - flow * a1**2 + 2.0_dp * flow**2 * a1**4 / 3.0_dp )
+          else
+            gz = ( 1.0_dp - eblk(inode, pstate)**2 ) / a1**2
+          end if
+          accz = accz + wblk(i0+inode) * gz * sigt(inode, ipair)
+        end do
+        zsum(pstate) = zsum(pstate) - AIMAG(accz) / pi
+      end do
+    end do
+  end do
+  deallocate(aa, wblk, zk, sigt, dl, eblk, xn, wn, pidx, qidx)
+  call world%sum(stpair)
+  call world%sum(zsum)
+  call SYSTEM_CLOCK_WALL(t0)
+  write(stdout, '(1x,a,f10.3,a)') 'Time for the imaginary-axis part: ', t0 - t1, ' s'
+
+end subroutine srg_contour_direct
 
 
 !=========================================================================
@@ -621,12 +858,13 @@ end subroutine srg_imag_axis_energies
 
 
 !=========================================================================
-subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq)
+subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq, bsp)
 
   complex(dp), intent(in)  :: omega
   real(dp), intent(in)     :: bt(:, :)
   real(dp), intent(in)     :: de(:), docc(:)
   complex(dp), intent(out) :: wpq(:, :)
+  real(kind=4), optional, intent(in) :: bsp(:, :)
   !=====
   integer                  :: naux, ntrans, nstate, itrans, iaux, jaux, pstate, qstate, rstate, ipair, info
   integer                  :: nchunk, rfirst, nr, ir
@@ -636,8 +874,11 @@ subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq)
   real(dp), allocatable    :: wtmp_re(:, :), wtmp_im(:, :)
   complex(dp), allocatable :: mc(:, :)
   integer, allocatable     :: ipiv(:)
+  logical                  :: use_sp
+  real(kind=4), allocatable :: wre_s(:, :), wim_s(:, :), yre_s(:, :), yim_s(:, :), wtr_s(:, :), wti_s(:, :)
   !=====
 
+  use_sp = PRESENT(bsp)
   naux   = SIZE(bt, DIM=1)
   ntrans = SIZE(bt, DIM=2)
   nstate = SIZE(eri_3center_mo, DIM=2)
@@ -695,31 +936,58 @@ subroutine srg_wref_one_frequency(omega, bt, de, docc, wpq)
   ! Contraction with the 3-center integrals: W_{pq;r} = sum_PQ B(P,p,r) Wt(P,Q) B(Q,q,r)
   ! The product Wt B is done for chunks of r at once
   nchunk = MAX(1, MIN(nstate, INT( 2.0e7_dp / REAL(naux, dp) / REAL(nstate, dp) )))
-  allocate(yre(naux, nstate*nchunk), yim(naux, nstate*nchunk), wtmp_re(nstate, nstate), wtmp_im(nstate, nstate))
-  do rfirst=1, nstate, nchunk
-    nr = MIN(nchunk, nstate - rfirst + 1)
-    call DGEMM('N', 'N', naux, nstate*nr, naux, 1.0_dp, wre, naux, eri_3center_mo(1, 1, rfirst, 1), naux, 0.0_dp, yre, naux)
-    if( .NOT. is_imag ) &
-      call DGEMM('N', 'N', naux, nstate*nr, naux, 1.0_dp, wim, naux, eri_3center_mo(1, 1, rfirst, 1), naux, 0.0_dp, yim, naux)
-    do ir=1, nr
-      rstate = rfirst + ir - 1
-      call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yre(1, (ir-1)*nstate+1), naux, &
-                 0.0_dp, wtmp_re, nstate)
-      if( is_imag ) then
-        wtmp_im(:, :) = 0.0_dp
-      else
-        call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yim(1, (ir-1)*nstate+1), naux, &
-                   0.0_dp, wtmp_im, nstate)
-      end if
-      do qstate=1, nstate
-        do pstate=1, qstate
-          ipair = pstate + qstate * (qstate - 1) / 2
-          wpq(ipair, rstate) = CMPLX(wtmp_re(pstate, qstate), wtmp_im(pstate, qstate), KIND=dp)
+  allocate(wtmp_re(nstate, nstate), wtmp_im(nstate, nstate))
+  if( use_sp ) then
+    ! Single precision contractions (the solve above stays in double precision)
+    allocate(wre_s(naux, naux), wim_s(naux, naux), yre_s(naux, nstate*nchunk), yim_s(naux, nstate*nchunk))
+    allocate(wtr_s(nstate, nstate), wti_s(nstate, nstate))
+    wre_s(:, :) = REAL(wre(:, :), KIND=4)
+    wim_s(:, :) = REAL(wim(:, :), KIND=4)
+    do rfirst=1, nstate, nchunk
+      nr = MIN(nchunk, nstate - rfirst + 1)
+      call SGEMM('N', 'N', naux, nstate*nr, naux, 1.0, wre_s, naux, bsp(:, (rfirst-1)*nstate+1:(rfirst-1+nr)*nstate), naux, 0.0, yre_s, naux)
+      call SGEMM('N', 'N', naux, nstate*nr, naux, 1.0, wim_s, naux, bsp(:, (rfirst-1)*nstate+1:(rfirst-1+nr)*nstate), naux, 0.0, yim_s, naux)
+      do ir=1, nr
+        rstate = rfirst + ir - 1
+        call SGEMM('T', 'N', nstate, nstate, naux, 1.0, bsp(:, (rstate-1)*nstate+1:rstate*nstate), naux, yre_s(:, (ir-1)*nstate+1:ir*nstate), naux, 0.0, wtr_s, nstate)
+        call SGEMM('T', 'N', nstate, nstate, naux, 1.0, bsp(:, (rstate-1)*nstate+1:rstate*nstate), naux, yim_s(:, (ir-1)*nstate+1:ir*nstate), naux, 0.0, wti_s, nstate)
+        do qstate=1, nstate
+          do pstate=1, qstate
+            ipair = pstate + qstate * (qstate - 1) / 2
+            wpq(ipair, rstate) = CMPLX(REAL(wtr_s(pstate, qstate), dp), REAL(wti_s(pstate, qstate), dp), KIND=dp)
+          end do
         end do
       end do
     end do
-  end do
-  deallocate(wre, wim, yre, yim, wtmp_re, wtmp_im)
+    deallocate(wre_s, wim_s, yre_s, yim_s, wtr_s, wti_s)
+  else
+    allocate(yre(naux, nstate*nchunk), yim(naux, nstate*nchunk))
+    do rfirst=1, nstate, nchunk
+      nr = MIN(nchunk, nstate - rfirst + 1)
+      call DGEMM('N', 'N', naux, nstate*nr, naux, 1.0_dp, wre, naux, eri_3center_mo(1, 1, rfirst, 1), naux, 0.0_dp, yre, naux)
+      if( .NOT. is_imag ) &
+        call DGEMM('N', 'N', naux, nstate*nr, naux, 1.0_dp, wim, naux, eri_3center_mo(1, 1, rfirst, 1), naux, 0.0_dp, yim, naux)
+      do ir=1, nr
+        rstate = rfirst + ir - 1
+        call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yre(1, (ir-1)*nstate+1), naux, &
+                   0.0_dp, wtmp_re, nstate)
+        if( is_imag ) then
+          wtmp_im(:, :) = 0.0_dp
+        else
+          call DGEMM('T', 'N', nstate, nstate, naux, 1.0_dp, eri_3center_mo(1, 1, rstate, 1), naux, yim(1, (ir-1)*nstate+1), naux, &
+                     0.0_dp, wtmp_im, nstate)
+        end if
+        do qstate=1, nstate
+          do pstate=1, qstate
+            ipair = pstate + qstate * (qstate - 1) / 2
+            wpq(ipair, rstate) = CMPLX(wtmp_re(pstate, qstate), wtmp_im(pstate, qstate), KIND=dp)
+          end do
+        end do
+      end do
+    end do
+    deallocate(yre, yim)
+  end if
+  deallocate(wre, wim, wtmp_re, wtmp_im)
 
 end subroutine srg_wref_one_frequency
 
