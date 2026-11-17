@@ -2334,6 +2334,10 @@ end subroutine scgw_ekt
 ! ill-conditioned with many points spanning a huge frequency range. The scan
 ! window (+-nomega_sigma*step_sigma) and the ieta broadening reuse the
 ! standard MOLGW input variables of the GW self-energy.
+!
+! To gauge the sensitivity to the continuation, a second Pade fit uses every
+! other |w_n| (same number of points, twice the frequency span); both sets of
+! QP energies and their difference are reported.
 !=========================================================================
 subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   complex(dp), intent(in) :: sc_iw(:, :, :)   ! nstate x nstate x nwf
@@ -2345,14 +2349,10 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   integer, intent(in)     :: ioffset   ! index of the first active state minus 1 (frozen core)
   !=====
   integer, parameter       :: NPADE_MAX = 16
-  integer                  :: nstate, nwf, npade, iw, jw, iomega, pstate
-  integer                  :: nsemin, nsemax, ihomo, ilumo
-  logical, allocatable     :: used(:)
-  complex(dp), allocatable :: z_in(:), f_in(:)
-  real(dp), allocatable    :: omega(:), lhs(:), rhs(:)
-  real(dp), allocatable    :: e_qp(:), z_qp(:)
-  real(dp)                 :: e_start, sign_eta
-  complex(dp)              :: sigma_z
+  integer                  :: nstate, nwf, npade, npade2, pstate
+  integer                  :: nsemin, nsemax, ihomo, ilumo, ihomo2, ilumo2
+  logical, allocatable     :: used(:), used2(:)
+  real(dp), allocatable    :: e_qp(:), z_qp(:), e_qp2(:), z_qp2(:)
   character(len=6)         :: char6
   !=====
 
@@ -2364,31 +2364,157 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   nsemax = MIN(nstate, nocc + selfenergy_state_range)
   if( nsemin > nsemax ) return
 
-  !
-  ! Pade input: the npade lowest-|w_n| Matsubara points (both signs, so that
-  ! Sigma(-iw) = Sigma(iw)^* is built into the fit), kept in grid order
-  !
-  npade = MIN(NPADE_MAX, nwf)
-  allocate(used(nwf))
-  used(:) = .FALSE.
-  do jw=1, npade
-    iw = MINLOC(ABS(iwf(:)%im), DIM=1, MASK=.NOT. used(:))
-    used(iw) = .TRUE.
-  end do
-  allocate(z_in(npade), f_in(npade))
+  allocate(used(nwf), used2(nwf))
+  call scgw_select_pade_points(iwf, NPADE_MAX, 1, used)
+  call scgw_select_pade_points(iwf, NPADE_MAX, 2, used2)
+  npade  = COUNT(used(:))
+  npade2 = COUNT(used2(:))
 
-  allocate(omega(-nomega_sigma:nomega_sigma), lhs(-nomega_sigma:nomega_sigma), rhs(-nomega_sigma:nomega_sigma))
   allocate(e_qp(nsemin:nsemax), z_qp(nsemin:nsemax))
+  allocate(e_qp2(nsemin:nsemax), z_qp2(nsemin:nsemax))
 
   write(stdout, '(/,1x,a)') 'Quasiparticle energies from the analytic continuation of Sigma_c @ ' // TRIM(scgw_label())
-  write(stdout, '(1x,a,i4,a,i4,a)') 'Pade fit on ', npade, ' Matsubara frequencies out of ', nwf, ' (the lowest |omega_n|)'
+  write(stdout, '(1x,a,i4,a,i4,a)') 'Pade fit #1 on ', npade, ' Matsubara frequencies out of ', nwf, &
+                                    ' (the lowest |omega_n|)'
+  write(stdout, '(1x,a,i4,a,i4,a)') 'Pade fit #2 on ', npade2, ' Matsubara frequencies out of ', nwf, &
+                                    ' (every other |omega_n|)'
   write(stdout, '(1x,a,f8.3,a,f8.3,a,es10.2)') 'Real-frequency scan: +-', nomega_sigma*step_sigma, &
                                                ' Ha around the starting guess, step ', step_sigma, ' Ha, eta = ', ieta%im
   write(stdout, '(1x,a,f12.6)') 'Chemical potential mu (eV): ', mu * Ha_eV
   write(stdout, '(1x,a)') 'Assume diagonal Sigma_c in the HF MO basis'
   write(stdout, '(1x,a,i4,a,i4)') 'Calculate state range from ', nsemin + ioffset, ' to ', nsemax + ioffset
 
+  call scgw_pade_qp(sc_iw, iwf, used, df, energy, mu, nsemin, ioffset, e_qp, z_qp)
+  call scgw_pade_qp(sc_iw, iwf, used2, df, energy, mu, nsemin, ioffset, e_qp2, z_qp2)
+
+  !
+  ! HOMO: highest QP energy among the calculated occupied states
+  ! LUMO: lowest QP energy among the calculated empty states
+  !
+  call scgw_homo_lumo(e_qp, nsemin, nocc, ihomo, ilumo)
+  call scgw_homo_lumo(e_qp2, nsemin, nocc, ihomo2, ilumo2)
+
+  write(stdout, '(/,1x,a)') 'state     E_gKS (eV)  Fock[G] (eV)      E_QP (eV)         Z' &
+                            // '    E_QP #2 (eV)      Z #2    #2-#1 (eV)'
   do pstate=nsemin, nsemax
+    write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4,4x,f12.6,3x,f8.4,3x,f10.6)') pstate + ioffset, &
+      energy(pstate, 1) * Ha_eV, (energy(pstate, 1) + df(pstate, pstate)) * Ha_eV, &
+      e_qp(pstate) * Ha_eV, z_qp(pstate), e_qp2(pstate) * Ha_eV, z_qp2(pstate), &
+      (e_qp2(pstate) - e_qp(pstate)) * Ha_eV
+  end do
+  write(stdout, *)
+  if( ihomo > 0 ) &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', &
+                                         e_qp(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
+  if( ilumo > 0 ) &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', &
+                                         e_qp(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
+  if( ihomo > 0 .AND. ilumo > 0 ) &
+    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
+  if( ihomo2 > 0 ) &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC#2 HOMO energy (eV): ', &
+                                         e_qp2(ihomo2) * Ha_eV, '   (state', ihomo2 + ioffset, ')'
+  if( ilumo2 > 0 ) &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC#2 LUMO energy (eV): ', &
+                                         e_qp2(ilumo2) * Ha_eV, '   (state', ilumo2 + ioffset, ')'
+  if( ihomo2 > 0 .AND. ilumo2 > 0 ) &
+    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC#2 HOMO-LUMO gap (eV): ', &
+                                    (e_qp2(ilumo2) - e_qp2(ihomo2)) * Ha_eV
+  write(stdout, '(3x,a,f12.6)') TRIM(scgw_label()) // ' AC max |#2-#1| (eV): ', MAXVAL(ABS(e_qp2(:) - e_qp(:))) * Ha_eV
+  write(stdout, *)
+
+
+  if( print_yaml_ .AND. is_iomaster ) then
+    write(unit_yaml, '(/,a)') 'scgw ac energies:'
+    write(unit_yaml, '(4x,a)') 'unit: eV'
+    write(unit_yaml, '(4x,a)') 'spin channel 1:'
+    do pstate=nsemin, nsemax
+      write(char6, '(i6)') pstate + ioffset
+      write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp(pstate) * Ha_eV
+    end do
+    write(unit_yaml, '(/,a)') 'scgw ac2 energies:'
+    write(unit_yaml, '(4x,a)') 'unit: eV'
+    write(unit_yaml, '(4x,a)') 'spin channel 1:'
+    do pstate=nsemin, nsemax
+      write(char6, '(i6)') pstate + ioffset
+      write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp2(pstate) * Ha_eV
+    end do
+  end if
+
+  deallocate(used, used2, e_qp, z_qp, e_qp2, z_qp2)
+
+end subroutine scgw_analytic_continuation
+
+
+!=========================================================================
+! Select the Pade input points: sort the distinct |w_n| in increasing order,
+! keep one every stride (starting from the lowest) with both signs, so that
+! Sigma(-iw) = Sigma(iw)^* is built into the fit, until npade_max points.
+!=========================================================================
+subroutine scgw_select_pade_points(iwf, npade_max, stride, used)
+  complex(dp), intent(in) :: iwf(:)
+  integer, intent(in)     :: npade_max
+  integer, intent(in)     :: stride
+  logical, intent(out)    :: used(:)
+  !=====
+  integer  :: nwf, iw, irank
+  logical  :: visited(SIZE(iwf))
+  real(dp) :: wabs
+  !=====
+
+  nwf = SIZE(iwf)
+  used(:)    = .FALSE.
+  visited(:) = .FALSE.
+  irank = 0
+  do while( .NOT. ALL(visited(:)) .AND. COUNT(used(:)) < npade_max )
+    iw = MINLOC(ABS(iwf(:)%im), DIM=1, MASK=.NOT. visited(:))
+    wabs = ABS(iwf(iw)%im)
+    if( MODULO(irank, stride) == 0 ) then
+      ! +w_n and -w_n (if present on the grid) are taken together
+      where( .NOT. visited(:) .AND. ABS(ABS(iwf(:)%im) - wabs) < 1.0e-8_dp * MAX(1.0_dp, wabs) )
+        used(:) = .TRUE.
+      end where
+    end if
+    where( ABS(ABS(iwf(:)%im) - wabs) < 1.0e-8_dp * MAX(1.0_dp, wabs) )
+      visited(:) = .TRUE.
+    end where
+    irank = irank + 1
+  end do
+
+end subroutine scgw_select_pade_points
+
+
+!=========================================================================
+! Graphical solution of the diagonal QP equation with Sigma_c,pp continued
+! by a Pade fit on the Matsubara points flagged in used(:), for the states
+! nsemin to nsemin+SIZE(e_qp)-1.
+!=========================================================================
+subroutine scgw_pade_qp(sc_iw, iwf, used, df, energy, mu, nsemin, ioffset, e_qp, z_qp)
+  complex(dp), intent(in) :: sc_iw(:, :, :)   ! nstate x nstate x nwf
+  complex(dp), intent(in) :: iwf(:)
+  logical, intent(in)     :: used(:)
+  real(dp), intent(in)    :: df(:, :)
+  real(dp), intent(in)    :: energy(:, :)
+  real(dp), intent(in)    :: mu
+  integer, intent(in)     :: nsemin
+  integer, intent(in)     :: ioffset
+  real(dp), intent(out)   :: e_qp(:), z_qp(:)
+  !=====
+  integer                  :: nwf, npade, iw, jw, iomega, pstate, istate
+  complex(dp), allocatable :: z_in(:), f_in(:)
+  real(dp), allocatable    :: omega(:), lhs(:), rhs(:)
+  real(dp)                 :: e_start, sign_eta
+  complex(dp)              :: sigma_z
+  character(len=6)         :: char6
+  !=====
+
+  nwf   = SIZE(iwf)
+  npade = COUNT(used(:))
+  allocate(z_in(npade), f_in(npade))
+  allocate(omega(-nomega_sigma:nomega_sigma), lhs(-nomega_sigma:nomega_sigma), rhs(-nomega_sigma:nomega_sigma))
+
+  do istate=1, SIZE(e_qp)
+    pstate = nsemin + istate - 1
 
     jw = 0
     do iw=1, nwf
@@ -2413,61 +2539,49 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
       rhs(iomega) = energy(pstate, 1) + df(pstate, pstate) + sigma_z%re
     end do
 
-    call scgw_find_fixed_point(lhs, rhs, e_qp(pstate), z_qp(pstate))
+    call scgw_find_fixed_point(lhs, rhs, e_qp(istate), z_qp(istate))
 
-    if( z_qp(pstate) < 0.0_dp ) then
+    if( z_qp(istate) < 0.0_dp ) then
       ! No graphical solution in the window: fall back to Sigma_c at the starting guess
       write(char6, '(i6)') pstate + ioffset
       call issue_warning('scgw_analytic_continuation: no graphical QP solution for state ' // TRIM(ADJUSTL(char6)) &
                          // ' in the scanned range. Increase nomega_sigma or step_sigma.')
-      e_qp(pstate) = rhs(0)
-      z_qp(pstate) = 1.0_dp
-    else if(  z_qp(pstate) < 0.6_dp ) then
+      e_qp(istate) = rhs(0)
+      z_qp(istate) = 1.0_dp
+    else if(  z_qp(istate) < 0.6_dp ) then
       write(char6, '(i6)') pstate + ioffset
       call issue_warning('scgw_analytic_continuation: low QP weight for state: ' // TRIM(ADJUSTL(char6)))
     end if
   end do
 
-  !
-  ! HOMO: highest QP energy among the calculated occupied states
-  ! LUMO: lowest QP energy among the calculated empty states
-  !
+  deallocate(z_in, f_in, omega, lhs, rhs)
+
+end subroutine scgw_pade_qp
+
+
+!=========================================================================
+! HOMO (LUMO): highest (lowest) QP energy among the calculated occupied
+! (empty) states, for e_qp covering states nsemin to nsemin+SIZE(e_qp)-1;
+! 0 if no such state was calculated.
+!=========================================================================
+subroutine scgw_homo_lumo(e_qp, nsemin, nocc, ihomo, ilumo)
+  real(dp), intent(in) :: e_qp(:)
+  integer, intent(in)  :: nsemin
+  integer, intent(in)  :: nocc
+  integer, intent(out) :: ihomo, ilumo
+  !=====
+  integer :: nsemax
+  !=====
+
+  nsemax = nsemin + SIZE(e_qp) - 1
   ihomo = 0
   ilumo = 0
-  if( nsemin <= nocc ) ihomo = MAXLOC(e_qp(nsemin:MIN(nocc, nsemax)), DIM=1) + nsemin - 1
-  if( nsemax > nocc )  ilumo = MINLOC(e_qp(MAX(nocc+1, nsemin):nsemax), DIM=1) + MAX(nocc+1, nsemin) - 1
+  if( nsemin <= nocc ) &
+    ihomo = MAXLOC(e_qp(1:MIN(nocc, nsemax)-nsemin+1), DIM=1) + nsemin - 1
+  if( nsemax > nocc ) &
+    ilumo = MINLOC(e_qp(MAX(nocc+1, nsemin)-nsemin+1:), DIM=1) + MAX(nocc+1, nsemin) - 1
 
-  write(stdout, '(/,1x,a)') 'state     E_gKS (eV)  Fock[G] (eV)      E_QP (eV)         Z'
-  do pstate=nsemin, nsemax
-    write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4)') pstate + ioffset, &
-      energy(pstate, 1) * Ha_eV, (energy(pstate, 1) + df(pstate, pstate)) * Ha_eV, &
-      e_qp(pstate) * Ha_eV, z_qp(pstate)
-  end do
-  write(stdout, *)
-  if( ihomo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', &
-                                         e_qp(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
-  if( ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', &
-                                         e_qp(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
-  if( ihomo > 0 .AND. ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
-  write(stdout, *)
-
-
-  if( print_yaml_ .AND. is_iomaster ) then
-    write(unit_yaml, '(/,a)') 'scgw ac energies:'
-    write(unit_yaml, '(4x,a)') 'unit: eV'
-    write(unit_yaml, '(4x,a)') 'spin channel 1:'
-    do pstate=nsemin, nsemax
-      write(char6, '(i6)') pstate + ioffset
-      write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp(pstate) * Ha_eV
-    end do
-  end if
-
-  deallocate(used, z_in, f_in, omega, lhs, rhs, e_qp, z_qp)
-
-end subroutine scgw_analytic_continuation
+end subroutine scgw_homo_lumo
 
 
 !=========================================================================
