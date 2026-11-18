@@ -649,17 +649,70 @@ end subroutine echo_basis_summary
 
 
 !=========================================================================
-!Build a system specific auxiliary basis based the 'Auto' recipe in Gaussian
-subroutine init_auxil_basis_set_auto(auxil_basis_name, basis, gaussian_type, auto_auxil_fsam, auto_auxil_lmaxinc, auxil_basis)
-
+! Return 'AUTO' or 'PAUTO' if the auxiliary basis is to be built automatically
+! on all centers, '' if it is read from files.
+! Die when named and automatic auxiliary basis sets are mixed.
+!=========================================================================
+function auxil_basis_auto_method(auxil_basis_name, ecp_auxil_basis_name) RESULT(method)
   character(len=100), intent(in) :: auxil_basis_name(:)
+  character(len=100), intent(in) :: ecp_auxil_basis_name(:)
+  character(len=5)               :: method
+  !=====
+  integer            :: icenter, nauto, npauto, nnamed
+  character(len=100) :: name_center
+  !=====
+
+  nauto  = 0
+  npauto = 0
+  nnamed = 0
+  do icenter=1, ncenter_basis
+    ! ecp_auxil_basis for the ECP elements (if set), auxil_basis otherwise
+    name_center = auxil_basis_name(icenter)
+    if( nelement_ecp > 0 ) then
+      if( ANY( element_ecp(:) == zbasis(icenter) ) .AND. LEN_TRIM(ecp_auxil_basis_name(icenter)) > 0 ) &
+        name_center = ecp_auxil_basis_name(icenter)
+    end if
+    select case(TRIM(capitalize(name_center)))
+    case('AUTO')
+      nauto = nauto + 1
+    case('PAUTO')
+      npauto = npauto + 1
+    case('NONE', '')
+    case default
+      nnamed = nnamed + 1
+    end select
+  end do
+
+  if( nnamed > 0 .AND. nauto + npauto > 0 ) &
+    call die('auxil_basis_auto_method: named and automatic (auto/pauto) auxiliary basis sets cannot be mixed.' &
+             // ' Check auxil_basis and ecp_auxil_basis')
+  if( nauto > 0 .AND. npauto > 0 ) &
+    call die('auxil_basis_auto_method: auto and pauto auxiliary basis sets cannot be mixed.' &
+             // ' Check auxil_basis and ecp_auxil_basis')
+
+  if( npauto > 0 ) then
+    method = 'PAUTO'
+  else if( nauto > 0 ) then
+    method = 'AUTO'
+  else
+    method = ''
+  end if
+
+end function auxil_basis_auto_method
+
+
+!=========================================================================
+!Build a system specific auxiliary basis based the 'Auto' recipe in Gaussian
+subroutine init_auxil_basis_set_auto(pauto, basis, gaussian_type, auto_auxil_fsam, auto_auxil_lmaxinc, auxil_basis)
+
+  logical, intent(in)            :: pauto
   character(len=4), intent(in)   :: gaussian_type
   type(basis_set), intent(in)    :: basis
   real(dp), intent(in)           :: auto_auxil_fsam
   integer, intent(in)            :: auto_auxil_lmaxinc
   type(basis_set), intent(out)   :: auxil_basis
   !=====
-  logical :: new_primitive, pauto
+  logical :: new_primitive
   integer :: lmax_obs, lmax_abs, am, lval
   integer :: jbf, jbf_cart
   integer :: icenter, ncenter
@@ -679,8 +732,6 @@ subroutine init_auxil_basis_set_auto(auxil_basis_name, basis, gaussian_type, aut
   !=====
 
   call timer_auto_auxil%start()
-
-  pauto = TRIM( capitalize(auxil_basis_name(1)) ) == 'PAUTO'
 
   write(stdout, '(/,1x,a)')      'Auxiliary basis is constructed automatically'
   if( pauto ) then
