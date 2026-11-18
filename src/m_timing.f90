@@ -495,7 +495,7 @@ function timer_get(t, stage) RESULT(time)
   if( PRESENT(stage) ) then
     time = t%timing(stage)
   else
-    time = t%timing(TIMING_current_stage)
+    time = SUM(t%timing(:))
   end if
 
 end function timer_get
