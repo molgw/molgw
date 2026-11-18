@@ -4659,8 +4659,11 @@ he_scgw.in:
     -   scGW EKT HOMO energy:
             reference: -24.424389
             tolerance: 1.0e-04
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference: -24.409332
+            tolerance: 1.0e-04
+    -   scGW full AC HOMO energy:
+            reference: -24.412418
             tolerance: 1.0e-04
 he_scgw_lw.in:
     description: scGW helium atom cc-pVTZ with RI from a PBEh(0.50) starting point, 1 cycle, Klein and Luttinger-Ward energies
@@ -4699,8 +4702,11 @@ he_scgf2.in:
     -   scGF2 EKT HOMO energy:
             reference: -24.445060
             tolerance: 1.0e-04
-    -   scGF2 AC HOMO energy:
+    -   scGF2 diag AC HOMO energy:
             reference: -24.435688
+            tolerance: 1.0e-04
+    -   scGF2 full AC HOMO energy:
+            reference: -24.438192
             tolerance: 1.0e-04
 he_scgf2_lw.in:
     description: scGF2 helium atom cc-pVTZ with RI, 1 cycle, Klein energy = MP2 total energy
@@ -4736,7 +4742,7 @@ he_scgw@pbe0.in:
     -   scGW EKT HOMO energy:
             reference: -24.424424
             tolerance: 1.0e-04
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference: -24.402991
             tolerance: 1.0e-04
 he_scgf2@pbe0.in:
@@ -4756,7 +4762,7 @@ he_scgf2@pbe0.in:
     -   scGF2 EKT HOMO energy:
             reference: -24.445189
             tolerance: 1.0e-04
-    -   scGF2 AC HOMO energy:
+    -   scGF2 diag AC HOMO energy:
             reference: -24.429558
             tolerance: 1.0e-04
 lih_scgw.in:
@@ -4776,7 +4782,7 @@ lih_scgw.in:
     -   scGW EKT HOMO energy:
             reference:  -7.777131
             tolerance: 5.0e-04
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference:  -7.748522
             tolerance: 1.0e-04
 co_scgw_frozen.in:
@@ -4805,8 +4811,11 @@ co_scgw_frozen.in:
     -   scGW EKT HOMO energy:
             reference: -13.801355
             tolerance: 1.0e-04
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference: -13.253413
+            tolerance: 1.0e-04
+    -   scGW full AC HOMO energy:
+            reference: -13.271658
             tolerance: 1.0e-04
 co_scgf2_frozen_lw.in:
     description: scGF2 CO molecule cc-pVDZ, frozen core and frozen virtuals, 1 cycle, Klein energy = frozen MP2 total energy
@@ -4857,8 +4866,24 @@ co_scgw.in:
     -   scGW EKT HOMO energy:
             reference: -14.135163
             tolerance: 1.0e-04
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference: -13.543961
+            tolerance: 1.0e-04
+    -   scGW full AC HOMO energy:
+            reference: -13.556171
+            tolerance: 1.0e-04
+    checks_yaml:
+    -   scgw diag ac energies/spin channel 1/7:
+            reference: -13.5439618
+            tolerance: 1.0e-04
+    -   scgw diag ac_altpade energies/spin channel 1/7:
+            reference: -13.5439616
+            tolerance: 1.0e-04
+    -   scgw full ac energies/spin channel 1/7:
+            reference: -13.5561712
+            tolerance: 1.0e-04
+    -   scgw full ac_altpade energies/spin channel 1/7:
+            reference: -13.5561711
             tolerance: 1.0e-04
 h2o_g0w0@hf.in:
     description: G0W0@HF H2O molecule cc-pVDZ with frozen core, reference for scGW with scgw_nscf=1
@@ -4887,7 +4912,7 @@ h2o_g0w0@hf_scgw.in:
     -   GM correlation:
             reference: -0.4077253245
             tolerance: 1.0e-06
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference: -12.153417
             tolerance: 1.0e-04
 h2o_g0w0@pbe0.in:
@@ -4917,7 +4942,10 @@ h2o_g0w0@pbe0_scgw.in:
     -   GM correlation:
             reference: -0.4888134152
             tolerance: 1.0e-06
-    -   scGW AC HOMO energy:
+    -   scGW diag AC HOMO energy:
             reference: -11.521599
+            tolerance: 1.0e-04
+    -   scGW full AC HOMO energy:
+            reference: -11.547299
             tolerance: 1.0e-04
 ...
