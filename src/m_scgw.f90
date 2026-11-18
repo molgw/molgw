@@ -91,7 +91,7 @@ module m_scgw
   use m_inputparam, only: nspin, has_auxil_basis, calc_type, mpi_poorman_, print_density_matrix_, spin_fact, &
                            scgw_beta, scgw_ir_eps, scgw_wmax_fact, scgw_nscf, scgw_mixing, scgw_e_tol, &
                            ieta, nomega_sigma, step_sigma, selfenergy_state_range, scgw_diis_history, print_yaml_, unit_yaml, &
-                           scgw_lw_, scgw_save_memory_
+                           scgw_lw_, scgw_save_memory_, scgw_npade
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
   use m_numerical_tools, only: pade, pade_evaluate, calculate_pade_a
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
@@ -2330,7 +2330,7 @@ end subroutine scgw_ekt
 ! Sigma_c is continued rather than dG because its Matsubara data are smooth
 ! and pole-free near the real axis, whereas dG has its poles precisely at the
 ! QP energies being sought, which makes a Pade fit unstable there. Only the
-! NPADE_MAX lowest-|w_n| sampling points are used: Thiele's recursion is
+! scgw_npade lowest-|w_n| sampling points are used: Thiele's recursion is
 ! ill-conditioned with many points spanning a huge frequency range. The scan
 ! window (+-nomega_sigma*step_sigma) and the ieta broadening reuse the
 ! standard MOLGW input variables of the GW self-energy.
@@ -2351,7 +2351,6 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   integer, intent(in)     :: nocc
   integer, intent(in)     :: ioffset   ! index of the first active state minus 1 (frozen core)
   !=====
-  integer, parameter       :: NPADE_MAX = 16
   integer                  :: nstate, nwf, npade, npade2, pstate
   integer                  :: nsemin, nsemax, ihomo, ilumo
   logical, allocatable     :: used(:), used2(:)
@@ -2369,8 +2368,8 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   if( nsemin > nsemax ) return
 
   allocate(used(nwf), used2(nwf))
-  call scgw_select_pade_points(iwf, NPADE_MAX, 1, used)
-  call scgw_select_pade_points(iwf, NPADE_MAX, 2, used2)
+  call scgw_select_pade_points(iwf, scgw_npade, 1, used)
+  call scgw_select_pade_points(iwf, scgw_npade, 2, used2)
   npade  = COUNT(used(:))
   npade2 = COUNT(used2(:))
 

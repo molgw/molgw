@@ -957,6 +957,7 @@ subroutine read_inputfile_namelist()
   if(nomega_sigma<0)    call die('nomega_sigma < 0')
   if(step_sigma<0.0_dp) call die('step_sigma < 0.0')
   if(auto_auxil_fsam<1.00001_dp) call die('auto_auxil_fsam should be strictly greater to 1. Increase it a bit please')
+  if( scgw_npade < 2 ) call die('scgw_npade should be at least 2')
   if( x2c_ ) then
     ! Check if the correct nspin=2 was provided
     if( nspin/=2 ) then
