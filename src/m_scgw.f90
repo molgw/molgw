@@ -93,7 +93,7 @@ module m_scgw
                            ieta, nomega_sigma, step_sigma, selfenergy_state_range, scgw_diis_history, print_yaml_, unit_yaml, &
                            scgw_lw_, scgw_save_memory_
   use m_linear_algebra, only: invert, diagonalize, diagonalize_wo_vectors
-  use m_numerical_tools, only: pade
+  use m_numerical_tools, only: pade, pade_evaluate, calculate_pade_a
   use m_hamiltonian_tools, only: h_ao_to_mo, p_mo_to_ao
   use m_eri_ao_mo, only: eri_3center_mo_t, calculate_eri_3center_mo_t, destroy_eri_3center_mo_t
   use m_scalapack, only: NUMROC, NDEL, INDXL2G, first_row, first_col
@@ -2338,6 +2338,9 @@ end subroutine scgw_ekt
 ! To gauge the sensitivity to the continuation, a second Pade fit uses every
 ! other |w_n| (same number of points, twice the frequency span); both sets of
 ! QP energies and their difference are reported.
+!
+! The full-matrix QP energies (off-diagonal Sigma_c and df included) are then
+! obtained from the peaks of the spectral function, see scgw_pade_qp_full.
 !=========================================================================
 subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   complex(dp), intent(in) :: sc_iw(:, :, :)   ! nstate x nstate x nwf
@@ -2350,10 +2353,11 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   !=====
   integer, parameter       :: NPADE_MAX = 16
   integer                  :: nstate, nwf, npade, npade2, pstate
-  integer                  :: nsemin, nsemax, ihomo, ilumo, ihomo2, ilumo2
+  integer                  :: nsemin, nsemax, ihomo, ilumo
   logical, allocatable     :: used(:), used2(:)
   real(dp), allocatable    :: e_qp(:), z_qp(:), e_qp2(:), z_qp2(:)
-  character(len=6)         :: char6
+  real(dp), allocatable    :: e_full(:), z_full(:), e_full2(:), z_full2(:)
+  character(len=10)        :: char10
   !=====
 
   nstate = SIZE(energy, DIM=1)
@@ -2392,56 +2396,89 @@ subroutine scgw_analytic_continuation(sc_iw, iwf, df, energy, mu, nocc, ioffset)
   ! LUMO: lowest QP energy among the calculated empty states
   !
   call scgw_homo_lumo(e_qp, nsemin, nocc, ihomo, ilumo)
-  call scgw_homo_lumo(e_qp2, nsemin, nocc, ihomo2, ilumo2)
 
   write(stdout, '(/,1x,a)') 'state     E_gKS (eV)  Fock[G] (eV)      E_QP (eV)         Z' &
-                            // '    E_QP #2 (eV)      Z #2    #2-#1 (eV)'
+                            // '    E_QP Pade fit #2 (eV)    #2-#1 (eV)'
   do pstate=nsemin, nsemax
-    write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4,4x,f12.6,3x,f8.4,3x,f10.6)') pstate + ioffset, &
+    write(stdout, '(1x,i5,3(3x,f12.6),3x,f8.4,4x,f21.6,3x,f10.6)') pstate + ioffset, &
       energy(pstate, 1) * Ha_eV, (energy(pstate, 1) + df(pstate, pstate)) * Ha_eV, &
-      e_qp(pstate) * Ha_eV, z_qp(pstate), e_qp2(pstate) * Ha_eV, z_qp2(pstate), &
+      e_qp(pstate) * Ha_eV, z_qp(pstate), e_qp2(pstate) * Ha_eV, &
       (e_qp2(pstate) - e_qp(pstate)) * Ha_eV
   end do
   write(stdout, *)
   if( ihomo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC HOMO energy   (eV): ', &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' diag AC HOMO energy   (eV): ', &
                                          e_qp(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
   if( ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC LUMO energy   (eV): ', &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' diag AC LUMO energy   (eV): ', &
                                          e_qp(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
   if( ihomo > 0 .AND. ilumo > 0 ) &
-    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
-  if( ihomo2 > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC#2 HOMO energy (eV): ', &
-                                         e_qp2(ihomo2) * Ha_eV, '   (state', ihomo2 + ioffset, ')'
-  if( ilumo2 > 0 ) &
-    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' AC#2 LUMO energy (eV): ', &
-                                         e_qp2(ilumo2) * Ha_eV, '   (state', ilumo2 + ioffset, ')'
-  if( ihomo2 > 0 .AND. ilumo2 > 0 ) &
-    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' AC#2 HOMO-LUMO gap (eV): ', &
-                                    (e_qp2(ilumo2) - e_qp2(ihomo2)) * Ha_eV
-  write(stdout, '(3x,a,f12.6)') TRIM(scgw_label()) // ' AC max |#2-#1| (eV): ', MAXVAL(ABS(e_qp2(:) - e_qp(:))) * Ha_eV
+    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' diag AC HOMO-LUMO gap (eV): ', (e_qp(ilumo) - e_qp(ihomo)) * Ha_eV
+  write(stdout, '(3x,a,f12.6)') TRIM(scgw_label()) // ' diag AC max |#2-#1| (eV): ', MAXVAL(ABS(e_qp2(:) - e_qp(:))) * Ha_eV
+  write(stdout, *)
+
+  !
+  ! Full matrices: peaks of the spectral function A_pp(w)
+  !
+  allocate(e_full(nsemin:nsemax), z_full(nsemin:nsemax))
+  allocate(e_full2(nsemin:nsemax), z_full2(nsemin:nsemax))
+  call scgw_pade_qp_full(sc_iw, iwf, used, df, energy, mu, nsemin, ioffset, e_full, z_full)
+  call scgw_pade_qp_full(sc_iw, iwf, used2, df, energy, mu, nsemin, ioffset, e_full2, z_full2)
+  call scgw_homo_lumo(e_full, nsemin, nocc, ihomo, ilumo)
+
+  write(stdout, '(/,1x,a)') 'Full-matrix quasiparticle energies from the peaks of A_pp(w) = -Im G_pp(w) / pi @ ' &
+                            // TRIM(scgw_label())
+  write(stdout, '(1x,a,es10.2,a)') 'Fine scan with eta = ', ieta%im, ' Ha; Z = pi eta A_pp(E_QP)'
+  write(stdout, '(/,1x,a)') 'state  E_QP diag (eV)  E_QP full (eV)    Z full' &
+                            // '   E_QP full Pade fit #2 (eV)    #2-#1 (eV)'
+  do pstate=nsemin, nsemax
+    write(stdout, '(1x,i5,2(3x,f13.6),3x,f7.4,3x,f26.6,3x,f11.6)') pstate + ioffset, &
+      e_qp(pstate) * Ha_eV, e_full(pstate) * Ha_eV, z_full(pstate), &
+      e_full2(pstate) * Ha_eV, (e_full2(pstate) - e_full(pstate)) * Ha_eV
+  end do
+  write(stdout, *)
+  if( ihomo > 0 ) &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' full AC HOMO energy   (eV): ', &
+                                         e_full(ihomo) * Ha_eV, '   (state', ihomo + ioffset, ')'
+  if( ilumo > 0 ) &
+    write(stdout, '(3x,a,f12.6,a,i5,a)') TRIM(scgw_label()) // ' full AC LUMO energy   (eV): ', &
+                                         e_full(ilumo) * Ha_eV, '   (state', ilumo + ioffset, ')'
+  if( ihomo > 0 .AND. ilumo > 0 ) &
+    write(stdout, '(3x,a,f12.6,a)') TRIM(scgw_label()) // ' full AC HOMO-LUMO gap (eV): ', &
+                                    (e_full(ilumo) - e_full(ihomo)) * Ha_eV
+  write(stdout, '(3x,a,f12.6)') TRIM(scgw_label()) // ' full AC max |#2-#1| (eV): ', &
+                                MAXVAL(ABS(e_full2(:) - e_full(:))) * Ha_eV
   write(stdout, *)
 
 
   if( print_yaml_ .AND. is_iomaster ) then
-    write(unit_yaml, '(/,a)') 'scgw ac energies:'
-    write(unit_yaml, '(4x,a)') 'unit: eV'
-    write(unit_yaml, '(4x,a)') 'spin channel 1:'
-    do pstate=nsemin, nsemax
-      write(char6, '(i6)') pstate + ioffset
-      write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp(pstate) * Ha_eV
-    end do
-    write(unit_yaml, '(/,a)') 'scgw ac2 energies:'
-    write(unit_yaml, '(4x,a)') 'unit: eV'
-    write(unit_yaml, '(4x,a)') 'spin channel 1:'
-    do pstate=nsemin, nsemax
-      write(char6, '(i6)') pstate + ioffset
-      write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char6), ':', e_qp2(pstate) * Ha_eV
-    end do
+    call write_yaml_energies('scgw diag ac energies', e_qp)
+    call write_yaml_energies('scgw diag ac_altpade energies', e_qp2)
+    call write_yaml_energies('scgw full ac energies', e_full)
+    call write_yaml_energies('scgw full ac_altpade energies', e_full2)
   end if
 
   deallocate(used, used2, e_qp, z_qp, e_qp2, z_qp2)
+  deallocate(e_full, z_full, e_full2, z_full2)
+
+contains
+
+subroutine write_yaml_energies(key, e_yaml)
+  character(len=*), intent(in) :: key
+  real(dp), intent(in)         :: e_yaml(nsemin:)
+  !=====
+  integer :: istate
+  !=====
+
+  write(unit_yaml, '(/,a,a)') key, ':'
+  write(unit_yaml, '(4x,a)') 'unit: eV'
+  write(unit_yaml, '(4x,a)') 'spin channel 1:'
+  do istate=nsemin, nsemax
+    write(char10, '(i10)') istate + ioffset
+    write(unit_yaml, '(8x,a6,a,1x,es18.8)') ADJUSTL(char10), ':', e_yaml(istate) * Ha_eV
+  end do
+
+end subroutine write_yaml_energies
 
 end subroutine scgw_analytic_continuation
 
@@ -2582,6 +2619,221 @@ subroutine scgw_homo_lumo(e_qp, nsemin, nocc, ihomo, ilumo)
     ilumo = MINLOC(e_qp(MAX(nocc+1, nsemin)-nsemin+1:), DIM=1) + MAX(nocc+1, nsemin) - 1
 
 end subroutine scgw_homo_lumo
+
+
+!=========================================================================
+! Full-matrix quasiparticle energies: every element Sigma_c,pq (p<=q,
+! Sigma_c being symmetric in the real MO basis) is continued with a Pade fit
+! on the Matsubara points flagged in used(:) and the matrix Dyson equation
+!   G(w) = [ (w + i eta) I - diag(eps) - df - Sigma_c(w - mu + i eta) ]^{-1}
+! is solved on the real axis. E_p is the peak of A_pp(w) = -Im G_pp(w) / pi
+! with the largest weight: a coarse scan (eta = ETA_COARSE) over
+! +-nomega_sigma*step_sigma around eps_p + df_pp locates it, a fine scan
+! (eta = ieta, step eta/5) with a parabola through the maximum refines it.
+! Z_p = pi eta A_pp(E_p), too small if Im Sigma_c is sizable at the peak.
+! The frequencies are distributed over the MPI tasks.
+!=========================================================================
+subroutine scgw_pade_qp_full(sc_iw, iwf, used, df, energy, mu, nsemin, ioffset, e_qp, z_qp)
+  complex(dp), intent(in) :: sc_iw(:, :, :)   ! nstate x nstate x nwf
+  complex(dp), intent(in) :: iwf(:)
+  logical, intent(in)     :: used(:)
+  real(dp), intent(in)    :: df(:, :)
+  real(dp), intent(in)    :: energy(:, :)
+  real(dp), intent(in)    :: mu
+  integer, intent(in)     :: nsemin
+  integer, intent(in)     :: ioffset
+  real(dp), intent(out)   :: e_qp(:), z_qp(:)
+  !=====
+  real(dp), parameter      :: ETA_COARSE = 1.0e-2_dp
+  real(dp), parameter      :: STEP_COARSE = 0.5_dp * ETA_COARSE
+  real(dp), parameter      :: HALF_WINDOW_FINE = 2.0_dp * ETA_COARSE
+  integer                  :: nstate, npade, nrange, npair, ipair, pstate, qstate, istate
+  integer                  :: kk, kmin, kmax, nfreq, ifreq, ipeak, nfine, ifine, itask
+  logical, allocatable     :: nonzero(:), needed(:)
+  integer, allocatable     :: kfreq(:)
+  complex(dp), allocatable :: z_in(:), f_in(:), aa(:, :)
+  real(dp), allocatable    :: fock(:), a_coarse(:, :), a_fine(:, :), a_tmp(:)
+  real(dp)                 :: window, sigma_max, eta_fine, step_fine, omega_peak, a_peak, delta, am, ap
+  character(len=6)         :: char6
+  !=====
+
+  nstate = SIZE(energy, DIM=1)
+  npade  = COUNT(used(:))
+  nrange = SIZE(e_qp)
+  npair  = ( nstate * (nstate + 1) ) / 2
+  window = nomega_sigma * step_sigma
+
+  !
+  ! Pade coefficients of the upper triangle; elements with all samples ~ 0
+  ! (symmetry-forbidden) are skipped, so that they evaluate to exactly 0
+  !
+  allocate(z_in(npade), f_in(npade), aa(npade, npair), nonzero(npair))
+  z_in(:) = PACK(iwf(:), used(:))
+  sigma_max = 0.0_dp
+  do pstate=1, nstate
+    sigma_max = MAX(sigma_max, MAXVAL(ABS(PACK(sc_iw(pstate, pstate, :), used(:)))))
+  end do
+  do qstate=1, nstate
+    do pstate=1, qstate
+      ipair = pair_index(pstate, qstate)
+      f_in(:) = 0.5_dp * PACK(sc_iw(pstate, qstate, :) + sc_iw(qstate, pstate, :), used(:))
+      nonzero(ipair) = MAXVAL(ABS(f_in(:))) > 1.0e-8_dp * sigma_max
+      if( nonzero(ipair) ) then
+        call calculate_pade_a(aa(:, ipair), z_in, f_in)
+      else
+        aa(:, ipair) = (0.0_dp, 0.0_dp)
+      end if
+    end do
+  end do
+
+  allocate(fock(nrange))
+  do istate=1, nrange
+    pstate = nsemin + istate - 1
+    fock(istate) = energy(pstate, 1) + df(pstate, pstate)
+  end do
+
+  !
+  ! Coarse scan on a common lattice k * STEP_COARSE covering all the windows
+  !
+  kmin = FLOOR( (MINVAL(fock(:)) - window) / STEP_COARSE )
+  kmax = CEILING( (MAXVAL(fock(:)) + window) / STEP_COARSE )
+  allocate(needed(kmin:kmax))
+  needed(:) = .FALSE.
+  do istate=1, nrange
+    needed(FLOOR((fock(istate) - window) / STEP_COARSE):CEILING((fock(istate) + window) / STEP_COARSE)) = .TRUE.
+  end do
+  nfreq = COUNT(needed(:))
+  allocate(kfreq(nfreq), a_coarse(nfreq, nrange))
+  ifreq = 0
+  do kk=kmin, kmax
+    if( .NOT. needed(kk) ) cycle
+    ifreq = ifreq + 1
+    kfreq(ifreq) = kk
+  end do
+
+  a_coarse(:, :) = 0.0_dp
+  do ifreq=1, nfreq
+    if( MODULO(ifreq - 1, world%nproc) /= world%rank ) cycle
+    call spectral_diag(kfreq(ifreq) * STEP_COARSE, ETA_COARSE, nsemin, nrange, a_coarse(ifreq, :))
+  end do
+  call world%sum(a_coarse)
+
+  !
+  ! Fine scan around the coarse peak with the largest weight, for each state
+  !
+  eta_fine  = ieta%im
+  step_fine = 0.2_dp * eta_fine
+  nfine     = 2 * NINT(HALF_WINDOW_FINE / step_fine) + 1
+  allocate(a_fine(nfine, nrange), a_tmp(1))
+
+  do istate=1, nrange
+    pstate = nsemin + istate - 1
+    ipeak = 0
+    do ifreq=2, nfreq-1
+      if( ABS(kfreq(ifreq) * STEP_COARSE - fock(istate)) > window ) cycle
+      if( kfreq(ifreq-1) /= kfreq(ifreq) - 1 .OR. kfreq(ifreq+1) /= kfreq(ifreq) + 1 ) cycle
+      if( a_coarse(ifreq, istate) < a_coarse(ifreq-1, istate) ) cycle
+      if( a_coarse(ifreq, istate) <= a_coarse(ifreq+1, istate) ) cycle
+      if( ipeak == 0 ) then
+        ipeak = ifreq
+      else if( a_coarse(ifreq, istate) > a_coarse(ipeak, istate) ) then
+        ipeak = ifreq
+      end if
+    end do
+    if( ipeak == 0 ) then
+      write(char6, '(i6)') pstate + ioffset
+      call issue_warning('scgw_pade_qp_full: no spectral peak found for state ' // TRIM(ADJUSTL(char6)) &
+                         // ' in the scanned range. Increase nomega_sigma or step_sigma.')
+      e_qp(istate) = fock(istate)
+    else
+      e_qp(istate) = kfreq(ipeak) * STEP_COARSE
+    end if
+  end do
+
+  a_fine(:, :) = 0.0_dp
+  itask = 0
+  do istate=1, nrange
+    pstate = nsemin + istate - 1
+    do ifine=1, nfine
+      itask = itask + 1
+      if( MODULO(itask - 1, world%nproc) /= world%rank ) cycle
+      call spectral_diag(e_qp(istate) + (ifine - (nfine + 1) / 2) * step_fine, eta_fine, pstate, 1, a_tmp)
+      a_fine(ifine, istate) = a_tmp(1)
+    end do
+  end do
+  call world%sum(a_fine)
+
+  do istate=1, nrange
+    pstate = nsemin + istate - 1
+    ifine = MAXLOC(a_fine(:, istate), DIM=1)
+    if( ifine == 1 .OR. ifine == nfine ) then
+      write(char6, '(i6)') pstate + ioffset
+      call issue_warning('scgw_pade_qp_full: spectral peak at the edge of the fine window for state ' &
+                         // TRIM(ADJUSTL(char6)))
+      omega_peak = e_qp(istate) + (ifine - (nfine + 1) / 2) * step_fine
+      a_peak     = a_fine(ifine, istate)
+    else
+      ! Parabola through the maximum and its two neighbors
+      am = a_fine(ifine-1, istate)
+      ap = a_fine(ifine+1, istate)
+      delta = 0.5_dp * (am - ap) / (am - 2.0_dp * a_fine(ifine, istate) + ap)
+      omega_peak = e_qp(istate) + (ifine - (nfine + 1) / 2 + delta) * step_fine
+      a_peak     = a_fine(ifine, istate) - 0.25_dp * (am - ap) * delta
+    end if
+
+    e_qp(istate) = omega_peak
+    z_qp(istate) = pi * eta_fine * a_peak
+  end do
+
+  deallocate(z_in, f_in, aa, nonzero, fock, needed, kfreq, a_coarse, a_fine, a_tmp)
+
+contains
+
+pure function pair_index(ip, iq) RESULT(ipq)
+  integer, intent(in) :: ip, iq
+  integer             :: ipq
+  ipq = ( iq * (iq - 1) ) / 2 + ip
+end function pair_index
+
+! A_pp(omega) = -Im G_pp(omega) / pi for the nrhs states p = pfirst, ..., pfirst+nrhs-1
+subroutine spectral_diag(omega, eta, pfirst, nrhs, a_pp)
+  real(dp), intent(in)  :: omega, eta
+  integer, intent(in)   :: pfirst, nrhs
+  real(dp), intent(out) :: a_pp(:)
+  !=====
+  integer                  :: ip, iq, irhs, info
+  integer, allocatable     :: ipiv(:)
+  complex(dp)              :: zz, sigma_pq
+  complex(dp), allocatable :: mmat(:, :), xmat(:, :)
+  !=====
+
+  allocate(ipiv(nstate), mmat(nstate, nstate), xmat(nstate, nrhs))
+  zz = CMPLX(omega - mu, eta, dp)
+  mmat(:, :) = -df(:, :)
+  do iq=1, nstate
+    do ip=1, iq
+      if( .NOT. nonzero(pair_index(ip, iq)) ) cycle
+      sigma_pq = pade_evaluate(z_in, aa(:, pair_index(ip, iq)), zz)
+      mmat(ip, iq) = mmat(ip, iq) - sigma_pq
+      if( ip /= iq ) mmat(iq, ip) = mmat(iq, ip) - sigma_pq
+    end do
+    mmat(iq, iq) = mmat(iq, iq) + CMPLX(omega, eta, dp) - energy(iq, 1)
+  end do
+
+  xmat(:, :) = (0.0_dp, 0.0_dp)
+  do irhs=1, nrhs
+    xmat(pfirst + irhs - 1, irhs) = (1.0_dp, 0.0_dp)
+  end do
+  call ZGESV(nstate, nrhs, mmat, nstate, ipiv, xmat, nstate, info)
+  if( info /= 0 ) call die('scgw_pade_qp_full: ZGESV failed')
+  do irhs=1, nrhs
+    a_pp(irhs) = -AIMAG(xmat(pfirst + irhs - 1, irhs)) / pi
+  end do
+  deallocate(ipiv, mmat, xmat)
+
+end subroutine spectral_diag
+
+end subroutine scgw_pade_qp_full
 
 
 !=========================================================================
