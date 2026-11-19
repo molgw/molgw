@@ -158,6 +158,7 @@
 [scgw_diis_history](#scgw_diis_history)
 [scgw_lw](#scgw_lw)
 [scgw_mixing](#scgw_mixing)
+[scgw_npade](#scgw_npade)
 [scgw_nscf](#scgw_nscf)
 [scgw_save_memory](#scgw_save_memory)
 [scgw_wmax_fact](#scgw_wmax_fact)
@@ -3831,6 +3832,24 @@ Evaluates the Klein and the Luttinger-Ward functionals (Omega + mu N) at each it
 **Description:**
 
 Sets the linear mixing parameter used to update the correlation self-energy Sigma_c and the static potential dF at each iteration of the self-consistent GW (scGW) calculation.
+
+
+---
+### scgw_npade
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** integer
+
+**Default:** 16
+
+**Description:**
+
+Sets the number of Matsubara frequencies used in the Pade analytic continuation of Sigma_c that gives the quasiparticle energies at the end of the self-consistent GW (scGW) calculation. The frequencies with the lowest |omega_n| are used, together with their opposite. A second Pade fit with the same number of points on every other frequency estimates the sensitivity to the continuation.
 
 
 ---

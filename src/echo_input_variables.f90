@@ -224,6 +224,7 @@
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_ir_eps', scgw_ir_eps 
   write(stdout, '(1x,a32,6x,a)') 'scgw_lw', scgw_lw 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_mixing', scgw_mixing 
+  write(stdout, '(1x,a32,2x,i8)') 'scgw_npade', scgw_npade 
   write(stdout, '(1x,a32,2x,i8)') 'scgw_nscf', scgw_nscf 
   write(stdout, '(1x,a32,6x,a)') 'scgw_save_memory', scgw_save_memory 
   write(stdout, '(1x,a32,2x,es16.8)') 'scgw_wmax_fact', scgw_wmax_fact 

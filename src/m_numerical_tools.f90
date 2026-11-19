@@ -89,31 +89,52 @@ function pade(z_in, f_in, z_out) RESULT(f_out)
   complex(dp), intent(in) :: z_out
   complex(dp) :: f_out
   !=====
-  integer     :: ip, np
+  integer     :: np
   complex(dp), allocatable :: aa(:)
-  complex(dp), allocatable :: Az(:), Bz(:)
   !=====
 
   np = SIZE(z_in)
-  allocate(aa(np), Az(0:np), Bz(0:np))
+  allocate(aa(np))
 
   call calculate_pade_a(aa, z_in, f_in)
+  f_out = pade_evaluate(z_in, aa, z_out)
 
-  Az(0) = (0.0_dp, 0.0_dp)
-  Az(1) = aa(1)
-  Bz(0) = (1.0_dp, 0.0_dp)
-  Bz(1) = (1.0_dp, 0.0_dp)
-
-  do ip=1, np-1
-    Az(ip+1) = Az(ip) + ( z_out - z_in(ip) ) * aa(ip+1) * Az(ip-1)
-    Bz(ip+1) = Bz(ip) + ( z_out - z_in(ip) ) * aa(ip+1) * Bz(ip-1)
-  end do
-
-  f_out = Az(np) / Bz(np)
-
-  deallocate(aa, Az, Bz)
+  deallocate(aa)
 
 end function pade
+
+
+!=========================================================================
+! Evaluate the Thiele continued fraction with coefficients aa (from calculate_pade_a)
+pure function pade_evaluate(z_in, aa, z_out) RESULT(f_out)
+
+  complex(dp), intent(in) :: z_in(:), aa(:)
+  complex(dp), intent(in) :: z_out
+  complex(dp) :: f_out
+  !=====
+  integer     :: ip, np
+  complex(dp) :: az0, az1, az2, bz0, bz1, bz2
+  !=====
+
+  np = SIZE(z_in)
+
+  az0 = (0.0_dp, 0.0_dp)
+  az1 = aa(1)
+  bz0 = (1.0_dp, 0.0_dp)
+  bz1 = (1.0_dp, 0.0_dp)
+
+  do ip=1, np-1
+    az2 = az1 + ( z_out - z_in(ip) ) * aa(ip+1) * az0
+    bz2 = bz1 + ( z_out - z_in(ip) ) * aa(ip+1) * bz0
+    az0 = az1
+    az1 = az2
+    bz0 = bz1
+    bz1 = bz2
+  end do
+
+  f_out = az1 / bz1
+
+end function pade_evaluate
 
 
 !=========================================================================

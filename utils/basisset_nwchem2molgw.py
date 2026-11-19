@@ -157,10 +157,13 @@ for index_basis in range(len(angmom)):
 # Third write MOLGW basis files
 #
 
-newfiles = 0 
+basis_dir  = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'basis'))
+basis_name = os.path.splitext(os.path.basename(filename))[0]
+
+newfiles = 0
 for index_basis,basis in enumerate(basis_set):
 
-  outfilename = '../basis/' + basis + '_' + filename.split('.')[0]
+  outfilename = os.path.join(basis_dir, basis + '_' + basis_name)
   # If file already exists, then skip writing
   if os.path.exists(outfilename):
     print("{:36s}".format(outfilename) + ' skipped since it already exits')

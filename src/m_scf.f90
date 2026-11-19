@@ -46,7 +46,7 @@ module m_scf
   logical, private              :: adiis_regime
 
   integer, private              :: iscf
-  real(dp), protected           :: scf_last_rms = 1.0e10_dp
+  real(dp), protected           :: scf_rms = -1.0_dp   ! last density-matrix change measured by check_converged
 
   type energy_contributions
     real(dp) :: nuc_nuc    = 0.0_dp
@@ -885,8 +885,8 @@ function check_converged(p_matrix_new)
   rms = NORM2( p_matrix_new(:, :, :) - p_matrix_hist(:, :, :, 1) ) * SQRT( REAL(nspin, dp) )
 #endif
 
-  scf_last_rms = rms
   write(stdout, '(1x,a,es12.5)') 'Convergence criterium on the density matrix: ', rms
+  scf_rms = rms
 
   if( ( mixing_scheme == 'ADIIS' .OR. mixing_scheme == 'EDIIS' ) .AND. adiis_regime ) then
     if( rms < diis_switch ) then

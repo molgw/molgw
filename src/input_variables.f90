@@ -165,6 +165,7 @@
     scgw_diis_history,       &
     scgw_lw,       &
     scgw_mixing,       &
+    scgw_npade,       &
     scgw_nscf,       &
     scgw_save_memory,       &
     scgw_wmax_fact,       &
@@ -443,6 +444,7 @@
  scgw_diis_history = 3
  scgw_lw = 'no'
  scgw_mixing = 0.7_dp 
+ scgw_npade = 16
  scgw_nscf = 60
  scgw_save_memory = 'yes'
  scgw_wmax_fact = 3.0_dp 

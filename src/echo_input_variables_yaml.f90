@@ -224,6 +224,7 @@
  write(unit_yaml, '(4x,a,19x,es16.8)') 'scgw_ir_eps:', scgw_ir_eps 
  write(unit_yaml, '(4x,a,23x,a)') 'scgw_lw:', yesno_to_TrueFalse(scgw_lw) 
  write(unit_yaml, '(4x,a,19x,es16.8)') 'scgw_mixing:', scgw_mixing 
+ write(unit_yaml, '(4x,a,20x,i8)') 'scgw_npade:', scgw_npade 
  write(unit_yaml, '(4x,a,21x,i8)') 'scgw_nscf:', scgw_nscf 
  write(unit_yaml, '(4x,a,14x,a)') 'scgw_save_memory:', yesno_to_TrueFalse(scgw_save_memory) 
  write(unit_yaml, '(4x,a,16x,es16.8)') 'scgw_wmax_fact:', scgw_wmax_fact 
