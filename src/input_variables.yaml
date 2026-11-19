@@ -1194,6 +1194,7 @@ srg_method:
   comment: EXPERIMENTAL. Selects the evaluation of the SRG self-energy of SRG_QSGW. POLES uses the RPA excitation energies and residues (Casida).
     CONTOUR uses W at imaginary and complex frequencies only, with no diagonalization of the RPA problem.
     With several MPI tasks, CONTOUR requires mpi_poorman='yes' (the 3-center integrals are replicated; the work is distributed over the reference frequencies and the intermediate states).
+    Set the number of OpenMP and BLAS threads to at most the number of physical cores, since more threads than cores slow the contour integral down.
 
 srg_grid_file:
   family: post
@@ -1223,7 +1224,7 @@ srg_fit:
   default: no
   comment: EXPERIMENTAL. With srg_method=CONTOUR, no (default) integrates directly in the variable a = x + i delta with one W solve per Gauss node, shared by all pairs and all intermediate states,
     without fits and without storing W (small memory, the nodes are distributed over MPI tasks, the number of nodes is set by srg_nodes_per_delta).
-    yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits (srg_dfac, srg_dmax and srg_nblock_max are only used in this case); it needs much more memory and is slower for large systems.
+    yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits (srg_dfac, srg_dmax and srg_nblock_max are only used in this case); it needs much more memory and is slower for large systems; the row points are pruned to those within 0.1 Ha of a frequency needed by the residue terms.
 
 srg_single_precision:
   family: post
@@ -1268,7 +1269,7 @@ srg_nomega:
   experimental: 'yes'
   default: 8
   comment: EXPERIMENTAL. Sets the number of imaginary frequencies used by srg_method=CONTOUR.
-    8 is sufficient for srg_s of 100 or more; 16 or more is recommended for srg_s below 50.
+    8 is sufficient for srg_s of 50 or more (the HOMO and LUMO then coincide with the Casida route in the tests); use 16 for srg_s below 50 (with 8, the HOMO of C4H10 differs by 0.03 meV at srg_s=20 and by 0.14 meV at srg_s=10, with 16 not at all).
 
 srg_dfac:
   family: post

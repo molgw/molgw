@@ -4965,4 +4965,37 @@ be_srg_qsgw_contour_nofit.in:
     -   gKS LUMO energy:
             reference: 1.278325
             tolerance: 0.0001
+be_srg_qsgw_contour_nofit_partial.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI, contour integral without fits, stopped after 7 cycles (writes the unconverged-SCF RESTART)
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6151031990
+            tolerance: 1.0e-05
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6491495847
+            tolerance: 1.0e-05
+    -   gKS HOMO energy:
+            reference: -8.996910
+            tolerance: 0.001
+    -   gKS LUMO energy:
+            reference: 1.210370
+            tolerance: 0.001
+be_srg_qsgw_contour_nofit_restart.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI, contour integral without fits, restarted from the unconverged-SCF RESTART and converged
+    keywords: [GW]
+    dependence: [be_srg_qsgw_contour_nofit_partial.in]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6145891990
+            tolerance: 1.0e-06
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6485794974
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -8.946599
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 1.278325
+            tolerance: 0.0001
 ...
