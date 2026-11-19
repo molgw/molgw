@@ -171,7 +171,7 @@ subroutine calculate_scgw(basis, occupation_full, energy_full, c_matrix_full, &
   real(dp), allocatable :: df(:, :), veff_dgamma(:, :), conv(:, :)
   real(dp), allocatable :: sx_m_vxc(:, :), dstat(:, :)
   real(dp), allocatable :: natural_occupation(:, :), c_matrix_natorb(:, :, :)
-  real(dp)              :: nelec, e_hf, e_tot, e_old, ec, ds, decay
+  real(dp)              :: nelec, e_hf, e_tot, e_old, de_tot, ec, ds, decay
   integer               :: pstate, istate, iscf, ibisect, iw
   logical               :: converged
   !
@@ -512,6 +512,7 @@ subroutine calculate_scgw(basis, occupation_full, energy_full, c_matrix_full, &
   ! 5. self-consistency loop
   !
   converged = .FALSE.
+  de_tot = -1.0_dp
   do iscf=1, scgw_nscf
 
     call timer_scgw_dyson%start()
@@ -644,7 +645,8 @@ subroutine calculate_scgw(basis, occupation_full, energy_full, c_matrix_full, &
         'scGW it=', iscf, 'E LW   (Ha):', e_lw, '', 'E GM - E LW (Ha):', e_tot - e_lw
     end if
 
-    if( ABS(e_tot - e_old) < scgw_e_tol ) then
+    de_tot = ABS(e_tot - e_old)
+    if( de_tot < scgw_e_tol ) then
       converged = .TRUE.
       write(stdout, '(1x,a,/)') 'scGW cycle converged.'
       exit
@@ -708,11 +710,15 @@ subroutine calculate_scgw(basis, occupation_full, energy_full, c_matrix_full, &
 
   if( print_yaml_ .AND. is_iomaster ) then
 
+    write(unit_yaml, '(/,a)') 'scgw loop:'
     if( converged ) then
-      write(unit_yaml, '(/,a)') 'scgw is converged: True'
+      write(unit_yaml, '(4x,a)') 'converged:          True'
     else
-      write(unit_yaml, '(/,a)') 'scgw is converged: False'
+      write(unit_yaml, '(4x,a)') 'converged:          False'
     end if
+    write(unit_yaml, '(4x,a,1x,i8)')     'number of cycles: ', MIN(iscf, scgw_nscf)
+    write(unit_yaml, '(4x,a,1x,es18.8)') 'tolerance target: ', scgw_e_tol
+    write(unit_yaml, '(4x,a,1x,es18.8)') 'tolerance reached:', de_tot
     write(unit_yaml, '(/,a)') 'scgw energy:'
     write(unit_yaml, '(4x,a)')            'unit: Ha'
     write(unit_yaml, '(4x,a,1x,es18.10)') 'total:               ', en_mbpt%total

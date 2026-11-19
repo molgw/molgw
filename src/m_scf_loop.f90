@@ -460,11 +460,7 @@ subroutine scf_loop(is_restart, &
   end if
 
   if( print_yaml_ .AND. is_iomaster ) then
-    if( scf_has_converged ) then
-      write(unit_yaml, '(/,a)') 'scf is converged: True'
-    else
-      write(unit_yaml, '(/,a)') 'scf is converged: False'
-    end if
+    call print_scf_loop_yaml(scf_has_converged, iscf, scf_rms)
     call print_energy_yaml('scf energy', en_gks)
     call dump_out_energy_yaml('gks energies', energy)
   end if
@@ -742,11 +738,7 @@ subroutine scf_loop_cmplx(is_restart, &
   write(stdout, '(/,/,a25,1x,f19.10,/)') 'SCF Total Energy (Ha):', en_gks%total
 
   if( print_yaml_ .AND. is_iomaster ) then
-    if( scf_has_converged ) then
-      write(unit_yaml, '(/,a)') 'scf is converged: True'
-    else
-      write(unit_yaml, '(/,a)') 'scf is converged: False'
-    end if
+    call print_scf_loop_yaml(scf_has_converged, iscf, rms)
     call print_energy_yaml('scf energy', en_gks)
     call dump_out_energy_yaml('gks energies', energy)
   end if
@@ -1117,11 +1109,7 @@ subroutine scf_loop_x2c(basis, &
   write(stdout, '(/,/,a25,1x,f19.10,/)') 'SCF Total Energy (Ha):', en_gks%total
 
   if( print_yaml_ .AND. is_iomaster ) then
-    if( scf_has_converged ) then
-      write(unit_yaml, '(/,a)') 'scf is converged: True'
-    else
-      write(unit_yaml, '(/,a)') 'scf is converged: False'
-    end if
+    call print_scf_loop_yaml(scf_has_converged, iscf, rms)
     call print_energy_yaml('scf energy', en_gks)
     call dump_out_energy_yaml('gks energies', energy)
   end if
@@ -1587,11 +1575,7 @@ subroutine scf_loop_bogoliubov(is_restart, &
   write(stdout, '(/,/,a25,1x,f19.10,/)') 'SCF Total Energy (Ha):', en_gks%total
 
   if( print_yaml_ .AND. is_iomaster ) then
-    if( scf_has_converged ) then
-      write(unit_yaml, '(/,a)') 'scf is converged: True'
-    else
-      write(unit_yaml, '(/,a)') 'scf is converged: False'
-    end if
+    call print_scf_loop_yaml(scf_has_converged, iscf, rms)
     call print_energy_yaml('scf energy', en_gks)
     call dump_out_energy_yaml('gks energies', energy)
   end if
@@ -1755,6 +1739,27 @@ subroutine print_expectations(basis, c_matrix, hkin)
 
 
 end subroutine print_expectations
+
+
+!=========================================================================
+subroutine print_scf_loop_yaml(converged, iscf, rms)
+  logical, intent(in)  :: converged
+  integer, intent(in)  :: iscf   ! loop index on exit (nscf+1 when the loop ran to the end)
+  real(dp), intent(in) :: rms
+  !=====
+  !=====
+
+  write(unit_yaml, '(/,a)') 'scf loop:'
+  if( converged ) then
+    write(unit_yaml, '(4x,a)') 'converged:          True'
+  else
+    write(unit_yaml, '(4x,a)') 'converged:          False'
+  end if
+  write(unit_yaml, '(4x,a,1x,i8)')     'number of cycles: ', MIN(iscf, nscf)
+  write(unit_yaml, '(4x,a,1x,es18.8)') 'tolerance target: ', tolscf
+  write(unit_yaml, '(4x,a,1x,es18.8)') 'tolerance reached:', rms
+
+end subroutine print_scf_loop_yaml
 
 
 !=========================================================================

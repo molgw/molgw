@@ -193,10 +193,13 @@ class Molgw_output:
 
     def check(self):
         """check if a calculation dictionary is valid
-        - "scf is converged" exists
-        - "scf is converged" is True
+        - "scf loop/converged" (or the older "scf is converged") is True
         - "run" exists ("run" key is written in YAML file at the very end of a MOLGW calculation)"""
-        return "run" in self.d and bool(self.d.get("scf is converged", False))
+        if "scf loop" in self.d:
+            converged = self.d["scf loop"].get("converged", False)
+        else:
+            converged = self.d.get("scf is converged", False)
+        return "run" in self.d and bool(converged)
 
 
 ########################################################################
