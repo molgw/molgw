@@ -16,7 +16,7 @@ module m_eri_calculate
   use m_basis_set
   use m_timing
   use m_cart_to_pure
-  use m_inputparam, only: scalapack_block_min, incore_, eri3_nbatch, eri3_genuine_, eri3_filter_tolerance
+  use m_inputparam, only: scalapack_block_min, incore_, eri3_nbatch, eri3_genuine_, eri3_filter_tolerance, kerker_k0
   use m_eri
   use m_libint_tools
 
@@ -40,6 +40,22 @@ module m_eri_calculate
 
 
 contains
+
+
+!=========================================================================
+! Release the 2-center Coulomb integrals and their inverse square-root
+!=========================================================================
+subroutine destroy_eri_2center()
+  !=====
+
+  if(ALLOCATED(eri_2center)) then
+    call clean_deallocate('2-center integrals', eri_2center)
+  end if
+  if(ALLOCATED(eri_2center_sqrtinv)) then
+    call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+  end if
+
+end subroutine destroy_eri_2center
 
 
 !=========================================================================
@@ -1249,6 +1265,7 @@ subroutine calculate_inverse_sqrt_eri_2center_scalapack(auxil_basis, rcut)
 
   if( .NOT. is_longrange ) then
 
+    if( ALLOCATED(eri_2center_sqrtinv) ) call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
     call clean_allocate('2-center integrals inverse square-root', eri_2center_sqrtinv, mlocal, nlocal)
 
     ! First copy a block of eri_2center_eigvec(:,nauxil_neglect+1:) in eri_2center_sqrtinv(:,:)
@@ -1281,6 +1298,7 @@ subroutine calculate_inverse_sqrt_eri_2center_scalapack(auxil_basis, rcut)
 #else
 
   if( .NOT. is_longrange ) then
+    if( ALLOCATED(eri_2center_sqrtinv) ) call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
     call clean_allocate('2-center integrals inverse square-root', eri_2center_sqrtinv, mlocal, nlocal)
     do jglobal=1, nauxil_global
       invsqrt_j = 1.0_dp / SQRT( eigval(jglobal+nauxil_neglect) )
@@ -2004,7 +2022,8 @@ subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
 
   if( .NOT. is_longrange ) then
     call clean_deallocate('2-center integrals', eri_2center)
-    call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    ! Kerker preconditioning needs (P|1/r12|Q)^{-1/2}: it is released later by destroy_eri_2center
+    if( kerker_k0 < 1.0e-6_dp ) call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
     if( cntxt_3center < 0 ) then
       eri_3center(:, :) = 0.0_dp
     end if

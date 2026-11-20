@@ -368,6 +368,16 @@ na08_damping.in:
     -   Convergence criterium:
             reference: 645.101
             tolerance: 0.1
+na10_chain_kerker.in:
+    description: LDA Na10 chain with Kerker preconditioning converged to the same energy as without
+    keywords: [DFT]
+    checks:
+    -   SCF Total Energy:
+            reference: -1614.3884150636
+            tolerance: 1.0e-06
+    -   Kerker filter eigenvalues range:
+            reference: 8.7742E-02
+            tolerance: 1.0e-04
 na08_damping_spin.in:
     description: LDA Na8 cluster with density damping in nspin=2 stopped after 2 SCF cycles (same energy as nspin=1)
     keywords: [DFT, spin-unrestricted]

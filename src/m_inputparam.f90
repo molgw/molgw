@@ -1034,6 +1034,15 @@ subroutine read_inputfile_namelist()
   has_auxil_basis = TRIM(auxil_basis_name(1)) /= '' .OR. TRIM(ecp_auxil_basis_name(1)) /= ''
   has_small_basis = TRIM(small_basis_name(1)) /= '' .OR. TRIM(ecp_small_basis_name(1)) /= ''
 
+  if( kerker_k0 < 0.0_dp ) call die('kerker_k0 should be positive')
+  if( kerker_k0 > 1.0e-6_dp ) then
+    if( .NOT. has_auxil_basis ) call die('kerker_k0: Kerker preconditioning requires an auxiliary basis')
+    if( pbc_ )                  call die('kerker_k0: Kerker preconditioning not implemented with periodic boundary conditions')
+    if( eri3_genuine_ )         call die('kerker_k0: Kerker preconditioning not implemented with eri3_genuine')
+    if( complex_scf_ .OR. bogoliubov_scf_ .OR. x2c_ ) &
+      call die('kerker_k0: Kerker preconditioning only implemented for the real SCF loop')
+  end if
+
   ! To avoid SCREENED_COULOMB bug:
   ! SCREENED_COULOMB file unfortunately depends on the diagonalization of the 2-center Coulomb repulsion of the the auxiliary basis.
   ! It is therefore runtime-dependent and should not be used!

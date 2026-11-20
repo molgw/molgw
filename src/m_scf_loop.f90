@@ -31,6 +31,7 @@ module m_scf_loop
   use m_restart
   use m_gw_selfenergy_analytic
   use m_pt_selfenergy
+  use m_kerker
 
 
 
@@ -80,6 +81,7 @@ subroutine scf_loop(is_restart, &
   real(dp), allocatable   :: hamiltonian_pbealpha(:, :)
   real(dp), allocatable   :: selfenergy_ao(:, :, :)
   real(dp), allocatable   :: diag_tmp(:, :)
+  real(dp), allocatable   :: x_kerker(:)
   !=====
 
 
@@ -175,6 +177,11 @@ subroutine scf_loop(is_restart, &
     do ispin=1, nspin
       hamiltonian(:, :, ispin) = hamiltonian(:, :, ispin) + hamiltonian_hartree(:, :)
     end do
+
+    ! Kerker preconditioning of the Hartree response to the density residual
+    if( kerker_k0 > 1.0e-6_dp .AND. .NOT. calc_type%is_core ) then
+      call kerker_precondition_hartree(p_matrix, x_kerker, hamiltonian)
+    end if
 
 
     !
@@ -316,7 +323,11 @@ subroutine scf_loop(is_restart, &
     end if
 
     ! DIIS or simple mixing on the hamiltonian
-    call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total)
+    if( ALLOCATED(x_kerker) ) then
+      call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total, x_aux=x_kerker)
+    else
+      call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total)
+    end if
 
 
     !
@@ -373,8 +384,7 @@ subroutine scf_loop(is_restart, &
     !
     ! p_matrix preconditioning to damp out charge oscillations
     !
-    if( kerker_k0 > 1.0e-6_dp .OR. density_matrix_damping > 1.0e-6_dp ) &
-      call density_matrix_preconditioning(hamiltonian_kinetic, s_matrix, p_matrix)
+    if( density_matrix_damping > 1.0e-6_dp ) call density_matrix_preconditioning(p_matrix)
 
 
     scf_has_converged = check_converged(p_matrix)
