@@ -42,6 +42,8 @@ module m_scf
   real(dp), allocatable, private :: p_dot_h_hist(:, :)
   real(dp), allocatable, private :: en_hist(:)
   real(dp), allocatable, private :: alpha_diis(:)
+  real(dp), allocatable, private :: x_hist(:, :)       ! auxiliary density history (Kerker preconditioning)
+  real(dp), allocatable, private :: hk_hist(:, :, :)   ! Kerker correction history (does not enter the residuals)
 
   logical, private              :: adiis_regime
 
@@ -142,6 +144,8 @@ subroutine init_scf(nbf_in, nstate_in)
   end if
 
   allocate(en_hist(nhistmax))
+  if(ALLOCATED(x_hist)) deallocate(x_hist)
+  if(ALLOCATED(hk_hist)) call clean_deallocate('Kerker correction history', hk_hist)
 
   write(stdout, *)
 
@@ -160,6 +164,8 @@ subroutine destroy_scf()
   if(ALLOCATED(p_matrix_hist))    call clean_deallocate('Density matrix history', p_matrix_hist)
   if(ALLOCATED(a_matrix_hist))    deallocate(a_matrix_hist)
   if(ALLOCATED(p_dot_h_hist))     deallocate(p_dot_h_hist)
+  if(ALLOCATED(x_hist))           deallocate(x_hist)
+  if(ALLOCATED(hk_hist))          call clean_deallocate('Kerker correction history', hk_hist)
 
 end subroutine destroy_scf
 
@@ -176,13 +182,19 @@ end subroutine reset_scf_history
 
 
 !=========================================================================
-subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot)
+subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux, ham_kerker)
   real(dp), intent(in)    :: s_matrix(:, :)
   real(dp), intent(in)    :: x_matrix(:, :)
   real(dp), intent(inout) :: p_matrix(:, :, :)
   real(dp), intent(inout) :: ham(:, :, :)
   real(dp), intent(in)    :: etot
+  ! Kerker preconditioning (Pulay-Kerker): x_aux is the auxiliary density of ham + ham_kerker on entry,
+  ! of the predicted hamiltonian on exit. ham_kerker only enters the extrapolation, not the residuals.
+  real(dp), intent(inout), optional :: x_aux(:)
+  real(dp), intent(in), optional    :: ham_kerker(:, :)
   !=====
+  integer               :: ispin, ihist
+  real(dp), allocatable :: hk_mix(:, :), hk_global(:, :)
   !=====
 
   iscf = iscf + 1
@@ -200,6 +212,22 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot)
   p_matrix_hist(:, :, :, 2:) = p_matrix_hist(:, :, :, 1:nhistmax-1)
   if( ALLOCATED(res_hist) ) then
     res_hist(:, :, :, 2:)   = res_hist(:, :, :, 1:nhistmax-1)
+  end if
+  if( PRESENT(x_aux) ) then
+    if( .NOT. ALLOCATED(x_hist) ) then
+      allocate(x_hist(SIZE(x_aux), nhistmax))
+      x_hist(:, :) = 0.0_dp
+    end if
+    x_hist(:, 2:) = x_hist(:, 1:nhistmax-1)
+    x_hist(:, 1)  = x_aux(:)
+  end if
+  if( PRESENT(ham_kerker) ) then
+    if( .NOT. ALLOCATED(hk_hist) ) then
+      call clean_allocate('Kerker correction history', hk_hist, mh, nh, nhistmax)
+      hk_hist(:, :, :) = 0.0_dp
+    end if
+    hk_hist(:, :, 2:) = hk_hist(:, :, 1:nhistmax-1)
+    call create_distributed_copy(ham_kerker, desch, hk_hist(:, :, 1))
   end if
   if( ALLOCATED(a_matrix_hist) ) then
     a_matrix_hist(2:, 2:) = a_matrix_hist(1:nhistmax-1, 1:nhistmax-1)
@@ -236,6 +264,34 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot)
   ! If ADIIS or EDIIS prediction, overwrite the hamiltonian with a new one
   if( ( mixing_scheme == 'ADIIS' .OR. mixing_scheme == 'EDIIS' ) .AND. adiis_regime ) then
     call xdiis_prediction(p_matrix, ham)
+  end if
+
+  ! The auxiliary density and the Kerker correction follow the hamiltonian with the same mixing coefficients
+  if( PRESENT(x_aux) ) then
+    if( mixing_scheme == 'SIMPLE' ) then
+      if( nhist_current >= 2 ) x_hist(:, 1) = alpha_mixing * x_hist(:, 1) + (1.0_dp - alpha_mixing) * x_hist(:, 2)
+      x_aux(:) = x_hist(:, 1)
+    else
+      x_aux(:) = MATMUL( x_hist(:, 1:nhist_current), alpha_diis(1:nhist_current) )
+    end if
+  end if
+  if( PRESENT(ham_kerker) ) then
+    allocate(hk_mix(mh, nh))
+    if( mixing_scheme == 'SIMPLE' ) then
+      if( nhist_current >= 2 ) hk_hist(:, :, 1) = alpha_mixing * hk_hist(:, :, 1) + (1.0_dp - alpha_mixing) * hk_hist(:, :, 2)
+      hk_mix(:, :) = hk_hist(:, :, 1)
+    else
+      hk_mix(:, :) = 0.0_dp
+      do ihist=1, nhist_current
+        hk_mix(:, :) = hk_mix(:, :) + alpha_diis(ihist) * hk_hist(:, :, ihist)
+      end do
+    end if
+    allocate(hk_global(nbf_scf, nbf_scf))
+    call gather_distributed_copy(desch, hk_mix, hk_global)
+    do ispin=1, nspin
+      ham(:, :, ispin) = ham(:, :, ispin) + hk_global(:, :)
+    end do
+    deallocate(hk_mix, hk_global)
   end if
 
   ! p_matrix_in(:,:,:) = p_matrix(:,:,:)
@@ -747,98 +803,14 @@ end subroutine xdiis_prediction
 
 
 !=========================================================================
-subroutine density_matrix_preconditioning(hkin, s_matrix, p_matrix_new)
+! Linear damping of the output density matrix to damp out charge oscillations
+!=========================================================================
+subroutine density_matrix_preconditioning(p_matrix_new)
 
-  real(dp), intent(in)      :: hkin(:, :)
-  real(dp), intent(in)      :: s_matrix(:, :)
   real(dp), intent(inout)   :: p_matrix_new(:, :, :)
   !=====
-  real(dp), allocatable     :: hkin_tmp(:, :)
-  real(dp), allocatable     :: hkin_inv(:, :)
-  real(dp), allocatable     :: delta_p_matrix(:, :)
   real(dp), allocatable     :: p_matrix_new_distrib(:, :, :)
-  integer :: iglobal
-  integer :: nbf, ispin
-  real(dp), allocatable :: matrix(:, :)
-  real(dp) :: trace_ref, trace_current
   !=====
-
-
-  if( kerker_k0 > 1.0e-6_dp ) then
-
-    !
-    ! EXPERIMENTAL CODING which is not functional as of today
-    call assert_experimental()
-
-    nbf = SIZE(hkin, DIM=1)
-
-    write(stdout, '(1x,a,f8.3)') 'Preconditioning a la Kerker for the density matrix with k0: ', kerker_k0
-
-    allocate(hkin_tmp, SOURCE=hkin)
-    allocate(hkin_inv, MOLD=hkin)
-    allocate(delta_p_matrix, MOLD=hkin)
-
-    do iglobal=1, nbf
-      hkin_tmp(iglobal, iglobal) = hkin_tmp(iglobal, iglobal) + 0.5_dp * kerker_k0**2
-    end do
-    hkin_inv(:, :) = hkin_tmp(:, :)
-    call invert(hkin_inv)
-    hkin_inv(:, :) = -hkin_inv(:, :) * 0.5_dp * kerker_k0**2
-    do iglobal=1, nbf
-      hkin_inv(iglobal, iglobal) = hkin_inv(iglobal, iglobal) + 1.0_dp
-    end do
-
-    write(stdout, *) '================================'
-    do iglobal=1, 20
-      write(stdout, '(*(2x,f6.2))') hkin(iglobal, 1:20)
-    end do
-    write(stdout, *) '================================'
-    do iglobal=1, 20
-      write(stdout, '(*(2x,f6.2))') hkin_inv(iglobal, 1:20)
-    end do
-    write(stdout, *) '================================'
-
-    write(stdout, *) '=============P_MATRIX BEFORE===='
-    do iglobal=1, 20
-      write(stdout, '(*(2x,f6.2))') p_matrix_new(iglobal, 1:20, 1)
-    end do
-    write(stdout, *) '================================'
-
-    allocate(matrix(nbf, nbf))
-    matrix(:, :) = MATMUL( p_matrix_new(:, :, 1) , s_matrix )
-    write(stdout, *) 'TRACE PS', matrix_trace(matrix)
-
-
-
-    do ispin=1, nspin
-      matrix(:, :) = MATMUL( p_matrix_in(:, :, ispin) , s_matrix )
-      trace_ref = matrix_trace(matrix)
-
-      p_matrix_new(:, :, ispin) = p_matrix_in(:, :, ispin) &
-                    + MATMUL( hkin_inv , p_matrix_new(:, :, ispin) - p_matrix_in(:, :, ispin) )
-
-      matrix(:, :) = MATMUL( p_matrix_new(:, :, ispin) , s_matrix )
-      trace_current = matrix_trace(matrix)
-
-      p_matrix_new(:, :, ispin) = p_matrix_new(:, :, ispin) + p_matrix_in(:, :, ispin) * (trace_ref-trace_current) / trace_ref
-
-    end do
-
-    write(stdout, *) '=============P_MATRIX AFTER ===='
-    do iglobal=1, 20
-      write(stdout, '(*(2x,f6.2))') p_matrix_new(iglobal, 1:20, 1)
-    end do
-    write(stdout, *) '================================'
-
-    matrix(:, :) = MATMUL( p_matrix_new(:, :, 1) , s_matrix )
-    write(stdout, *) 'TRACE PS after', matrix_trace(matrix)
-    deallocate(matrix)
-
-    deallocate(hkin_tmp)
-    deallocate(hkin_inv)
-    deallocate(delta_p_matrix)
-
-  end if
 
   if( density_matrix_damping > 1.0e-6 ) then
 
@@ -846,15 +818,12 @@ subroutine density_matrix_preconditioning(hkin, s_matrix, p_matrix_new)
     allocate(p_matrix_new_distrib, MOLD=p_matrix_in)
     call create_distributed_copy(p_matrix_new, desch, p_matrix_new_distrib)
 
-    do ispin=1, nspin
-      p_matrix_new_distrib(:, :, :) = p_matrix_in(:, :, :) &
-                    +  ( p_matrix_new_distrib(:, :, :) - p_matrix_in(:, :, :) ) * ( 1.0_dp - density_matrix_damping)
-    end do
+    p_matrix_new_distrib(:, :, :) = p_matrix_in(:, :, :) &
+                  +  ( p_matrix_new_distrib(:, :, :) - p_matrix_in(:, :, :) ) * ( 1.0_dp - density_matrix_damping)
     call gather_distributed_copy(desch, p_matrix_new_distrib, p_matrix_new)
     deallocate(p_matrix_new_distrib)
 
   end if
-
 
 end subroutine density_matrix_preconditioning
 

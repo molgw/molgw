@@ -301,7 +301,7 @@ subroutine init_dft_grid(basis, grid_level_in, needs_gradient, precalculate_wfn,
           end do
 
           s_becke(:, :) = 1.0_dp
-          !$OMP PARALLEL PRIVATE(mu)
+          !$OMP PARALLEL PRIVATE(mu, rtmp)
           !$OMP DO
           do kcenter=1, ncenter_basis
             do jcenter=kcenter+1, ncenter_basis

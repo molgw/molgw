@@ -2749,7 +2749,7 @@ subroutine psd_gw2sosex_selfenergy(occupation, energy, c_matrix, wpol, ecorr, se
 
   w_s_tilde(:, :, :) = 0.0_dp
   do pstate=nsemin, nsemax
-    !$OMP PARALLEL DO PRIVATE(ei, ea, v_paik, v_piak)
+    !$OMP PARALLEL DO PRIVATE(iastate, ei, ea, v_paik, v_piak)
     do kstate=ncore_G+1, nhomo_G
 
       iastate = 0
@@ -2775,7 +2775,7 @@ subroutine psd_gw2sosex_selfenergy(occupation, energy, c_matrix, wpol, ecorr, se
     end do
     !$OMP END PARALLEL DO
 
-    !$OMP PARALLEL DO PRIVATE(ei, ea, v_paic, v_piac)
+    !$OMP PARALLEL DO PRIVATE(iastate, ei, ea, v_paic, v_piac)
     do cstate=nhomo_G+1, nvirtual_G-1
 
       iastate = 0
@@ -3068,7 +3068,7 @@ subroutine psd_gw2sosex_selfenergy_upfolding(occupation, energy, c_matrix, wpol,
     w_s_tilde(:, :, :) = 0.0_dp
     do qspin=1, nspin
       do pstate=nsemin, nsemax
-        !$OMP PARALLEL DO PRIVATE(ei, ea, v_paik, v_piak, Omega_s)
+        !$OMP PARALLEL DO PRIVATE(iastate, ei, ea, v_paik, v_piak, Omega_s)
         do kstate=ncore_G+1, nhomo_G
 
           iastate = 0
@@ -3095,7 +3095,7 @@ subroutine psd_gw2sosex_selfenergy_upfolding(occupation, energy, c_matrix, wpol,
         end do
         !$OMP END PARALLEL DO
 
-        !$OMP PARALLEL DO PRIVATE(ei, ea, v_paic, v_piac, Omega_s)
+        !$OMP PARALLEL DO PRIVATE(iastate, ei, ea, v_paic, v_piac, Omega_s)
         do cstate=nhomo_G+1, nvirtual_G-1
 
           iastate = 0

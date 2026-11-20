@@ -237,7 +237,7 @@ level025: m_eri.o m_scf.o m_dft_grid.o m_optocc.o m_optorb.o m_tz_pccd_amplitude
 
 level030: m_eri_calculate.o m_density_tools.o m_io.o
 
-level035: m_eri_ao_mo.o
+level035: m_eri_ao_mo.o m_kerker.o
 
 level040: m_hamiltonian_twobodies.o m_hamiltonian_onebody.o m_tddft_fxc.o
 
@@ -273,7 +273,7 @@ level100: molgw.o
         m_basis_set.o \
         m_inputparam.o \
         m_eri.o m_scf.o m_dft_grid.o m_libint_tools.o m_libcint_tools.o m_selfenergy_tools.o \
-        m_eri_calculate.o m_eri_ao_mo.o m_density_tools.o m_tddft_fxc.o m_mbpt_density_matrix_driver.o m_spectra.o \
+        m_eri_calculate.o m_eri_ao_mo.o m_kerker.o m_density_tools.o m_tddft_fxc.o m_mbpt_density_matrix_driver.o m_spectra.o \
         m_spectral_function.o m_hamiltonian_tools.o m_hamiltonian_twobodies.o m_hamiltonian_onebody.o m_hamiltonian_periodic.o m_ci.o  \
         m_hamiltonian_wrapper.o \
         m_virtual_orbital_space.o m_pt_selfenergy.o m_mbpt_density_matrix.o m_fourier_quadrature.o \
@@ -289,7 +289,7 @@ level100: molgw.o
                         m_libxc_tools.o m_sparse_ir_tools.o m_scalapack.o m_elpa.o m_nvtx.o m_timing.o m_memory.o m_inputparam.o \
                         m_string_tools.o m_numerical_tools.o m_linear_algebra.o m_scf.o m_selfenergy_tools.o m_atoms.o m_ecp.o \
                         m_gaussian.o m_block_diago.o m_basis_set.o m_eri.o m_dft_grid.o m_libint_tools.o m_libcint_tools.o \
-                        m_eri_calculate.o m_eri_ao_mo.o m_density_tools.o m_tddft_fxc.o m_mbpt_density_matrix_driver.o m_spectra.o \
+                        m_eri_calculate.o m_eri_ao_mo.o m_kerker.o m_density_tools.o m_tddft_fxc.o m_mbpt_density_matrix_driver.o m_spectra.o \
                         m_spectral_function.o m_ci.o \
                         libint_onebody.o libint_onebody_grad.o libint_twobody.o libint_twobody_grad.o \
                         boys_function.o lebedev_quadrature.o m_virtual_orbital_space.o m_pt_selfenergy.o m_mbpt_density_matrix.o \
@@ -320,7 +320,7 @@ molgw.o: m_definitions.o m_warning.o m_hdf5_tools.o m_fftw3.o m_timing.o m_memor
          m_mbpt_density_matrix_analysis.o m_realtime_tddft.o m_restart.o m_mbpt_density_matrix_driver.o m_multipole.o \
          m_virtual_orbital_space.o m_selfenergy_evaluation.o m_noft.o m_relativistic.o \
          m_fourier_quadrature.o m_libcint_tools.o m_linear_response.o m_acfd.o m_hamiltonian_twobodies.o m_mp2_energy.o m_force.o \
-         m_scgw.o \
+         m_scgw.o m_kerker.o \
          molgw.f90
 	$(FC_W_OPTS) -c molgw.f90 $(LIBXC_INCS) $(ELPA_INCS)
 
@@ -344,7 +344,7 @@ m_scf_loop.o: m_definitions.o m_warning.o m_timing.o m_memory.o m_atoms.o m_inpu
               m_basis_set.o m_dft_grid.o m_spectral_function.o m_eri_ao_mo.o \
               m_hamiltonian_tools.o m_hamiltonian_wrapper.o m_hamiltonian_twobodies.o m_hamiltonian_periodic.o \
               m_selfenergy_tools.o m_linear_algebra.o m_restart.o m_linear_response.o m_gw_selfenergy_analytic.o m_gw_selfenergy_srg.o m_pt_selfenergy.o \
-              m_scf_loop.f90
+              m_kerker.o m_scf_loop.f90
 	$(FC_W_OPTS) -c m_scf_loop.f90 $(LIBXC_INCS)
 
 m_mbpt_density_matrix_driver.o: m_definitions.o m_warning.o m_timing.o m_memory.o m_inputparam.o m_scf.o \
@@ -581,6 +581,10 @@ m_tddft_fxc.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_basis
 m_eri_calculate.o: m_definitions.o m_mpi.o m_scalapack.o m_timing.o m_warning.o m_memory.o m_cart_to_pure.o m_basis_set.o m_inputparam.o \
                    m_libint_tools.o m_eri.o m_eri_calculate.f90
 	$(FC_W_OPTS) -c m_eri_calculate.f90 $(LIBXC_INCS)
+
+m_kerker.o: m_definitions.o m_warning.o m_memory.o m_mpi.o m_scalapack.o m_inputparam.o m_basis_set.o m_linear_algebra.o \
+            m_libcint_tools.o m_eri.o m_eri_calculate.o m_kerker.f90
+	$(FC_W_OPTS) -c m_kerker.f90 $(LIBXC_INCS)
 
 m_eri.o: m_definitions.o m_mpi.o m_timing.o m_memory.o m_warning.o m_scalapack.o m_cart_to_pure.o m_basis_set.o m_inputparam.o m_libint_tools.o m_libcint_tools.o \
          m_eri.f90
