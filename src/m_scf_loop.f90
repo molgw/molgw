@@ -82,6 +82,7 @@ subroutine scf_loop(is_restart, &
   real(dp), allocatable   :: selfenergy_ao(:, :, :)
   real(dp), allocatable   :: diag_tmp(:, :)
   real(dp), allocatable   :: x_kerker(:)
+  real(dp), allocatable   :: ham_kerker(:, :)
   !=====
 
 
@@ -180,7 +181,8 @@ subroutine scf_loop(is_restart, &
 
     ! Kerker preconditioning of the Hartree response to the density residual
     if( kerker_k0 > 1.0e-6_dp .AND. .NOT. calc_type%is_core ) then
-      call kerker_precondition_hartree(p_matrix, x_kerker, hamiltonian)
+      if( .NOT. ALLOCATED(ham_kerker) ) allocate(ham_kerker(basis%nbf, basis%nbf))
+      call kerker_precondition_hartree(p_matrix, x_kerker, ham_kerker)
     end if
 
 
@@ -324,7 +326,8 @@ subroutine scf_loop(is_restart, &
 
     ! DIIS or simple mixing on the hamiltonian
     if( ALLOCATED(x_kerker) ) then
-      call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total, x_aux=x_kerker)
+      call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total, &
+                                  x_aux=x_kerker, ham_kerker=ham_kerker)
     else
       call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total)
     end if

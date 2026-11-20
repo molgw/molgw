@@ -138,24 +138,26 @@ end subroutine destroy_kerker
 
 
 !=========================================================================
-! Replace the Hartree response to the residual by its Kerker-filtered version:
+! Kerker-filtered Hartree response to the residual:
 !   x_eff = x_in + W ( x_out - x_in )
-!   hamiltonian += B ( x_eff - x_out )
+!   ham_kerker = B ( x_eff - x_out )
+! ham_kerker only enters the extrapolation of the hamiltonian, not the DIIS residuals.
 ! x_kerker: on entry x_in, the auxiliary density of the input Hamiltonian
 !           (unallocated at the first SCF cycle); on exit x_eff
 !=========================================================================
-subroutine kerker_precondition_hartree(p_matrix, x_kerker, hamiltonian)
+subroutine kerker_precondition_hartree(p_matrix, x_kerker, ham_kerker)
   real(dp), intent(in)                 :: p_matrix(:, :, :)
   real(dp), allocatable, intent(inout) :: x_kerker(:)
-  real(dp), intent(inout)              :: hamiltonian(:, :, :)
+  real(dp), intent(out)                :: ham_kerker(:, :)
   !=====
-  integer               :: nbf, ipair, kbf, lbf, ibf, ispin
-  real(dp), allocatable :: pmat(:), x_out(:), x_local(:), dx(:), wdx(:), hcorr(:, :)
+  integer               :: nbf, ipair, kbf, lbf, ibf
+  real(dp), allocatable :: pmat(:), x_out(:), x_local(:), dx(:), wdx(:)
   !=====
 
   if( .NOT. ALLOCATED(w_kerker) ) call die('kerker_precondition_hartree: init_kerker has not been called')
 
-  nbf = SIZE(hamiltonian, DIM=1)
+  nbf = SIZE(ham_kerker, DIM=1)
+  ham_kerker(:, :) = 0.0_dp
 
   !
   ! x_out = B^T P  (auxiliary density of the output density matrix)
@@ -191,29 +193,24 @@ subroutine kerker_precondition_hartree(p_matrix, x_kerker, hamiltonian)
                                           '   |x_eff - x_out| = ', NORM2(x_kerker(:) - x_out(:))
 
   !
-  ! hamiltonian += B ( x_eff - x_out )
+  ! ham_kerker = B ( x_eff - x_out )
   !
   x_local(:) = x_kerker(ibf_auxil_g(:)) - x_out(ibf_auxil_g(:))
   call DGEMV('N', npair, nauxil_local, 1.0_dp, eri_3center, npair, x_local, 1, 0.0_dp, pmat, 1)
   call auxil%sum(pmat)
 
-  ! Negligible shell pairs are absent from index_basis
-  allocate(hcorr(nbf, nbf))
-  hcorr(:, :) = 0.0_dp
+  ! Negligible shell pairs are absent from index_basis: their entries stay 0
   do ipair=1, npair
     kbf = index_basis(1, ipair)
     lbf = index_basis(2, ipair)
-    hcorr(kbf, lbf) = pmat(ipair)
-    hcorr(lbf, kbf) = pmat(ipair)
+    ham_kerker(kbf, lbf) = pmat(ipair)
+    ham_kerker(lbf, kbf) = pmat(ipair)
   end do
   do ibf=1, nbf
-    hcorr(ibf, ibf) = hcorr(ibf, ibf) * 2.0_dp
-  end do
-  do ispin=1, SIZE(hamiltonian, DIM=3)
-    hamiltonian(:, :, ispin) = hamiltonian(:, :, ispin) + hcorr(:, :)
+    ham_kerker(ibf, ibf) = ham_kerker(ibf, ibf) * 2.0_dp
   end do
 
-  deallocate(pmat, x_local, x_out, dx, wdx, hcorr)
+  deallocate(pmat, x_local, x_out, dx, wdx)
 
 end subroutine kerker_precondition_hartree
 

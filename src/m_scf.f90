@@ -43,6 +43,7 @@ module m_scf
   real(dp), allocatable, private :: en_hist(:)
   real(dp), allocatable, private :: alpha_diis(:)
   real(dp), allocatable, private :: x_hist(:, :)       ! auxiliary density history (Kerker preconditioning)
+  real(dp), allocatable, private :: hk_hist(:, :, :)   ! Kerker correction history (does not enter the residuals)
 
   logical, private              :: adiis_regime
 
@@ -144,6 +145,7 @@ subroutine init_scf(nbf_in, nstate_in)
 
   allocate(en_hist(nhistmax))
   if(ALLOCATED(x_hist)) deallocate(x_hist)
+  if(ALLOCATED(hk_hist)) call clean_deallocate('Kerker correction history', hk_hist)
 
   write(stdout, *)
 
@@ -163,20 +165,25 @@ subroutine destroy_scf()
   if(ALLOCATED(a_matrix_hist))    deallocate(a_matrix_hist)
   if(ALLOCATED(p_dot_h_hist))     deallocate(p_dot_h_hist)
   if(ALLOCATED(x_hist))           deallocate(x_hist)
+  if(ALLOCATED(hk_hist))          call clean_deallocate('Kerker correction history', hk_hist)
 
 end subroutine destroy_scf
 
 
 !=========================================================================
-subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux)
+subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux, ham_kerker)
   real(dp), intent(in)    :: s_matrix(:, :)
   real(dp), intent(in)    :: x_matrix(:, :)
   real(dp), intent(inout) :: p_matrix(:, :, :)
   real(dp), intent(inout) :: ham(:, :, :)
   real(dp), intent(in)    :: etot
-  ! Kerker preconditioning: auxiliary density of ham on entry, of the predicted hamiltonian on exit
+  ! Kerker preconditioning (Pulay-Kerker): x_aux is the auxiliary density of ham + ham_kerker on entry,
+  ! of the predicted hamiltonian on exit. ham_kerker only enters the extrapolation, not the residuals.
   real(dp), intent(inout), optional :: x_aux(:)
+  real(dp), intent(in), optional    :: ham_kerker(:, :)
   !=====
+  integer               :: ispin, ihist
+  real(dp), allocatable :: hk_mix(:, :), hk_global(:, :)
   !=====
 
   iscf = iscf + 1
@@ -202,6 +209,14 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
     end if
     x_hist(:, 2:) = x_hist(:, 1:nhistmax-1)
     x_hist(:, 1)  = x_aux(:)
+  end if
+  if( PRESENT(ham_kerker) ) then
+    if( .NOT. ALLOCATED(hk_hist) ) then
+      call clean_allocate('Kerker correction history', hk_hist, mh, nh, nhistmax)
+      hk_hist(:, :, :) = 0.0_dp
+    end if
+    hk_hist(:, :, 2:) = hk_hist(:, :, 1:nhistmax-1)
+    call create_distributed_copy(ham_kerker, desch, hk_hist(:, :, 1))
   end if
   if( ALLOCATED(a_matrix_hist) ) then
     a_matrix_hist(2:, 2:) = a_matrix_hist(1:nhistmax-1, 1:nhistmax-1)
@@ -240,7 +255,7 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
     call xdiis_prediction(p_matrix, ham)
   end if
 
-  ! The auxiliary density follows the hamiltonian with the same mixing coefficients
+  ! The auxiliary density and the Kerker correction follow the hamiltonian with the same mixing coefficients
   if( PRESENT(x_aux) ) then
     if( mixing_scheme == 'SIMPLE' ) then
       if( nhist_current >= 2 ) x_hist(:, 1) = alpha_mixing * x_hist(:, 1) + (1.0_dp - alpha_mixing) * x_hist(:, 2)
@@ -248,6 +263,24 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
     else
       x_aux(:) = MATMUL( x_hist(:, 1:nhist_current), alpha_diis(1:nhist_current) )
     end if
+  end if
+  if( PRESENT(ham_kerker) ) then
+    allocate(hk_mix(mh, nh))
+    if( mixing_scheme == 'SIMPLE' ) then
+      if( nhist_current >= 2 ) hk_hist(:, :, 1) = alpha_mixing * hk_hist(:, :, 1) + (1.0_dp - alpha_mixing) * hk_hist(:, :, 2)
+      hk_mix(:, :) = hk_hist(:, :, 1)
+    else
+      hk_mix(:, :) = 0.0_dp
+      do ihist=1, nhist_current
+        hk_mix(:, :) = hk_mix(:, :) + alpha_diis(ihist) * hk_hist(:, :, ihist)
+      end do
+    end if
+    allocate(hk_global(nbf_scf, nbf_scf))
+    call gather_distributed_copy(desch, hk_mix, hk_global)
+    do ispin=1, nspin
+      ham(:, :, ispin) = ham(:, :, ispin) + hk_global(:, :)
+    end do
+    deallocate(hk_mix, hk_global)
   end if
 
   ! p_matrix_in(:,:,:) = p_matrix(:,:,:)
