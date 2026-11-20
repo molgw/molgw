@@ -34,7 +34,9 @@ module m_kerker
 
   integer, parameter :: KERKER_NQUAD = 8   ! number of erf-attenuated kernels in the Yukawa quadrature
 
-  real(dp), allocatable :: w_kerker(:, :)   ! nauxil_global x nauxil_global, replicated on all procs
+  ! W (nauxil_global x nauxil_global) is distributed on the 3-center SCALAPACK grid
+  real(dp), allocatable :: w_kerker(:, :)
+  integer               :: desc_w(NDEL)
 
 
 contains
@@ -48,8 +50,10 @@ subroutine init_kerker(auxil_basis)
   type(basis_set), intent(inout) :: auxil_basis
   !=====
   integer               :: naux, iquad, iaux
+  integer               :: mlocal, nlocal, ilocal, jlocal, info
   real(dp)              :: u_quad(KERKER_NQUAD), w_quad(KERKER_NQUAD), omega
-  real(dp), allocatable :: a_local(:, :), a_global(:, :), sqrtinv_global(:, :), tmp(:, :), eigval(:)
+  real(dp)              :: eigval_min, eigval_max
+  real(dp), allocatable :: a_local(:, :), t_local(:, :), tmp(:, :), eigval(:)
   !=====
 
   if( ALLOCATED(w_kerker) ) call destroy_kerker()
@@ -83,47 +87,83 @@ subroutine init_kerker(auxil_basis)
   call set_erf_screening_length_libcint(auxil_basis, 0.0_dp)
 #endif
 
-  allocate(a_global(naux, naux))
-  allocate(sqrtinv_global(naux, nauxil_global))
-  call gather_3center_grid(desc_2center, a_local, a_global)
-  if( ALLOCATED(eri_2center_sqrtinv) ) then
-    call gather_3center_grid(desc_2center_sqrtinv, eri_2center_sqrtinv, sqrtinv_global)
+  eigval_min =  HUGE(1.0_dp)
+  eigval_max = -HUGE(1.0_dp)
+
+  if( cntxt_3center > 0 ) then
+
+    !
+    ! Symmetrize A from its lower triangle: A + A^T with the diagonal counted once
+    !
+    allocate(tmp, SOURCE=a_local)
+#if defined(HAVE_SCALAPACK)
+    call PDGEADD('T', naux, naux, 1.0_dp, a_local, 1, 1, desc_2center, 1.0_dp, tmp, 1, 1, desc_2center)
+    do jlocal=1, SIZE(tmp, DIM=2)
+      do ilocal=1, SIZE(tmp, DIM=1)
+        if( rowindex_local_to_global(desc_2center, ilocal) == colindex_local_to_global(desc_2center, jlocal) ) &
+          tmp(ilocal, jlocal) = 0.5_dp * tmp(ilocal, jlocal)
+      end do
+    end do
+#else
+    do iaux=1, naux
+      tmp(iaux, iaux+1:) = tmp(iaux+1:, iaux)
+    end do
+#endif
+    deallocate(a_local)
+
+    !
+    ! T = A S  and  W = 1 - S^T T  with S = V^{-1/2}
+    !
+    allocate(t_local, MOLD=eri_2center_sqrtinv)
+    mlocal = NUMROC(nauxil_global, MB_3center, iprow_3center, first_row, nprow_3center)
+    nlocal = NUMROC(nauxil_global, NB_3center, ipcol_3center, first_col, npcol_3center)
+    call clean_allocate('Kerker matrix W', w_kerker, mlocal, nlocal)
+#if defined(HAVE_SCALAPACK)
+    call DESCINIT(desc_w, nauxil_global, nauxil_global, MB_3center, NB_3center, first_row, first_col, &
+                  cntxt_3center, MAX(1, mlocal), info)
+    call PDGEMM('N', 'N', naux, nauxil_global, naux, 1.0_dp, tmp, 1, 1, desc_2center, &
+                eri_2center_sqrtinv, 1, 1, desc_2center_sqrtinv, 0.0_dp, t_local, 1, 1, desc_2center_sqrtinv)
+    call PDGEMM('T', 'N', nauxil_global, nauxil_global, naux, -1.0_dp, eri_2center_sqrtinv, 1, 1, desc_2center_sqrtinv, &
+                t_local, 1, 1, desc_2center_sqrtinv, 0.0_dp, w_kerker, 1, 1, desc_w)
+    do jlocal=1, nlocal
+      do ilocal=1, mlocal
+        if( rowindex_local_to_global(desc_w, ilocal) == colindex_local_to_global(desc_w, jlocal) ) &
+          w_kerker(ilocal, jlocal) = w_kerker(ilocal, jlocal) + 1.0_dp
+      end do
+    end do
+#else
+    call DGEMM('N', 'N', naux, nauxil_global, naux, 1.0_dp, tmp, naux, eri_2center_sqrtinv, naux, 0.0_dp, t_local, naux)
+    call DGEMM('T', 'N', nauxil_global, nauxil_global, naux, -1.0_dp, eri_2center_sqrtinv, naux, t_local, naux, &
+               0.0_dp, w_kerker, nauxil_global)
+    do iaux=1, nauxil_global
+      w_kerker(iaux, iaux) = w_kerker(iaux, iaux) + 1.0_dp
+    end do
+#endif
+    deallocate(tmp, t_local)
+
+    ! The eigenvalues of W are the Kerker filter values: they should lie in ]0,1]
+    allocate(tmp, SOURCE=w_kerker)
+    allocate(eigval(nauxil_global))
+#if defined(HAVE_SCALAPACK)
+    call diagonalize_eigval_sca(' ', tmp, desc_w, eigval)
+#else
+    call diagonalize_wo_vectors(' ', tmp, eigval)
+#endif
+    eigval_min = MINVAL(eigval)
+    eigval_max = MAXVAL(eigval)
+    deallocate(tmp, eigval)
+
   else
     deallocate(a_local)
-    allocate(a_local(0, 0))
-    call gather_3center_grid(desc_2center_sqrtinv, a_local, sqrtinv_global)
+    call clean_allocate('Kerker matrix W', w_kerker, 0, 0)
   end if
-  deallocate(a_local)
   call destroy_eri_2center()
 
-  ! Only the lower triangle of the 2-center integrals is calculated
-  do iaux=1, naux
-    a_global(iaux, iaux+1:) = a_global(iaux+1:, iaux)
-  end do
-
-  !
-  ! W = 1 - S^T A S  with S = V^{-1/2}
-  !
-  allocate(tmp(naux, nauxil_global))
-  call DGEMM('N', 'N', naux, nauxil_global, naux, 1.0_dp, a_global, naux, sqrtinv_global, naux, 0.0_dp, tmp, naux)
-  deallocate(a_global)
-  call clean_allocate('Kerker matrix W', w_kerker, nauxil_global, nauxil_global)
-  call DGEMM('T', 'N', nauxil_global, nauxil_global, naux, -1.0_dp, sqrtinv_global, naux, tmp, naux, &
-             0.0_dp, w_kerker, nauxil_global)
-  deallocate(tmp, sqrtinv_global)
-  do iaux=1, nauxil_global
-    w_kerker(iaux, iaux) = w_kerker(iaux, iaux) + 1.0_dp
-  end do
-  w_kerker(:, :) = 0.5_dp * ( w_kerker(:, :) + TRANSPOSE(w_kerker(:, :)) )
-
-  ! The eigenvalues of W are the Kerker filter values: they should lie in ]0,1]
-  allocate(tmp, SOURCE=w_kerker)
-  allocate(eigval(nauxil_global))
-  call diagonalize_wo_vectors(' ', tmp, eigval)
-  write(stdout, '(1x,a,es12.4,a,es12.4,/)') 'Kerker filter eigenvalues range: ', MINVAL(eigval), ' to ', MAXVAL(eigval)
-  if( MINVAL(eigval) < -1.0e-6_dp .OR. MAXVAL(eigval) > 1.0_dp + 1.0e-6_dp ) &
+  call world%min(eigval_min)
+  call world%max(eigval_max)
+  write(stdout, '(1x,a,es12.4,a,es12.4,/)') 'Kerker filter eigenvalues range: ', eigval_min, ' to ', eigval_max
+  if( eigval_min < -1.0e-6_dp .OR. eigval_max > 1.0_dp + 1.0e-6_dp ) &
     call issue_warning('init_kerker: Kerker filter eigenvalues outside [0,1]')
-  deallocate(tmp, eigval)
 
 end subroutine init_kerker
 
@@ -186,7 +226,7 @@ subroutine kerker_precondition_hartree(p_matrix, x_kerker, ham_kerker)
   !
   allocate(dx(nauxil_global), wdx(nauxil_global))
   dx(:) = x_out(:) - x_kerker(:)
-  call DSYMV('L', nauxil_global, 1.0_dp, w_kerker, nauxil_global, dx, 1, 0.0_dp, wdx, 1)
+  call kerker_apply_w(dx, wdx)
   x_kerker(:) = x_kerker(:) + wdx(:)
 
   write(stdout, '(1x,a,es12.4,a,es12.4)') 'Kerker preconditioning:  |x_out - x_in| = ', NORM2(dx), &
@@ -243,36 +283,40 @@ end subroutine gauss_laguerre
 
 
 !=========================================================================
-! Gather a matrix distributed on the 3-center SCALAPACK grid into a global matrix on all procs
-! Each element is owned by a single proc of the grid
+! wdx = W dx for a vector dx replicated on all procs, W being distributed on the 3-center grid
+! Each element of W is owned by a single proc of the grid
 !=========================================================================
-subroutine gather_3center_grid(desc, matrix_local, matrix_global)
-  integer, intent(in)   :: desc(NDEL)
-  real(dp), intent(in)  :: matrix_local(:, :)
-  real(dp), intent(out) :: matrix_global(:, :)
+subroutine kerker_apply_w(dx, wdx)
+  real(dp), intent(in)  :: dx(:)
+  real(dp), intent(out) :: wdx(:)
   !=====
 #if defined(HAVE_SCALAPACK)
-  integer :: ilocal, jlocal, iglobal, jglobal
+  integer               :: mlocal, nlocal, ilocal, jlocal
+  real(dp), allocatable :: dx_local(:), wdx_local(:)
 #endif
   !=====
 
 #if defined(HAVE_SCALAPACK)
-  matrix_global(:, :) = 0.0_dp
-  if( cntxt_3center > 0 ) then
-    do jlocal=1, SIZE(matrix_local, DIM=2)
-      jglobal = colindex_local_to_global(desc, jlocal)
-      do ilocal=1, SIZE(matrix_local, DIM=1)
-        iglobal = rowindex_local_to_global(desc, ilocal)
-        matrix_global(iglobal, jglobal) = matrix_local(ilocal, jlocal)
-      end do
+  wdx(:) = 0.0_dp
+  mlocal = SIZE(w_kerker, DIM=1)
+  nlocal = SIZE(w_kerker, DIM=2)
+  if( cntxt_3center > 0 .AND. mlocal > 0 .AND. nlocal > 0 ) then
+    allocate(dx_local(nlocal), wdx_local(mlocal))
+    do jlocal=1, nlocal
+      dx_local(jlocal) = dx(colindex_local_to_global(desc_w, jlocal))
     end do
+    call DGEMV('N', mlocal, nlocal, 1.0_dp, w_kerker, mlocal, dx_local, 1, 0.0_dp, wdx_local, 1)
+    do ilocal=1, mlocal
+      wdx(rowindex_local_to_global(desc_w, ilocal)) = wdx_local(ilocal)
+    end do
+    deallocate(dx_local, wdx_local)
   end if
-  call world%sum(matrix_global)
+  call world%sum(wdx)
 #else
-  matrix_global(:, :) = matrix_local(:, :)
+  call DGEMV('N', SIZE(dx), SIZE(dx), 1.0_dp, w_kerker, SIZE(dx), dx, 1, 0.0_dp, wdx, 1)
 #endif
 
-end subroutine gather_3center_grid
+end subroutine kerker_apply_w
 
 
 !=========================================================================
