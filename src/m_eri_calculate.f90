@@ -16,7 +16,7 @@ module m_eri_calculate
   use m_basis_set
   use m_timing
   use m_cart_to_pure
-  use m_inputparam, only: scalapack_block_min, incore_, eri3_nbatch, eri3_genuine_, eri3_filter_tolerance, kerker_k0
+  use m_inputparam, only: scalapack_block_min, incore_, eri3_nbatch, eri3_genuine_, eri3_filter_tolerance
   use m_eri
   use m_libint_tools
 
@@ -666,10 +666,11 @@ end subroutine calculate_eri_4center_shell_grad
 
 
 !=========================================================================
-subroutine calculate_eri_ri(basis, auxil_basis, rcut)
+subroutine calculate_eri_ri(basis, auxil_basis, rcut, keep_sqrtinv)
 
   type(basis_set), intent(inout) :: basis, auxil_basis
   real(dp), intent(in)           :: rcut
+  logical, intent(in), optional  :: keep_sqrtinv   ! keep (P|1/r12|Q)^{-1/2} for later use (Kerker preconditioning)
   !=====
   integer                      :: ishell, iauxil_shell
   logical                      :: recalculation
@@ -742,7 +743,7 @@ subroutine calculate_eri_ri(basis, auxil_basis, rcut)
       call calculate_integrals_eri_3center_scalapack(basis, auxil_basis, rcut)
     end if
   else
-    call calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
+    call calculate_eri_3center_scalapack(basis, auxil_basis, rcut, keep_sqrtinv)
   end if
 
   if( TIMING_current_stage == TIMING_POSTSCF ) then
@@ -1676,10 +1677,11 @@ end subroutine calculate_integrals_eri_3center_scalapack
 
 
 !=========================================================================
-subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
+subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut, keep_sqrtinv)
   type(basis_set), intent(inout) :: basis
   type(basis_set), intent(inout) :: auxil_basis
   real(dp), intent(in)          :: rcut
+  logical, intent(in), optional  :: keep_sqrtinv
   !=====
   logical                      :: is_longrange
   integer                      :: agt
@@ -2022,8 +2024,12 @@ subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
 
   if( .NOT. is_longrange ) then
     call clean_deallocate('2-center integrals', eri_2center)
-    ! Kerker preconditioning needs (P|1/r12|Q)^{-1/2}: it is released later by destroy_eri_2center
-    if( kerker_k0 < 1.0e-6_dp ) call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    ! When requested (Kerker preconditioning), (P|1/r12|Q)^{-1/2} is released later by destroy_eri_2center
+    if( .NOT. PRESENT(keep_sqrtinv) ) then
+      call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    else if( .NOT. keep_sqrtinv ) then
+      call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    end if
     if( cntxt_3center < 0 ) then
       eri_3center(:, :) = 0.0_dp
     end if

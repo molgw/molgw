@@ -283,9 +283,9 @@ program molgw
       else
 
         ! 2-center and 3-center integrals
-        call calculate_eri_ri(basis, auxil_basis, 0.0_dp)
+        ! Kerker preconditioning needs (P|1/r12|Q)^{-1/2}, which is then kept after the 3-center integrals
+        call calculate_eri_ri(basis, auxil_basis, 0.0_dp, keep_sqrtinv=( kerker_k0 > 1.0e-6_dp ))
 
-        ! Kerker preconditioning needs the 2-center integrals that are still available at this stage
         if( kerker_k0 > 1.0e-6_dp ) call init_kerker(auxil_basis)
 
 
