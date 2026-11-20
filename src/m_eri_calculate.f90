@@ -43,6 +43,22 @@ contains
 
 
 !=========================================================================
+! Release the 2-center Coulomb integrals and their inverse square-root
+!=========================================================================
+subroutine destroy_eri_2center()
+  !=====
+
+  if(ALLOCATED(eri_2center)) then
+    call clean_deallocate('2-center integrals', eri_2center)
+  end if
+  if(ALLOCATED(eri_2center_sqrtinv)) then
+    call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+  end if
+
+end subroutine destroy_eri_2center
+
+
+!=========================================================================
 subroutine destroy_eri_3center()
   !=====
 
@@ -650,10 +666,11 @@ end subroutine calculate_eri_4center_shell_grad
 
 
 !=========================================================================
-subroutine calculate_eri_ri(basis, auxil_basis, rcut)
+subroutine calculate_eri_ri(basis, auxil_basis, rcut, keep_sqrtinv)
 
   type(basis_set), intent(inout) :: basis, auxil_basis
   real(dp), intent(in)           :: rcut
+  logical, intent(in), optional  :: keep_sqrtinv   ! keep (P|1/r12|Q)^{-1/2} for later use (Kerker preconditioning)
   !=====
   integer                      :: ishell, iauxil_shell
   logical                      :: recalculation
@@ -726,7 +743,7 @@ subroutine calculate_eri_ri(basis, auxil_basis, rcut)
       call calculate_integrals_eri_3center_scalapack(basis, auxil_basis, rcut)
     end if
   else
-    call calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
+    call calculate_eri_3center_scalapack(basis, auxil_basis, rcut, keep_sqrtinv)
   end if
 
   if( TIMING_current_stage == TIMING_POSTSCF ) then
@@ -1249,6 +1266,7 @@ subroutine calculate_inverse_sqrt_eri_2center_scalapack(auxil_basis, rcut)
 
   if( .NOT. is_longrange ) then
 
+    if( ALLOCATED(eri_2center_sqrtinv) ) call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
     call clean_allocate('2-center integrals inverse square-root', eri_2center_sqrtinv, mlocal, nlocal)
 
     ! First copy a block of eri_2center_eigvec(:,nauxil_neglect+1:) in eri_2center_sqrtinv(:,:)
@@ -1281,6 +1299,7 @@ subroutine calculate_inverse_sqrt_eri_2center_scalapack(auxil_basis, rcut)
 #else
 
   if( .NOT. is_longrange ) then
+    if( ALLOCATED(eri_2center_sqrtinv) ) call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
     call clean_allocate('2-center integrals inverse square-root', eri_2center_sqrtinv, mlocal, nlocal)
     do jglobal=1, nauxil_global
       invsqrt_j = 1.0_dp / SQRT( eigval(jglobal+nauxil_neglect) )
@@ -1658,10 +1677,11 @@ end subroutine calculate_integrals_eri_3center_scalapack
 
 
 !=========================================================================
-subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
+subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut, keep_sqrtinv)
   type(basis_set), intent(inout) :: basis
   type(basis_set), intent(inout) :: auxil_basis
   real(dp), intent(in)          :: rcut
+  logical, intent(in), optional  :: keep_sqrtinv
   !=====
   logical                      :: is_longrange
   integer                      :: agt
@@ -2004,7 +2024,12 @@ subroutine calculate_eri_3center_scalapack(basis, auxil_basis, rcut)
 
   if( .NOT. is_longrange ) then
     call clean_deallocate('2-center integrals', eri_2center)
-    call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    ! When requested (Kerker preconditioning), (P|1/r12|Q)^{-1/2} is released later by destroy_eri_2center
+    if( .NOT. PRESENT(keep_sqrtinv) ) then
+      call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    else if( .NOT. keep_sqrtinv ) then
+      call clean_deallocate('2-center integrals inverse square-root', eri_2center_sqrtinv)
+    end if
     if( cntxt_3center < 0 ) then
       eri_3center(:, :) = 0.0_dp
     end if

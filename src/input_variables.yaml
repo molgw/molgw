@@ -1927,10 +1927,12 @@ kerker_k0:
   family: scf
   datatype: real
   mandatory: 'no'
-  experimental: 'yes'
+  experimental: 'no'
   default: 0.0
-  comment: Analog to k0 in Kerker preconditioning for metallic systems. Helps to damp
-    charge oscillations to ensure better SCF convergence.
+  comment: Sets the wavevector k0 (in bohr^-1) of the Kerker preconditioning G^2/(G^2+k0^2)
+    applied to the Hartree response to the density residual in the SCF mixing. Helps to damp
+    long-range charge oscillations in elongated metallic systems. Values around 0.3 to 0.5 bohr^-1
+    worked best in first tests on sodium clusters. 0 switches it off. Requires an auxiliary basis.
 
 level_shifting_energy:
   family: scf

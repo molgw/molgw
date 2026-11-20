@@ -66,6 +66,7 @@ program molgw
   use m_mp2_energy
   use m_scgw
   use m_force
+  use m_kerker
 #if defined(HAVE_ELPA)
   use elpa
 #endif
@@ -282,7 +283,10 @@ program molgw
       else
 
         ! 2-center and 3-center integrals
-        call calculate_eri_ri(basis, auxil_basis, 0.0_dp)
+        ! Kerker preconditioning needs (P|1/r12|Q)^{-1/2}, which is then kept after the 3-center integrals
+        call calculate_eri_ri(basis, auxil_basis, 0.0_dp, keep_sqrtinv=( kerker_k0 > 1.0e-6_dp ))
+
+        if( kerker_k0 > 1.0e-6_dp ) call init_kerker(auxil_basis)
 
 
         ! If Range-Separated Hybrid are requested
@@ -932,6 +936,7 @@ program molgw
 
   call deallocate_eri()
   if(has_auxil_basis) call destroy_eri_3center()
+  call destroy_kerker()
 
   call destroy_basis_set(basis)
   if( has_auxil_basis .AND. .NOT. pbc_ ) call destroy_basis_set(auxil_basis)
