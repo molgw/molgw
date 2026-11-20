@@ -804,10 +804,8 @@ subroutine density_matrix_preconditioning(hkin, s_matrix, p_matrix_new)
     allocate(p_matrix_new_distrib, MOLD=p_matrix_in)
     call create_distributed_copy(p_matrix_new, desch, p_matrix_new_distrib)
 
-    do ispin=1, nspin
-      p_matrix_new_distrib(:, :, :) = p_matrix_in(:, :, :) &
-                    +  ( p_matrix_new_distrib(:, :, :) - p_matrix_in(:, :, :) ) * ( 1.0_dp - density_matrix_damping)
-    end do
+    p_matrix_new_distrib(:, :, :) = p_matrix_in(:, :, :) &
+                  +  ( p_matrix_new_distrib(:, :, :) - p_matrix_in(:, :, :) ) * ( 1.0_dp - density_matrix_damping)
     call gather_distributed_copy(desch, p_matrix_new_distrib, p_matrix_new)
     deallocate(p_matrix_new_distrib)
 

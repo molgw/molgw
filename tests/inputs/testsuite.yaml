@@ -368,6 +368,13 @@ na08_damping.in:
     -   Convergence criterium:
             reference: 645.101
             tolerance: 0.1
+na08_damping_spin.in:
+    description: LDA Na8 cluster with density damping in nspin=2 stopped after 2 SCF cycles (same energy as nspin=1)
+    keywords: [DFT, spin-unrestricted]
+    checks:
+    -   SCF Total Energy:
+            reference: -1232.7456930389
+            tolerance: 1.0e-07
 h2_guess_mix.in:
     description: HF mixing the HOMO-LUMO in nspin=2
     keywords: [HF, spin-unrestricted]
