@@ -59,6 +59,7 @@ Ground rules:
   `m_hamiltonian_tools`, `m_numerical_tools`).
 - New features come with a test: an input in `tests/inputs/` and an entry in `tests/inputs/testsuite.yaml`
   (description, keywords, checks with justified tolerances, `requirements:` or `conflicts:` when needed).
+  Each new test must run in at most 6 seconds (sequential build, 1 MPI rank, 1 thread).
 - Commit messages (AGENTS.md): one-line summary, blank line, then only the lists of new files, new input
   variables and new tests when there are any; no agent or vendor attribution.
 - Flag any committed output or temporary file: `RESTART`, `ENERGY_QP`, `SCREENED_COULOMB`, `molgw.yaml`, cube files,
@@ -96,6 +97,7 @@ cd tests && python3 run_testsuite.py --input <new or affected tests>   # add --n
   The full suite takes several minutes: run it only when the change is broad.
 - Never run two instances of `run_testsuite.py` at the same time from the same `tests/` folder:
   they share `tests/tmp` and break each other.
+- Time each new test (e.g. run it alone with `--input` and read the elapsed time) and flag any test above 6 seconds.
 - Report compiler warnings introduced by the PR. To detect unused variables and arguments, compile the modified
   files once more with extra warnings, from `src/` after the build, e.g.
   `<FC> -cpp <CPPFLAGS> -ffree-line-length-none -fsyntax-only -Wall -Wextra -I. -J<tmpdir> <file>.f90`
