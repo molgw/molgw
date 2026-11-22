@@ -17,13 +17,11 @@ module m_srg_contour_tools
 
   implicit none
 
-  ! Tuning of the continued-fraction fit (development knobs set from the driver)
-  real(dp), public    :: srg_ac_rel = 1.0e-12_dp
-  integer, public     :: srg_ac_stack = 2
-  real(dp), public    :: srg_node_thn = 1.0_dp
-  integer, public     :: srg_node_ordn = 8
-  logical, public     :: srg_full_nodes = .FALSE.   ! once the full node count is used, never go back to the coarse one
-  real(dp), public    :: srg_prev_rms = 1.0e10_dp   ! density criterion of the previous SCF cycle
+  ! Tuning of the continued-fraction fit and of the contour nodes
+  real(dp), parameter :: SRG_AC_REL = 1.0e-12_dp
+  integer, parameter  :: SRG_AC_STACK = 2
+  real(dp), parameter :: SRG_NODE_THN = 1.0_dp
+  integer, parameter  :: SRG_NODE_ORDN = 8
 
 contains
 
@@ -181,77 +179,77 @@ end subroutine srg_lsq_weights
 
 
 !=========================================================================
-subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
+subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
 
   ! Symmetric-even continued fraction of an even function of w from values at arbitrary complex frequencies
   ! after I. Duchemin (beDeft, GPLv3): f = a1 / ( b1 + c1 (z-z1) + ( (z-z1)^2 + d1 ) a2 / ( b2 + ... ) ), z = w^2
 
-  integer, intent(in)      :: nZ
-  complex(dp), intent(in)  :: Zw(nZ)
-  complex(dp), intent(in)  :: F(nZ)
+  integer, intent(in)      :: nz
+  complex(dp), intent(in)  :: zw(nz)
+  complex(dp), intent(in)  :: f(nz)
   integer, intent(in)      :: nblkmax
   integer, intent(out)     :: nblk
   real(dp), intent(out)    :: coef(5, nblkmax)
   !=====
-  integer            :: RSTACK, ISTACK
+  integer            :: rstack, istack
   integer, parameter :: CSTACK = 4
-  real(dp),parameter    :: eps = 1d-16
+  real(dp),parameter    :: eps = 1.0e-16_dp
   real(dp)              :: rel
 
   integer                       :: i,j,k,p,m,nrem(3),ic
-  integer                       :: cls(nZ)
+  integer                       :: cls(nz)
   integer                       :: top(CSTACK,3),ntop(3),stk(3)
-  logical                       :: used(nZ)
-  real(dp)              :: res(nZ),resmax(3),thresh,best,rtot,fk
+  logical                       :: used(nz)
+  real(dp)              :: res(nz),resmax(3),thresh,best,rtot,fk
   real(dp)              :: a,b,c,d,z
   real(dp)              :: abest,bbest,cbest,dbest,zbest
   integer                       :: kbest,pbest,cbest_cls
-  complex(dp)               :: zz(nZ),FF(nZ),GG(nZ),A0(nZ),A1(nZ),B0(nZ),B1(nZ),Sf(nZ)
-  complex(dp)               :: an,bn,A2,B2,Sn,r
+  complex(dp)               :: zz(nz),ff(nz),gg(nz),a0(nz),a1(nz),b0(nz),b1(nz),sf(nz)
+  complex(dp)               :: an,bn,a2,b2,sn
   real(dp)              :: nrm, den, rr
   logical                       :: found
 
-  RSTACK = srg_ac_stack
-  ISTACK = srg_ac_stack
-  rel    = srg_ac_rel
-  stk(1) = RSTACK
-  stk(2) = ISTACK
+  rstack = SRG_AC_STACK
+  istack = SRG_AC_STACK
+  rel    = SRG_AC_REL
+  stk(1) = rstack
+  stk(2) = istack
   stk(3) = CSTACK
 
   ! Classify stamps: 1 = real axis, 2 = imaginary axis, 3 = general complex
 
-  do i=1,nZ
-    if(abs(aimag(Zw(i))) < eps) then
+  do i=1,nz
+    if(ABS(AIMAG(zw(i))) < eps) then
       cls(i) = 1
-    else if(abs(real(Zw(i))) < eps) then
+    else if(ABS(REAL(zw(i))) < eps) then
       cls(i) = 2
     else
       cls(i) = 3
     end if
-    zz(i) = Zw(i)*Zw(i)
+    zz(i) = zw(i)*zw(i)
     if(cls(i) == 3) then
-      FF(i) = F(i)
+      ff(i) = f(i)
     else
-      FF(i) = CMPLX(real(F(i)),0d0, KIND=dp)
-      zz(i) = CMPLX(real(zz(i)),0d0, KIND=dp)
+      ff(i) = CMPLX(REAL(f(i)),0.0_dp, KIND=dp)
+      zz(i) = CMPLX(REAL(zz(i)),0.0_dp, KIND=dp)
     end if
   end do
 
-  GG   = FF
-  A0   = (1d0,0d0)
-  A1   = (0d0,0d0)
-  B0   = (0d0,0d0)
-  B1   = (1d0,0d0)
-  Sf   = (1d0,0d0)
-  used = .false.
+  gg   = ff
+  a0   = (1.0_dp,0.0_dp)
+  a1   = (0.0_dp,0.0_dp)
+  b0   = (0.0_dp,0.0_dp)
+  b1   = (1.0_dp,0.0_dp)
+  sf   = (1.0_dp,0.0_dp)
+  used = .FALSE.
 
 ! Convergence threshold from the initial residuals
 
-  resmax = 0d0
-  do i=1,nZ
-    resmax(cls(i)) = max(resmax(cls(i)),cabs2(FF(i)))
+  resmax = 0.0_dp
+  do i=1,nz
+    resmax(cls(i)) = MAX(resmax(cls(i)),cabs2(ff(i)))
   end do
-  thresh = maxval(resmax)*rel
+  thresh = MAXVAL(resmax)*rel
 
   nblk = 0
 
@@ -260,20 +258,20 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
 !   Residuals of the current convergent for the stamps not yet used
 
     nrem   = 0
-    resmax = 0d0
-    do i=1,nZ
+    resmax = 0.0_dp
+    do i=1,nz
       if(used(i)) then
-        res(i) = -1d0
+        res(i) = -1.0_dp
       else
         nrem(cls(i)) = nrem(cls(i)) + 1
-        den = cabs2(B1(i))
-        if( den > 0d0 ) then
-          res(i) = cabs2(A1(i)-FF(i)*B1(i)) / den
+        den = cabs2(b1(i))
+        if( den > 0.0_dp ) then
+          res(i) = cabs2(a1(i)-ff(i)*b1(i)) / den
         else
-          res(i) = -1d0
+          res(i) = -1.0_dp
         end if
-        if(.not.(res(i) < huge(1d0))) res(i) = -1d0
-        resmax(cls(i)) = max(resmax(cls(i)),res(i))
+        if(.not.(res(i) < HUGE(1.0_dp))) res(i) = -1.0_dp
+        resmax(cls(i)) = MAX(resmax(cls(i)),res(i))
       end if
     end do
 
@@ -286,16 +284,16 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
     ntop = 0
     do ic=1,3
       do m=1,stk(ic)
-        found = .false.
+        found = .FALSE.
         k = 0
-        rtot = 0d0
-        do i=1,nZ
-          if(cls(i) /= ic .or. used(i) .or. res(i) <= 0d0) cycle
-          if(any(top(1:ntop(ic),ic) == i)) cycle
+        rtot = 0.0_dp
+        do i=1,nz
+          if(cls(i) /= ic .or. used(i) .or. res(i) <= 0.0_dp) cycle
+          if(ANY(top(1:ntop(ic),ic) == i)) cycle
           if(res(i) > rtot) then
             rtot  = res(i)
             k     = i
-            found = .true.
+            found = .TRUE.
           end if
         end do
         if(.not.found) exit
@@ -306,11 +304,11 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
 
 !   Try all candidate blocks
 
-    best = 1d301
+    best = 1.0e301_dp
     kbest = 0
     pbest = 0
     cbest_cls = 0
-    abest = 0d0; bbest = 0d0; cbest = 0d0; dbest = 0d0; zbest = 0d0
+    abest = 0.0_dp; bbest = 0.0_dp; cbest = 0.0_dp; dbest = 0.0_dp; zbest = 0.0_dp
 
     do ic=1,2
       if(nrem(ic) < 2) cycle
@@ -318,33 +316,33 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
         do j=i+1,ntop(ic)
           k = top(i,ic)
           p = top(j,ic)
-          a = real(GG(k))*real(GG(p))
-          b = 0.5d0*(real(GG(k))+real(GG(p)))
-          c = -(real(GG(k))-real(GG(p)))/(real(zz(k))-real(zz(p)))
-          d = -(real(zz(k))-real(zz(p)))**2/4d0
-          z = 0.5d0*(real(zz(k))+real(zz(p)))
-          if(abs(a) <= 0d0) cycle
-          fk = 1d0/sqrt(abs(a))
+          a = REAL(gg(k))*REAL(gg(p))
+          b = 0.5_dp*(REAL(gg(k))+REAL(gg(p)))
+          c = -(REAL(gg(k))-REAL(gg(p)))/(REAL(zz(k))-REAL(zz(p)))
+          d = -(REAL(zz(k))-REAL(zz(p)))**2/4.0_dp
+          z = 0.5_dp*(REAL(zz(k))+REAL(zz(p)))
+          if(ABS(a) <= 0.0_dp) cycle
+          fk = 1.0_dp/SQRT(ABS(a))
           a = a*fk
           b = b*fk
           c = c*fk
-          rtot = 0d0
-          do m=1,nZ
+          rtot = 0.0_dp
+          do m=1,nz
             if(used(m) .or. m == k .or. m == p) cycle
-            an = a*Sf(m)
+            an = a*sf(m)
             bn = b + c*(zz(m)-z)
-            A2 = bn*A1(m) + an*A0(m)
-            B2 = bn*B1(m) + an*B0(m)
-            den = cabs2(B2)
-            if( den > 0d0 ) then
-              rr = cabs2(A2 - FF(m)*B2) / den
+            a2 = bn*a1(m) + an*a0(m)
+            b2 = bn*b1(m) + an*b0(m)
+            den = cabs2(b2)
+            if( den > 0.0_dp ) then
+              rr = cabs2(a2 - ff(m)*b2) / den
             else
-              rr = huge(1d0)
+              rr = HUGE(1.0_dp)
             end if
-            if( rr < huge(1d0) ) then
+            if( rr < HUGE(1.0_dp) ) then
               rtot = rtot + rr
             else
-              rtot = rtot + 1d300
+              rtot = rtot + 1.0e300_dp
             end if
           end do
           if(rtot < best) then
@@ -361,33 +359,33 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
     if(nrem(3) >= 1) then
       do i=1,ntop(3)
         k = top(i,3)
-        a = cabs2(GG(k))
-        if(a <= 0d0) cycle
-        b = real(GG(k))
-        c = -aimag(GG(k))/aimag(zz(k))
-        d = aimag(zz(k))**2
-        z = real(zz(k))
-        fk = 1d0/sqrt(abs(a))
+        a = cabs2(gg(k))
+        if(a <= 0.0_dp) cycle
+        b = REAL(gg(k))
+        c = -AIMAG(gg(k))/AIMAG(zz(k))
+        d = AIMAG(zz(k))**2
+        z = REAL(zz(k))
+        fk = 1.0_dp/SQRT(ABS(a))
         a = a*fk
         b = b*fk
         c = c*fk
-        rtot = 0d0
-        do m=1,nZ
+        rtot = 0.0_dp
+        do m=1,nz
           if(used(m) .or. m == k) cycle
-          an = a*Sf(m)
+          an = a*sf(m)
           bn = b + c*(zz(m)-z)
-          A2 = bn*A1(m) + an*A0(m)
-          B2 = bn*B1(m) + an*B0(m)
-          den = cabs2(B2)
-          if( den > 0d0 ) then
-            rr = cabs2(A2 - FF(m)*B2) / den
+          a2 = bn*a1(m) + an*a0(m)
+          b2 = bn*b1(m) + an*b0(m)
+          den = cabs2(b2)
+          if( den > 0.0_dp ) then
+            rr = cabs2(a2 - ff(m)*b2) / den
           else
-            rr = huge(1d0)
+            rr = HUGE(1.0_dp)
           end if
-          if( rr < huge(1d0) ) then
+          if( rr < HUGE(1.0_dp) ) then
             rtot = rtot + rr
           else
-            rtot = rtot + 1d300
+            rtot = rtot + 1.0e300_dp
           end if
         end do
         if(rtot < best) then
@@ -411,29 +409,29 @@ subroutine srg_ac_coeff(nZ, Zw, F, nblkmax, nblk, coef)
     coef(4,nblk) = dbest
     coef(5,nblk) = zbest
 
-    used(kbest) = .true.
-    if(pbest > 0) used(pbest) = .true.
+    used(kbest) = .TRUE.
+    if(pbest > 0) used(pbest) = .TRUE.
 
 !   Update the working arrays of all remaining stamps
 
-    do m=1,nZ
+    do m=1,nz
       if(used(m)) cycle
-      an = abest*Sf(m)
+      an = abest*sf(m)
       bn = bbest + cbest*(zz(m)-zbest)
-      Sn = (zz(m)-zbest)**2 + dbest
-      GG(m) = (abest/GG(m)-bn)/Sn
-      A2 = bn*A1(m) + an*A0(m)
-      B2 = bn*B1(m) + an*B0(m)
-      Sf(m) = Sn
-      A0(m) = A1(m)
-      A1(m) = A2
-      B0(m) = B1(m)
-      B1(m) = B2
-      nrm = 1d0/max(abs(REAL(A1(m),dp))+abs(AIMAG(A1(m))),abs(REAL(B1(m),dp))+abs(AIMAG(B1(m))))
-      A0(m) = A0(m)*nrm
-      A1(m) = A1(m)*nrm
-      B0(m) = B0(m)*nrm
-      B1(m) = B1(m)*nrm
+      sn = (zz(m)-zbest)**2 + dbest
+      gg(m) = (abest/gg(m)-bn)/sn
+      a2 = bn*a1(m) + an*a0(m)
+      b2 = bn*b1(m) + an*b0(m)
+      sf(m) = sn
+      a0(m) = a1(m)
+      a1(m) = a2
+      b0(m) = b1(m)
+      b1(m) = b2
+      nrm = 1.0_dp/MAX(ABS(REAL(a1(m),dp))+ABS(AIMAG(a1(m))),ABS(REAL(b1(m),dp))+ABS(AIMAG(b1(m))))
+      a0(m) = a0(m)*nrm
+      a1(m) = a1(m)*nrm
+      b0(m) = b0(m)*nrm
+      b1(m) = b1(m)*nrm
     end do
 
   end do
@@ -510,47 +508,47 @@ end subroutine srg_ac_eval_nodes
 
 
 !=========================================================================
-subroutine srg_contour_nodes(nOrb, e, flow, delta, Omax, nnodes_max, nnodes, xnode, wnode)
+subroutine srg_contour_nodes(norb, e, flow, delta, omax, nnodes_max, nnodes, xnode, wnode)
 
   ! Gauss-Legendre panels along z = x + i delta for  St_pq = -(1/pi) Im int dx K_s(e_p - z, e_q - z) Sigma_c,pq(z)
   ! fine panels close to the kernel centres (e_p+e_q)/2, coarser panels in the pole region, growing panels outside
 
-  integer, intent(in)   :: nOrb, nnodes_max
-  real(dp), intent(in)  :: e(nOrb), flow, delta, Omax
+  integer, intent(in)   :: norb, nnodes_max
+  real(dp), intent(in)  :: e(norb), flow, delta, omax
   integer, intent(out)  :: nnodes
   real(dp), intent(out) :: xnode(nnodes_max), wnode(nnodes_max)
   !=====
-  integer,parameter             :: ordF = 10
-  integer                       :: ordN
-  real(dp)              :: thN, thF = 3d0, gfar = 0.3d0, Lext = 500d0
+  integer,parameter             :: ORDF = 10
+  integer                       :: ordn
+  real(dp)              :: thn, thf = 3.0_dp, gfar = 0.3_dp, lext = 500.0_dp
   integer                       :: p,q,npair,i,k,nz,ord
-  real(dp)              :: Rn,elo,ehi,x,w,xa,xb,dist,xs,xe
-  real(dp),allocatable  :: tN(:),wN(:)
-  real(dp)              :: tF(ordF),wF(ordF)
+  real(dp)              :: rn,elo,ehi,x,w,xa,xb,dist,xs,xe
+  real(dp),allocatable  :: tn(:),wn(:)
+  real(dp)              :: tf(ORDF),wf(ORDF)
   real(dp),allocatable  :: zlo(:),zhi(:),tmp(:)
   logical :: innear
 
 
-  Rn = 3d0/sqrt(flow)
+  rn = 3.0_dp/SQRT(flow)
 
 ! Gauss-Legendre rules on (-1,1)
 
-  ordN = srg_node_ordn
-  thN  = srg_node_thn
-  allocate(tN(ordN), wN(ordN))
-  call coeffs_gausslegint(-1.0_dp, 1.0_dp, tN, wN, ordN)
-  call coeffs_gausslegint(-1.0_dp, 1.0_dp, tF, wF, ordF)
+  ordn = SRG_NODE_ORDN
+  thn  = SRG_NODE_THN
+  allocate(tn(ordn), wn(ordn))
+  call coeffs_gausslegint(-1.0_dp, 1.0_dp, tn, wn, ordn)
+  call coeffs_gausslegint(-1.0_dp, 1.0_dp, tf, wf, ORDF)
 
 ! Near zones: merged intervals around all kernel centres
 
-  npair = nOrb*(nOrb+1)/2
+  npair = norb*(norb+1)/2
   allocate(zlo(npair),zhi(npair),tmp(npair))
   k = 0
-  do p=1,nOrb
-    do q=p,nOrb
+  do p=1,norb
+    do q=p,norb
       k = k + 1
-      zlo(k) = 0.5d0*(e(p)+e(q)) - Rn
-      zhi(k) = 0.5d0*(e(p)+e(q)) + Rn
+      zlo(k) = 0.5_dp*(e(p)+e(q)) - rn
+      zhi(k) = 0.5_dp*(e(p)+e(q)) + rn
     end do
   end do
 ! sort by lower edge (insertion sort)
@@ -566,68 +564,68 @@ subroutine srg_contour_nodes(nOrb, e, flow, delta, Omax, nnodes_max, nnodes, xno
   nz = 1
   do i=2,npair
     if(zlo(i) <= zhi(nz)) then
-      zhi(nz) = max(zhi(nz),zhi(i))
+      zhi(nz) = MAX(zhi(nz),zhi(i))
     else
       nz = nz + 1
       zlo(nz) = zlo(i); zhi(nz) = zhi(i)
     end if
   end do
 
-  elo = minval(e) - Omax
-  ehi = maxval(e) + Omax
-  xs  = elo - Lext
-  xe  = ehi + Lext
+  elo = MINVAL(e) - omax
+  ehi = MAXVAL(e) + omax
+  xs  = elo - lext
+  xe  = ehi + lext
 
 ! Build the panels
 
   nnodes = 0
   x = xs
-  do while(x < xe - 1d-12)
+  do while(x < xe - 1.0e-12_dp)
 
     ! inside a near zone?
-    innear = .false.
+    innear = .FALSE.
     xb = x
     do i=1,nz
-      if(x >= zlo(i)-1d-12 .and. x < zhi(i)-1d-12) then
-        innear = .true.
+      if(x >= zlo(i)-1.0e-12_dp .and. x < zhi(i)-1.0e-12_dp) then
+        innear = .TRUE.
         xb = zhi(i)
         exit
       end if
     end do
 
     if(innear) then
-      w   = thN*delta
-      ord = ordN
+      w   = thn*delta
+      ord = ordn
     else
       ! distance to the pole region
-      dist = 0d0
+      dist = 0.0_dp
       if(x < elo) dist = elo - x
       if(x > ehi) dist = x - ehi
-      w   = max(thF*delta,gfar*dist)
-      ord = ordF
+      w   = MAX(thf*delta,gfar*dist)
+      ord = ORDF
       ! do not step over the start of a near zone
       do i=1,nz
-        if(zlo(i) > x+1d-12 .and. zlo(i) < x+w) w = zlo(i) - x
+        if(zlo(i) > x+1.0e-12_dp .and. zlo(i) < x+w) w = zlo(i) - x
       end do
     end if
 
     xa = x
-    xb = min(x+w,xe)
-    if(innear) xb = min(xb,zhi(i))
+    xb = MIN(x+w,xe)
+    if(innear) xb = MIN(xb,zhi(i))
     if(nnodes + ord > nnodes_max) then
       call die('srg_contour_nodes: too many contour nodes')
     end if
-    if(ord == ordN) then
+    if(ord == ordn) then
       do k=1,ord
         nnodes = nnodes + 1
-        xnode(nnodes) = 0.5d0*(xa+xb) + 0.5d0*(xb-xa)*tN(k)
-        wnode(nnodes) = 0.5d0*(xb-xa)*wN(k)
+        xnode(nnodes) = 0.5_dp*(xa+xb) + 0.5_dp*(xb-xa)*tn(k)
+        wnode(nnodes) = 0.5_dp*(xb-xa)*wn(k)
       end do
     else
       do k=1,ord
         nnodes = nnodes + 1
-        xnode(nnodes) = 0.5d0*(xa+xb) + 0.5d0*(xb-xa)*tF(k)
-        wnode(nnodes) = 0.5d0*(xb-xa)*wF(k)
+        xnode(nnodes) = 0.5_dp*(xa+xb) + 0.5_dp*(xb-xa)*tf(k)
+        wnode(nnodes) = 0.5_dp*(xb-xa)*wf(k)
       end do
     end if
     x = xb

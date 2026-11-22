@@ -371,7 +371,7 @@ m_tdhf_selfenergy.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_basis_set.
 m_srg_contour_tools.o: m_definitions.o m_warning.o m_numerical_tools.o m_srg_contour_tools.f90
 	$(FC_W_OPTS) -c m_srg_contour_tools.f90 $(LIBXC_INCS)
 
-m_gw_selfenergy_srg.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_srg_contour_tools.o \
+m_gw_selfenergy_srg.o: m_definitions.o m_mpi.o m_timing.o m_warning.o m_memory.o m_srg_contour_tools.o m_numerical_tools.o \
                  m_spectral_function.o m_eri_ao_mo.o m_inputparam.o m_selfenergy_tools.o m_gw_selfenergy_srg.f90
 	$(FC_W_OPTS) -c m_gw_selfenergy_srg.f90 $(LIBXC_INCS)
 

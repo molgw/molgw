@@ -1226,6 +1226,15 @@ srg_fit:
     without fits and without storing W (small memory, the nodes are distributed over MPI tasks, the number of nodes is set by srg_nodes_per_delta).
     yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits (srg_dfac, srg_dmax and srg_nblock_max are only used in this case); it needs much more memory and is slower for large systems; the row points are pruned to those within 0.1 Ha of a frequency needed by the residue terms.
 
+srg_stream_w:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: yes
+  comment: EXPERIMENTAL. With srg_method=CONTOUR, srg_fit=no and a single MPI task, does not store W at the imaginary frequencies for all pairs and all intermediate states r.
+    Only the auxiliary-basis matrices Wtilde(i omega) are kept and W is rebuilt one r at a time in the imaginary-axis part. This lowers the peak memory from N^3 npair-sized arrays to the 3-center integrals alone, with the same results and about the same cost.
+
 srg_single_precision:
   family: post
   datatype: yes/no

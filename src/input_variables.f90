@@ -138,6 +138,7 @@
     srg_grid_file,       &
     srg_nblock_max,       &
     srg_fit,       &
+    srg_stream_w,       &
     srg_single_precision,       &
     srg_nodes_per_delta,       &
     srg_nodes_coarse,       &
@@ -417,6 +418,7 @@
  srg_grid_file = ''
  srg_nblock_max = 200
  srg_fit = 'False'
+ srg_stream_w = 'True'
  srg_single_precision = 'True'
  srg_nodes_per_delta = 5.0_dp 
  srg_nodes_coarse = 0.0_dp 

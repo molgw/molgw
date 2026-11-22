@@ -1,0 +1,15 @@
+&molgw
+scf='SRG_QSGW'
+ srg_s=500.0
+ srg_method='CASIDA'
+ tolscf=1.0e-8
+
+ basis='cc-pVDZ'
+ auxil_basis='cc-pVDZ-RI'
+
+ natom=1
+ alpha_mixing=0.5
+ mixing_scheme='simple'
+ nscf=100
+/
+Be 0. 0. 0.

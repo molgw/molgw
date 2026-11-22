@@ -83,6 +83,8 @@ subroutine scf_loop(is_restart, &
   real(dp), allocatable   :: selfenergy_ao(:, :, :)
   integer                 :: istate_srg
   logical                 :: qs_requested, qs_applied, qs_history_reset
+  logical                 :: srg_full_nodes
+  real(dp)                :: srg_scf_rms
   real(dp), allocatable   :: z_srg(:)
   real(dp), allocatable   :: diag_tmp(:, :)
   real(dp), allocatable   :: x_kerker(:)
@@ -135,6 +137,7 @@ subroutine scf_loop(is_restart, &
                    .OR. calc_type%selfenergy_approx == GW_SRG .OR. calc_type%selfenergy_approx == PT2 )
   qs_applied = .FALSE.
   qs_history_reset = .FALSE.
+  srg_full_nodes   = .FALSE.
 
   scf_cycles: do iscf=1, nscf
     write(stdout, '(/,1x,a)') '-------------------------------------------'
@@ -288,11 +291,11 @@ subroutine scf_loop(is_restart, &
 
       if( TRIM(srg_method) == 'CONTOUR' ) then
         allocate(z_srg(nstate))
-        srg_prev_rms = scf_rms
-        if( srg_prev_rms < 0.0_dp ) srg_prev_rms = 1.0e10_dp
+        srg_scf_rms = scf_rms
+        if( srg_scf_rms < 0.0_dp ) srg_scf_rms = 1.0e10_dp
         ! No RPA poles are needed
         call gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, selfenergy_ao, &
-                                          en_gks%rpa, en_gks%gw, z_srg)
+                                          en_gks%rpa, en_gks%gw, z_srg, srg_scf_rms, srg_full_nodes)
         en_gks%total = en_gks%total + en_gks%rpa
         write(stdout, '(/,a,f19.10)') ' RPA Total energy (Ha): ', en_gks%total
         write(stdout, '(a,f19.10)') ' Galitskii-Migdal Total energy (Ha): ', en_gks%total - en_gks%rpa + en_gks%gw

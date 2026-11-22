@@ -172,7 +172,6 @@ end subroutine destroy_scf
 
 !=========================================================================
 subroutine reset_scf_history()
-  implicit none
   !=====
   !=====
 
@@ -438,7 +437,8 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
     else
       do jhist=1, ndiis
         do ihist=1, ndiis
-          corr_matrix(ihist, jhist) = a_matrix_hist(ihist, jhist) / SQRT( a_matrix_hist(ihist, ihist) * a_matrix_hist(jhist, jhist) )
+          corr_matrix(ihist, jhist) = a_matrix_hist(ihist, jhist) &
+                                      / SQRT( a_matrix_hist(ihist, ihist) * a_matrix_hist(jhist, jhist) )
         end do
       end do
       call diagonalize_wo_vectors(' ', corr_matrix, corr_eigval)
@@ -471,6 +471,7 @@ subroutine diis_prediction(s_matrix, x_matrix, p_matrix, ham)
   call invert(a_matrix_inv)
 
   alpha_diis(1:ndiis) = -a_matrix_inv(1:ndiis, ndiis+1)
+  alpha_diis(ndiis+1:) = 0.0_dp
 
   ! Renormalize the coefficients
   ! It should not be needed in principle, but sometimes it is

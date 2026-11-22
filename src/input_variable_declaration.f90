@@ -195,6 +195,8 @@
  integer, protected :: srg_nblock_max
  character(len=3), protected :: srg_fit
  logical, protected :: srg_fit_
+ character(len=3), protected :: srg_stream_w
+ logical, protected :: srg_stream_w_
  character(len=3), protected :: srg_single_precision
  logical, protected :: srg_single_precision_
  real(dp), protected :: srg_nodes_per_delta

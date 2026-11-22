@@ -132,6 +132,7 @@
 [srg_grid_file](#srg_grid_file)
 [srg_nblock_max](#srg_nblock_max)
 [srg_fit](#srg_fit)
+[srg_stream_w](#srg_stream_w)
 [srg_single_precision](#srg_single_precision)
 [srg_nodes_per_delta](#srg_nodes_per_delta)
 [srg_nodes_coarse](#srg_nodes_coarse)
@@ -4308,6 +4309,24 @@ EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, performs the two contracti
 **Description:**
 
 EXPERIMENTAL. Threshold on the density-matrix convergence criterion below which the full srg_nodes_per_delta is used (see srg_nodes_coarse). The switch is one-way, once the full number of nodes is used, it is kept.
+
+
+---
+### srg_stream_w
+
+**experimental**
+
+*Optional*
+
+**Family:** post
+
+**Type:** yes/no
+
+**Default:** True
+
+**Description:**
+
+EXPERIMENTAL. With srg_method=CONTOUR, srg_fit=no and a single MPI task, does not store W at the imaginary frequencies for all pairs and all intermediate states r. Only the auxiliary-basis matrices Wtilde(i omega) are kept and W is rebuilt one r at a time in the imaginary-axis part. This lowers the peak memory from N^3 npair-sized arrays to the 3-center integrals alone, with the same results and about the same cost.
 
 
 ---

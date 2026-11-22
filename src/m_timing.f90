@@ -127,6 +127,7 @@ module m_timing
   ! Post-SCF: self-energies
   type(timer), target :: timer_gw_self
   type(timer), target :: timer_aomo_gw
+  type(timer), target :: timer_srg_wref, timer_srg_fit, timer_srg_contour, timer_srg_residue, timer_srg_imag
   type(timer), target :: timer_pt_self
   type(timer), target :: timer_vertex_selfenergy
   type(timer), target :: timer_mp2_energy
@@ -311,6 +312,11 @@ subroutine init_timers()
   ! Post-SCF: self-energies
   call timer_gw_self%init('GW self-energy')
   call timer_aomo_gw%init('3-center AO to MO transform in GW')
+  call timer_srg_wref%init('SRG: W at the reference frequencies')
+  call timer_srg_fit%init('SRG: continued-fraction fits')
+  call timer_srg_contour%init('SRG: contour integral')
+  call timer_srg_residue%init('SRG: residue part')
+  call timer_srg_imag%init('SRG: imaginary-axis part')
   call timer_pt_self%init('PT self-energy')
   call timer_vertex_selfenergy%init('Vertex corrected self-energy')
   call timer_mp2_energy%init('MP2 energy')
@@ -589,6 +595,11 @@ subroutine output_timers()
   call timer_mbpt_dm%print(1)
   call timer_gw_self%print(1)
   call timer_aomo_gw%print(2)
+  call timer_srg_wref%print(2)
+  call timer_srg_fit%print(2)
+  call timer_srg_contour%print(2)
+  call timer_srg_residue%print(3)
+  call timer_srg_imag%print(3)
   call timer_pt_self%print(1)
   call timer_vertex_selfenergy%print(1)
   call timer_mp2_energy%print(1)

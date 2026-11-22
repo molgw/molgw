@@ -5010,6 +5010,19 @@ be_srg_qsgw_contour_nofit.in:
     -   gKS LUMO energy:
             reference: 1.278325
             tolerance: 0.0001
+be_srg_qsgw_casida_s500.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI at srg_s=500 from the RPA poles, same references as be_srg_qsgw_contour_nofit.in (guards the contour route)
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6145891990
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -8.946599
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 1.278325
+            tolerance: 0.0001
 be_srg_qsgw_contour_nofit_partial.in:
     description: SRG-QSGW Be atom cc-pVDZ with RI, contour integral without fits, stopped after 7 cycles (writes the unconverged-SCF RESTART)
     keywords: [GW]

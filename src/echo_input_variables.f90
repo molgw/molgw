@@ -251,6 +251,7 @@
   write(stdout, '(1x,a32,2x,es16.8)') 'srg_s', srg_s 
   write(stdout, '(1x,a32,6x,a)') 'srg_single_precision', srg_single_precision 
   write(stdout, '(1x,a32,2x,es16.8)') 'srg_stage_tol', srg_stage_tol 
+  write(stdout, '(1x,a32,6x,a)') 'srg_stream_w', srg_stream_w 
   write(stdout, '(1x,a32,2x,es16.8)') 'step_sigma', step_sigma 
   write(stdout, '(1x,a32,2x,es16.8)') 'step_sigma_calc', step_sigma_calc 
   write(stdout, '(1x,a32,6x,a)') 'stopping', TRIM(stopping) 

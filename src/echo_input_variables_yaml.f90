@@ -251,6 +251,7 @@
  write(unit_yaml, '(4x,a,25x,es16.8)') 'srg_s:', srg_s 
  write(unit_yaml, '(4x,a,10x,a)') 'srg_single_precision:', yesno_to_TrueFalse(srg_single_precision) 
  write(unit_yaml, '(4x,a,17x,es16.8)') 'srg_stage_tol:', srg_stage_tol 
+ write(unit_yaml, '(4x,a,18x,a)') 'srg_stream_w:', yesno_to_TrueFalse(srg_stream_w) 
  write(unit_yaml, '(4x,a,20x,es16.8)') 'step_sigma:', step_sigma 
  write(unit_yaml, '(4x,a,15x,es16.8)') 'step_sigma_calc:', step_sigma_calc 
  write(unit_yaml, '(4x,a,22x,a)') 'stopping:', yaml_single_quoted(TRIM(stopping)) 
