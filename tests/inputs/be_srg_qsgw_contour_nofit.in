@@ -6,8 +6,8 @@ scf='SRG_QSGW'
  srg_nomega=8
  tolscf=1.0e-8
 
- basis='cc-pVDZ'
- auxil_basis='cc-pVDZ-RI'
+ basis='6-31G'
+ auxil_basis='auto'
 
  natom=1
  nscf=100
