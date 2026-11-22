@@ -1,7 +1,7 @@
 &molgw
 scf='SRG_QSGW'
  srg_s=10.0
- srg_method='POLES'
+ srg_method='CASIDA'
  tolscf=1.0e-10
 
  basis='cc-pVDZ'

@@ -1599,7 +1599,7 @@ be_qsgw_ri.in:
     -   gKS LUMO energy:
             reference: 1.282521
             tolerance: 0.0001
-be_srg_qsgw_poles.in:
+be_srg_qsgw_casida.in:
     description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the RPA poles
     keywords: [GW]
     checks:

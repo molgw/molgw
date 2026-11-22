@@ -1090,7 +1090,7 @@ subroutine read_inputfile_namelist()
   if( calc_type%selfenergy_approx == GW_SRG ) then
     if( srg_s <= 0.0_dp ) call die('SRG_QSGW requires srg_s > 0')
     select case(TRIM(srg_method))
-    case('POLES')
+    case('CASIDA')
     case('CONTOUR')
       if( srg_nomega < 4 ) call die('srg_method=CONTOUR requires srg_nomega >= 4')
       if( srg_dfac <= 0.0_dp .OR. srg_dmax <= 0.0_dp ) call die('srg_dfac and srg_dmax must be positive')
@@ -1099,7 +1099,7 @@ subroutine read_inputfile_namelist()
       if( srg_s < 50.0_dp .AND. srg_nomega < 16 .AND. LEN_TRIM(srg_grid_file) == 0 ) &
         call issue_warning('srg_method=CONTOUR with small srg_s is inaccurate with few frequencies: consider srg_nomega >= 16')
     case default
-      call die('srg_method must be POLES or CONTOUR')
+      call die('srg_method must be CASIDA or CONTOUR')
     end select
   end if
   if( nexcitation /=0 .AND. calc_type%is_gw ) then
