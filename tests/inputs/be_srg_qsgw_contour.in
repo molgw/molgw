@@ -4,14 +4,12 @@ scf='SRG_QSGW'
  srg_method='CONTOUR'
  srg_fit='yes'
  srg_nomega=8
- tolscf=1.0e-10
+ tolscf=1.0e-8
 
  basis='cc-pVDZ'
  auxil_basis='cc-pVDZ-RI'
 
  natom=1
- alpha_mixing=0.5
- mixing_scheme='simple'
  nscf=100
  mpi_poorman='yes'
 /

@@ -196,7 +196,7 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
   real(dp),parameter    :: eps = 1.0e-16_dp
   real(dp)              :: rel
 
-  integer                       :: i,j,k,p,m,nrem(3),ic
+  integer                       :: istamp,jstamp,kstamp,pstamp,mstamp,nrem(3),ic
   integer                       :: cls(nz)
   integer                       :: top(CSTACK,3),ntop(3),stk(3)
   logical                       :: used(nz)
@@ -218,20 +218,20 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
 
   ! Classify stamps: 1 = real axis, 2 = imaginary axis, 3 = general complex
 
-  do i=1,nz
-    if(ABS(AIMAG(zw(i))) < eps) then
-      cls(i) = 1
-    else if(ABS(REAL(zw(i))) < eps) then
-      cls(i) = 2
+  do istamp=1,nz
+    if(ABS(AIMAG(zw(istamp))) < eps) then
+      cls(istamp) = 1
+    else if(ABS(REAL(zw(istamp))) < eps) then
+      cls(istamp) = 2
     else
-      cls(i) = 3
+      cls(istamp) = 3
     end if
-    zz(i) = zw(i)*zw(i)
-    if(cls(i) == 3) then
-      ff(i) = f(i)
+    zz(istamp) = zw(istamp)*zw(istamp)
+    if(cls(istamp) == 3) then
+      ff(istamp) = f(istamp)
     else
-      ff(i) = CMPLX(REAL(f(i)),0.0_dp, KIND=dp)
-      zz(i) = CMPLX(REAL(zz(i)),0.0_dp, KIND=dp)
+      ff(istamp) = CMPLX(REAL(f(istamp)),0.0_dp, KIND=dp)
+      zz(istamp) = CMPLX(REAL(zz(istamp)),0.0_dp, KIND=dp)
     end if
   end do
 
@@ -246,8 +246,8 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
 ! Convergence threshold from the initial residuals
 
   resmax = 0.0_dp
-  do i=1,nz
-    resmax(cls(i)) = MAX(resmax(cls(i)),cabs2(ff(i)))
+  do istamp=1,nz
+    resmax(cls(istamp)) = MAX(resmax(cls(istamp)),cabs2(ff(istamp)))
   end do
   thresh = MAXVAL(resmax)*rel
 
@@ -259,46 +259,46 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
 
     nrem   = 0
     resmax = 0.0_dp
-    do i=1,nz
-      if(used(i)) then
-        res(i) = -1.0_dp
+    do istamp=1,nz
+      if(used(istamp)) then
+        res(istamp) = -1.0_dp
       else
-        nrem(cls(i)) = nrem(cls(i)) + 1
-        den = cabs2(b1(i))
+        nrem(cls(istamp)) = nrem(cls(istamp)) + 1
+        den = cabs2(b1(istamp))
         if( den > 0.0_dp ) then
-          res(i) = cabs2(a1(i)-ff(i)*b1(i)) / den
+          res(istamp) = cabs2(a1(istamp)-ff(istamp)*b1(istamp)) / den
         else
-          res(i) = -1.0_dp
+          res(istamp) = -1.0_dp
         end if
-        if(.not.(res(i) < HUGE(1.0_dp))) res(i) = -1.0_dp
-        resmax(cls(i)) = MAX(resmax(cls(i)),res(i))
+        if(.NOT.(res(istamp) < HUGE(1.0_dp))) res(istamp) = -1.0_dp
+        resmax(cls(istamp)) = MAX(resmax(cls(istamp)),res(istamp))
       end if
     end do
 
-    if(.not.( (resmax(1) > thresh .and. nrem(1) >= 2) .or. &
-              (resmax(2) > thresh .and. nrem(2) >= 2) .or. &
-              (resmax(3) > thresh .and. nrem(3) >= 1) )) exit
+    if(.NOT.( (resmax(1) > thresh .AND. nrem(1) >= 2) .OR. &
+              (resmax(2) > thresh .AND. nrem(2) >= 2) .OR. &
+              (resmax(3) > thresh .AND. nrem(3) >= 1) )) exit
 
 !   Collect the stamps with the largest residual in each class
 
     ntop = 0
     do ic=1,3
-      do m=1,stk(ic)
+      do mstamp=1,stk(ic)
         found = .FALSE.
-        k = 0
+        kstamp = 0
         rtot = 0.0_dp
-        do i=1,nz
-          if(cls(i) /= ic .or. used(i) .or. res(i) <= 0.0_dp) cycle
-          if(ANY(top(1:ntop(ic),ic) == i)) cycle
-          if(res(i) > rtot) then
-            rtot  = res(i)
-            k     = i
+        do istamp=1,nz
+          if(cls(istamp) /= ic .OR. used(istamp) .OR. res(istamp) <= 0.0_dp) cycle
+          if(ANY(top(1:ntop(ic),ic) == istamp)) cycle
+          if(res(istamp) > rtot) then
+            rtot  = res(istamp)
+            kstamp     = istamp
             found = .TRUE.
           end if
         end do
-        if(.not.found) exit
+        if(.NOT.found) exit
         ntop(ic) = ntop(ic) + 1
-        top(ntop(ic),ic) = k
+        top(ntop(ic),ic) = kstamp
       end do
     end do
 
@@ -312,30 +312,30 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
 
     do ic=1,2
       if(nrem(ic) < 2) cycle
-      do i=1,ntop(ic)
-        do j=i+1,ntop(ic)
-          k = top(i,ic)
-          p = top(j,ic)
-          a = REAL(gg(k))*REAL(gg(p))
-          b = 0.5_dp*(REAL(gg(k))+REAL(gg(p)))
-          c = -(REAL(gg(k))-REAL(gg(p)))/(REAL(zz(k))-REAL(zz(p)))
-          d = -(REAL(zz(k))-REAL(zz(p)))**2/4.0_dp
-          z = 0.5_dp*(REAL(zz(k))+REAL(zz(p)))
+      do istamp=1,ntop(ic)
+        do jstamp=istamp+1,ntop(ic)
+          kstamp = top(istamp,ic)
+          pstamp = top(jstamp,ic)
+          a = REAL(gg(kstamp))*REAL(gg(pstamp))
+          b = 0.5_dp*(REAL(gg(kstamp))+REAL(gg(pstamp)))
+          c = -(REAL(gg(kstamp))-REAL(gg(pstamp)))/(REAL(zz(kstamp))-REAL(zz(pstamp)))
+          d = -(REAL(zz(kstamp))-REAL(zz(pstamp)))**2/4.0_dp
+          z = 0.5_dp*(REAL(zz(kstamp))+REAL(zz(pstamp)))
           if(ABS(a) <= 0.0_dp) cycle
           fk = 1.0_dp/SQRT(ABS(a))
           a = a*fk
           b = b*fk
           c = c*fk
           rtot = 0.0_dp
-          do m=1,nz
-            if(used(m) .or. m == k .or. m == p) cycle
-            an = a*sf(m)
-            bn = b + c*(zz(m)-z)
-            a2 = bn*a1(m) + an*a0(m)
-            b2 = bn*b1(m) + an*b0(m)
+          do mstamp=1,nz
+            if(used(mstamp) .OR. mstamp == kstamp .OR. mstamp == pstamp) cycle
+            an = a*sf(mstamp)
+            bn = b + c*(zz(mstamp)-z)
+            a2 = bn*a1(mstamp) + an*a0(mstamp)
+            b2 = bn*b1(mstamp) + an*b0(mstamp)
             den = cabs2(b2)
             if( den > 0.0_dp ) then
-              rr = cabs2(a2 - ff(m)*b2) / den
+              rr = cabs2(a2 - ff(mstamp)*b2) / den
             else
               rr = HUGE(1.0_dp)
             end if
@@ -347,8 +347,8 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
           end do
           if(rtot < best) then
             best = rtot
-            kbest = k
-            pbest = p
+            kbest = kstamp
+            pbest = pstamp
             cbest_cls = ic
             abest = a; bbest = b; cbest = c; dbest = d; zbest = z
           end if
@@ -357,28 +357,28 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
     end do
 
     if(nrem(3) >= 1) then
-      do i=1,ntop(3)
-        k = top(i,3)
-        a = cabs2(gg(k))
+      do istamp=1,ntop(3)
+        kstamp = top(istamp,3)
+        a = cabs2(gg(kstamp))
         if(a <= 0.0_dp) cycle
-        b = REAL(gg(k))
-        c = -AIMAG(gg(k))/AIMAG(zz(k))
-        d = AIMAG(zz(k))**2
-        z = REAL(zz(k))
+        b = REAL(gg(kstamp))
+        c = -AIMAG(gg(kstamp))/AIMAG(zz(kstamp))
+        d = AIMAG(zz(kstamp))**2
+        z = REAL(zz(kstamp))
         fk = 1.0_dp/SQRT(ABS(a))
         a = a*fk
         b = b*fk
         c = c*fk
         rtot = 0.0_dp
-        do m=1,nz
-          if(used(m) .or. m == k) cycle
-          an = a*sf(m)
-          bn = b + c*(zz(m)-z)
-          a2 = bn*a1(m) + an*a0(m)
-          b2 = bn*b1(m) + an*b0(m)
+        do mstamp=1,nz
+          if(used(mstamp) .OR. mstamp == kstamp) cycle
+          an = a*sf(mstamp)
+          bn = b + c*(zz(mstamp)-z)
+          a2 = bn*a1(mstamp) + an*a0(mstamp)
+          b2 = bn*b1(mstamp) + an*b0(mstamp)
           den = cabs2(b2)
           if( den > 0.0_dp ) then
-            rr = cabs2(a2 - ff(m)*b2) / den
+            rr = cabs2(a2 - ff(mstamp)*b2) / den
           else
             rr = HUGE(1.0_dp)
           end if
@@ -390,7 +390,7 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
         end do
         if(rtot < best) then
           best = rtot
-          kbest = k
+          kbest = kstamp
           pbest = 0
           cbest_cls = 3
           abest = a; bbest = b; cbest = c; dbest = d; zbest = z
@@ -414,24 +414,24 @@ subroutine srg_ac_coeff(nz, zw, f, nblkmax, nblk, coef)
 
 !   Update the working arrays of all remaining stamps
 
-    do m=1,nz
-      if(used(m)) cycle
-      an = abest*sf(m)
-      bn = bbest + cbest*(zz(m)-zbest)
-      sn = (zz(m)-zbest)**2 + dbest
-      gg(m) = (abest/gg(m)-bn)/sn
-      a2 = bn*a1(m) + an*a0(m)
-      b2 = bn*b1(m) + an*b0(m)
-      sf(m) = sn
-      a0(m) = a1(m)
-      a1(m) = a2
-      b0(m) = b1(m)
-      b1(m) = b2
-      nrm = 1.0_dp/MAX(ABS(REAL(a1(m),dp))+ABS(AIMAG(a1(m))),ABS(REAL(b1(m),dp))+ABS(AIMAG(b1(m))))
-      a0(m) = a0(m)*nrm
-      a1(m) = a1(m)*nrm
-      b0(m) = b0(m)*nrm
-      b1(m) = b1(m)*nrm
+    do mstamp=1,nz
+      if(used(mstamp)) cycle
+      an = abest*sf(mstamp)
+      bn = bbest + cbest*(zz(mstamp)-zbest)
+      sn = (zz(mstamp)-zbest)**2 + dbest
+      gg(mstamp) = (abest/gg(mstamp)-bn)/sn
+      a2 = bn*a1(mstamp) + an*a0(mstamp)
+      b2 = bn*b1(mstamp) + an*b0(mstamp)
+      sf(mstamp) = sn
+      a0(mstamp) = a1(mstamp)
+      a1(mstamp) = a2
+      b0(mstamp) = b1(mstamp)
+      b1(mstamp) = b2
+      nrm = 1.0_dp/MAX(ABS(REAL(a1(mstamp),dp))+ABS(AIMAG(a1(mstamp))),ABS(REAL(b1(mstamp),dp))+ABS(AIMAG(b1(mstamp))))
+      a0(mstamp) = a0(mstamp)*nrm
+      a1(mstamp) = a1(mstamp)*nrm
+      b0(mstamp) = b0(mstamp)*nrm
+      b1(mstamp) = b1(mstamp)*nrm
     end do
 
   end do
@@ -521,7 +521,7 @@ subroutine srg_contour_nodes(norb, e, flow, delta, omax, nnodes_max, nnodes, xno
   integer,parameter             :: ORDF = 10
   integer                       :: ordn
   real(dp)              :: thn, thf = 3.0_dp, gfar = 0.3_dp, lext = 500.0_dp
-  integer                       :: p,q,npair,i,k,nz,ord
+  integer                       :: pstate,qstate,npair,ipair,jpair,izone,inode,nz,ord
   real(dp)              :: rn,elo,ehi,x,w,xa,xb,dist,xs,xe
   real(dp),allocatable  :: tn(:),wn(:)
   real(dp)              :: tf(ORDF),wf(ORDF)
@@ -543,31 +543,31 @@ subroutine srg_contour_nodes(norb, e, flow, delta, omax, nnodes_max, nnodes, xno
 
   npair = norb*(norb+1)/2
   allocate(zlo(npair),zhi(npair),tmp(npair))
-  k = 0
-  do p=1,norb
-    do q=p,norb
-      k = k + 1
-      zlo(k) = 0.5_dp*(e(p)+e(q)) - rn
-      zhi(k) = 0.5_dp*(e(p)+e(q)) + rn
+  ipair = 0
+  do pstate=1,norb
+    do qstate=pstate,norb
+      ipair = ipair + 1
+      zlo(ipair) = 0.5_dp*(e(pstate)+e(qstate)) - rn
+      zhi(ipair) = 0.5_dp*(e(pstate)+e(qstate)) + rn
     end do
   end do
 ! sort by lower edge (insertion sort)
-  do i=2,npair
-    xa = zlo(i); xb = zhi(i); k = i-1
-    do while(k >= 1)
-      if(zlo(k) <= xa) exit
-      zlo(k+1) = zlo(k); zhi(k+1) = zhi(k); k = k-1
+  do ipair=2,npair
+    xa = zlo(ipair); xb = zhi(ipair); jpair = ipair-1
+    do while(jpair >= 1)
+      if(zlo(jpair) <= xa) exit
+      zlo(jpair+1) = zlo(jpair); zhi(jpair+1) = zhi(jpair); jpair = jpair-1
     end do
-    zlo(k+1) = xa; zhi(k+1) = xb
+    zlo(jpair+1) = xa; zhi(jpair+1) = xb
   end do
 ! merge
   nz = 1
-  do i=2,npair
-    if(zlo(i) <= zhi(nz)) then
-      zhi(nz) = MAX(zhi(nz),zhi(i))
+  do ipair=2,npair
+    if(zlo(ipair) <= zhi(nz)) then
+      zhi(nz) = MAX(zhi(nz),zhi(ipair))
     else
       nz = nz + 1
-      zlo(nz) = zlo(i); zhi(nz) = zhi(i)
+      zlo(nz) = zlo(ipair); zhi(nz) = zhi(ipair)
     end if
   end do
 
@@ -585,10 +585,10 @@ subroutine srg_contour_nodes(norb, e, flow, delta, omax, nnodes_max, nnodes, xno
     ! inside a near zone?
     innear = .FALSE.
     xb = x
-    do i=1,nz
-      if(x >= zlo(i)-1.0e-12_dp .and. x < zhi(i)-1.0e-12_dp) then
+    do izone=1,nz
+      if(x >= zlo(izone)-1.0e-12_dp .AND. x < zhi(izone)-1.0e-12_dp) then
         innear = .TRUE.
-        xb = zhi(i)
+        xb = zhi(izone)
         exit
       end if
     end do
@@ -604,28 +604,28 @@ subroutine srg_contour_nodes(norb, e, flow, delta, omax, nnodes_max, nnodes, xno
       w   = MAX(thf*delta,gfar*dist)
       ord = ORDF
       ! do not step over the start of a near zone
-      do i=1,nz
-        if(zlo(i) > x+1.0e-12_dp .and. zlo(i) < x+w) w = zlo(i) - x
+      do izone=1,nz
+        if(zlo(izone) > x+1.0e-12_dp .AND. zlo(izone) < x+w) w = zlo(izone) - x
       end do
     end if
 
     xa = x
     xb = MIN(x+w,xe)
-    if(innear) xb = MIN(xb,zhi(i))
+    if(innear) xb = MIN(xb,zhi(izone))
     if(nnodes + ord > nnodes_max) then
       call die('srg_contour_nodes: too many contour nodes')
     end if
     if(ord == ordn) then
-      do k=1,ord
+      do inode=1,ord
         nnodes = nnodes + 1
-        xnode(nnodes) = 0.5_dp*(xa+xb) + 0.5_dp*(xb-xa)*tn(k)
-        wnode(nnodes) = 0.5_dp*(xb-xa)*wn(k)
+        xnode(nnodes) = 0.5_dp*(xa+xb) + 0.5_dp*(xb-xa)*tn(inode)
+        wnode(nnodes) = 0.5_dp*(xb-xa)*wn(inode)
       end do
     else
-      do k=1,ord
+      do inode=1,ord
         nnodes = nnodes + 1
-        xnode(nnodes) = 0.5_dp*(xa+xb) + 0.5_dp*(xb-xa)*tf(k)
-        wnode(nnodes) = 0.5_dp*(xb-xa)*wf(k)
+        xnode(nnodes) = 0.5_dp*(xa+xb) + 0.5_dp*(xb-xa)*tf(inode)
+        wnode(nnodes) = 0.5_dp*(xb-xa)*wf(inode)
       end do
     end if
     x = xb

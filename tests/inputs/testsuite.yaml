@@ -5028,16 +5028,16 @@ be_srg_qsgw_contour_nofit_partial.in:
     keywords: [GW]
     checks:
     -   RPA Total energy:
-            reference: -14.6151031990
+            reference: -14.6151041382
             tolerance: 1.0e-05
     -   Galitskii-Migdal Total energy:
-            reference: -14.6491495847
+            reference: -14.6491500399
             tolerance: 1.0e-05
     -   gKS HOMO energy:
-            reference: -8.996910
+            reference: -8.955520
             tolerance: 0.001
     -   gKS LUMO energy:
-            reference: 1.210370
+            reference: 1.279652
             tolerance: 0.001
 be_srg_qsgw_contour_nofit_restart.in:
     description: SRG-QSGW Be atom cc-pVDZ with RI, contour integral without fits, restarted from the unconverged-SCF RESTART and converged

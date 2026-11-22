@@ -10,8 +10,6 @@ scf='SRG_QSGW'
  auxil_basis='cc-pVDZ-RI'
 
  natom=1
- alpha_mixing=0.5
- mixing_scheme='simple'
  nscf=100
  mpi_poorman='yes'
  read_restart='yes'

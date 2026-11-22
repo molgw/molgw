@@ -562,7 +562,7 @@ subroutine srg_contour_direct(nstate, nocc, ee, delta, flow, nfreq, omtest, pinv
   ! in the variable a = x + i delta (z = a + e_r) with Gauss panels that end exactly at x = 0,
   ! where the sign of the weights switches.
   ! Wtilde(a) does not depend on r: one solve per node serves all pairs and all r and W is never stored.
-  ! The nodes are dense up to 1.1 max(de), then panels grow geometrically.
+  ! The nodes are dense up to 1.1 times the largest RPA pole, then panels grow geometrically.
 
   integer, intent(in)      :: nstate, nocc, nfreq
   real(dp), intent(in)     :: ee(:), delta, flow, omtest(:), pinv(:, :)
@@ -576,7 +576,7 @@ subroutine srg_contour_direct(nstate, nocc, ee, delta, flow, nfreq, omtest, pinv
   integer                  :: npair, nloc, npan_dense, ntailpan, nnode, jnode, inode, ipanel, i0
   integer                  :: ipair, pstate, qstate, rstate, ir_loc, nb, ng2, knode
   integer, allocatable     :: pidx(:), qidx(:)
-  real(dp)                 :: xstruct, xlo, xhi, width, x
+  real(dp)                 :: xstruct, xlo, xhi, width, x, ommax
   real(dp), allocatable    :: xn(:), wn(:), wblk(:), sgn(:)
   complex(dp)              :: a1, a2, xx, phi, gz, ww, acc, accz
   complex(dp), allocatable :: wpq(:, :), av(:), aarg(:, :), earg(:, :), aa(:), zk(:, :), sigt(:, :), dl(:, :), eblk(:, :), wr(:, :)
@@ -596,7 +596,8 @@ subroutine srg_contour_direct(nstate, nocc, ee, delta, flow, nfreq, omtest, pinv
   end do
 
   ! Nodes: dense Gauss panels of width PANEL*delta up to xstruct, then growing panels
-  xstruct = 1.1_dp * MAXVAL(de)
+  ommax   = srg_largest_pole(bt, de, docc)
+  xstruct = 1.1_dp * MAX( MAXVAL(de), ommax )
   nloc = MAX(2, NINT(nodes_per_delta * PANEL))
   npan_dense = CEILING( xstruct / (PANEL * delta) )
   ntailpan = 0
@@ -782,6 +783,45 @@ subroutine srg_contour_direct(nstate, nocc, ee, delta, flow, nfreq, omtest, pinv
   call timer_srg_imag%stop()
 
 end subroutine srg_contour_direct
+
+
+!=========================================================================
+function srg_largest_pole(bt, de, docc) result(ommax)
+
+  ! Upper bound of the largest RPA pole: Omega^2 <= max(de)^2 + lambda_max(B 2 docc de B^T), lambda_max by power iteration.
+  ! With strong coupling the poles move above max(de).
+  real(dp), intent(in) :: bt(:, :), de(:), docc(:)
+  real(dp)             :: ommax
+  !=====
+  integer, parameter   :: NITER=60
+  real(dp), parameter  :: MARGIN=1.05_dp
+  integer              :: naux, ntrans, iter, iaux
+  real(dp)             :: lambda, lambda_old, nrm
+  real(dp), allocatable :: vv(:), tt(:)
+  !=====
+
+  naux   = SIZE(bt, DIM=1)
+  ntrans = SIZE(bt, DIM=2)
+  allocate(vv(naux), tt(ntrans))
+  do iaux=1, naux
+    vv(iaux) = 1.0_dp + 0.01_dp * MODULO(7 * iaux, 13)
+  end do
+  vv(:) = vv(:) / NORM2(vv)
+  lambda = 0.0_dp
+  do iter=1, NITER
+    lambda_old = lambda
+    tt(:) = 2.0_dp * ABS(docc(:)) * de(:) * MATMUL(vv, bt)
+    vv(:) = MATMUL(bt, tt)
+    nrm = NORM2(vv)
+    lambda = nrm
+    if( nrm < 1.0e-300_dp ) exit
+    vv(:) = vv(:) / nrm
+    if( iter > 3 .AND. ABS(lambda - lambda_old) < 1.0e-4_dp * lambda ) exit
+  end do
+  deallocate(vv, tt)
+  ommax = SQRT( MAXVAL(de)**2 + MARGIN * lambda )
+
+end function srg_largest_pole
 
 
 !=========================================================================
