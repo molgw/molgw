@@ -30,6 +30,7 @@ module m_scf_loop
   use m_linear_response
   use m_restart
   use m_gw_selfenergy_analytic
+  use m_gw_selfenergy_srg
   use m_pt_selfenergy
   use m_kerker
 
@@ -80,6 +81,11 @@ subroutine scf_loop(is_restart, &
   real(dp), allocatable   :: hamiltonian_xc(:, :, :)
   real(dp), allocatable   :: hamiltonian_pbealpha(:, :)
   real(dp), allocatable   :: selfenergy_ao(:, :, :)
+  integer                 :: istate_srg
+  logical                 :: qs_requested, qs_applied, qs_history_reset
+  logical                 :: srg_full_nodes
+  real(dp)                :: srg_scf_rms
+  real(dp), allocatable   :: z_srg(:)
   real(dp), allocatable   :: diag_tmp(:, :)
   real(dp), allocatable   :: x_kerker(:)
   real(dp), allocatable   :: ham_kerker(:, :)
@@ -126,6 +132,13 @@ subroutine scf_loop(is_restart, &
   !
   ! Start the big scf loop
   !
+  qs_requested = calc_type%selfenergy_technique == QS .AND. &
+                 ( calc_type%selfenergy_approx == GW .OR. calc_type%selfenergy_approx == COHSEX &
+                   .OR. calc_type%selfenergy_approx == GW_SRG .OR. calc_type%selfenergy_approx == PT2 )
+  qs_applied = .FALSE.
+  qs_history_reset = .FALSE.
+  srg_full_nodes   = .FALSE.
+
   scf_cycles: do iscf=1, nscf
     write(stdout, '(/,1x,a)') '-------------------------------------------'
     write(stdout, '(a,1x,i4,/)') ' *** SCF cycle No:', iscf
@@ -239,6 +252,7 @@ subroutine scf_loop(is_restart, &
         .AND. calc_type%selfenergy_technique == QS  &
         .AND. ( iscf > 5 .OR. is_restart ) ) then
 
+      qs_applied = .TRUE.
 
       call wpol%init(nstate, occupation, 0)
       call wpol%enforce_approximation('RPA')
@@ -265,9 +279,65 @@ subroutine scf_loop(is_restart, &
     end if
 
     !
+    ! SRG-QSGW self energy
+    !
+    if( calc_type%selfenergy_approx == GW_SRG .AND. calc_type%selfenergy_technique == QS &
+        .AND. ( iscf > 5 .OR. is_restart ) ) then
+
+      qs_applied = .TRUE.
+
+      call selfenergy_set_state_range(nstate, occupation, range='all')
+      allocate(selfenergy_ao(basis%nbf, basis%nbf, nspin))
+
+      if( TRIM(srg_method) == 'CONTOUR' ) then
+        allocate(z_srg(nstate))
+        srg_scf_rms = scf_rms
+        if( srg_scf_rms < 0.0_dp ) srg_scf_rms = 1.0e10_dp
+        ! No RPA poles are needed
+        call gw_selfenergy_srg_contour_qs(occupation, energy, c_matrix, s_matrix, selfenergy_ao, &
+                                          en_gks%rpa, en_gks%gw, z_srg, srg_scf_rms, srg_full_nodes)
+        en_gks%total = en_gks%total + en_gks%rpa
+        write(stdout, '(/,a,f19.10)') ' RPA Total energy (Ha): ', en_gks%total
+        write(stdout, '(a,f19.10)') ' Galitskii-Migdal Total energy (Ha): ', en_gks%total - en_gks%rpa + en_gks%gw
+        write(stdout, '(a,2f19.10)') ' RPA and Galitskii-Migdal correlation energies (Ha): ', en_gks%rpa, en_gks%gw
+        write(stdout, '(/,1x,a)') 'SRG quasiparticle renormalization factors Z'
+        do istate_srg=1, nstate
+          write(stdout, '(1x,i5,2x,f12.6)') istate_srg, z_srg(istate_srg)
+        end do
+        deallocate(z_srg)
+      else
+        call wpol%init(nstate, occupation, 0)
+        call wpol%enforce_approximation('RPA')
+        call polarizability(basis, occupation, energy, c_matrix, wpol, en_rpa=en_gks%rpa, en_gw=en_gks%gw)
+
+        if( ABS(en_gks%rpa) > 1.e-6_dp) then
+          en_gks%total = en_gks%total + en_gks%rpa
+          write(stdout, '(/,a,f19.10)') ' RPA Total energy (Ha): ', en_gks%total
+        end if
+
+        allocate(z_srg(nstate))
+        call gw_selfenergy_srg_qs(occupation, energy, c_matrix, s_matrix, wpol, selfenergy_ao, z_srg)
+        call wpol%destroy()
+        write(stdout, '(/,1x,a)') 'SRG quasiparticle renormalization factors Z'
+        do istate_srg=1, nstate
+          write(stdout, '(1x,i5,2x,f12.6)') istate_srg, z_srg(istate_srg)
+        end do
+        deallocate(z_srg)
+      end if
+
+      call dump_out_matrix(.FALSE., '=== Self-energy ===', selfenergy_ao)
+
+      hamiltonian_xc(:, :, :) = hamiltonian_xc(:, :, :) + selfenergy_ao(:, :, :)
+      deallocate(selfenergy_ao)
+
+    end if
+
+    !
     ! QSPT2
     !
     if( calc_type%selfenergy_approx == PT2 .AND. calc_type%selfenergy_technique == QS .AND. ( iscf > 5 .OR. is_restart ) ) then
+
+      qs_applied = .TRUE.
 
       !
       ! Set the range of states on which to evaluate the self-energy
@@ -325,6 +395,11 @@ subroutine scf_loop(is_restart, &
     end if
 
     ! DIIS or simple mixing on the hamiltonian
+    ! The mixing history built without the QS self-energy is not consistent with it
+    if( qs_applied .AND. .NOT. qs_history_reset ) then
+      call reset_scf_history()
+      qs_history_reset = .TRUE.
+    end if
     if( ALLOCATED(x_kerker) ) then
       call hamiltonian_prediction(s_matrix, x_matrix, p_matrix, hamiltonian, en_gks%total, &
                                   x_aux=x_kerker, ham_kerker=ham_kerker)
@@ -391,14 +466,23 @@ subroutine scf_loop(is_restart, &
 
 
     scf_has_converged = check_converged(p_matrix)
+    if( scf_has_converged .AND. qs_requested .AND. .NOT. qs_applied ) then
+      write(stdout, '(1x,a,/)') 'The QS self-energy has not been applied yet: the SCF continues'
+      scf_has_converged = .FALSE.
+    end if
     inquire(file='STOP', exist=stopfile_found)
 
     if( scf_has_converged .OR. stopfile_found ) exit
 
     !
     ! Write down a "small" RESTART file at each step
+    ! Self-consistent methods that need empty states keep all the states
     if( print_restart_ ) then
-      call write_restart(SMALL_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+      if( qs_requested ) then
+        call write_restart(SCF_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+      else
+        call write_restart(SMALL_RESTART, 'RESTART', basis, occupation, c_matrix, energy)
+      end if
     end if
 
 

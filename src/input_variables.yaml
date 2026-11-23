@@ -1176,6 +1176,130 @@ nomega_chi_real:
   default: 2
   comment: Sets the number of frequencies for the response function on the real axis in contour deformation technique.
 
+srg_s:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 500.0
+  comment: EXPERIMENTAL. Sets the flow parameter s (in Hartree^-2) of the similarity renormalization group (SRG) static self-energy used by SRG_QSGW.
+    Large s tends to the usual qsGW self-energy.
+
+srg_method:
+  family: post
+  datatype: characters
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 'CASIDA'
+  comment: EXPERIMENTAL. Selects the evaluation of the SRG self-energy of SRG_QSGW. CASIDA uses the RPA excitation energies and residues (Casida).
+    CONTOUR uses W at imaginary and complex frequencies only, with no diagonalization of the RPA problem.
+    With several MPI tasks, CONTOUR requires mpi_poorman='yes' (the 3-center integrals are replicated; the work is distributed over the reference frequencies and the intermediate states).
+    Set the number of OpenMP and BLAS threads to at most the number of physical cores, since more threads than cores slow the contour integral down.
+
+srg_grid_file:
+  family: post
+  datatype: characters
+  mandatory: 'no'
+  experimental: 'yes'
+  default: ''
+  comment: EXPERIMENTAL. Name of a file containing the imaginary frequencies used by srg_method=CONTOUR (first line the number of frequencies, then one frequency in Hartree per line, as written by the greenX minimax grid generator in wcoord.txt).
+    When empty, a geometric grid of srg_nomega frequencies is used.
+
+srg_nblock_max:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 200
+  comment: EXPERIMENTAL. Sets the maximum number of blocks of the continued-fraction fits of W used by srg_method=CONTOUR.
+    A fit that reaches this limit is truncated and a warning is issued. Truncated fits make the self-energy noisy and can prevent the SCF from converging, so increase the limit when the warning appears.
+    Finer reference-point spacings (smaller srg_dfac) need more blocks.
+    It is only used when srg_fit=yes.
+
+srg_fit:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: no
+  comment: EXPERIMENTAL. With srg_method=CONTOUR, no (default) integrates directly in the variable a = x + i delta with one W solve per Gauss node, shared by all pairs and all intermediate states,
+    without fits and without storing W (small memory, the nodes are distributed over MPI tasks, the number of nodes is set by srg_nodes_per_delta).
+    yes fits W_{pq;r}(omega) with continued fractions from reference points on a row near the real axis and evaluates the fits (srg_dfac, srg_dmax and srg_nblock_max are only used in this case); it needs much more memory and is slower for large systems; the row points are pruned to those within 0.1 Ha of a frequency needed by the residue terms.
+
+srg_stream_w:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: yes
+  comment: EXPERIMENTAL. With srg_method=CONTOUR, srg_fit=no and a single MPI task, does not store W at the imaginary frequencies for all pairs and all intermediate states r.
+    Only the auxiliary-basis matrices Wtilde(i omega) are kept and W is rebuilt one r at a time in the imaginary-axis part. This lowers the peak memory from N^3 npair-sized arrays to the 3-center integrals alone, with the same results and about the same cost.
+
+srg_single_precision:
+  family: post
+  datatype: yes/no
+  mandatory: 'no'
+  experimental: 'yes'
+  default: yes
+  comment: EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, performs the two contractions of the screened interaction with the 3-center integrals in single precision (the solves stay in double precision).
+    This is about 1.4 times faster for the whole W evaluation and changes the self-energy by less than the accuracy of the quadrature in the cases tested.
+    The noise of the single precision limits the convergence criterion of the SCF to about 1e-9, so use no for tolscf below 1e-9.
+
+srg_nodes_per_delta:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 5.0
+  comment: EXPERIMENTAL. Sets the number of Gauss nodes per delta=1/sqrt(srg_s) along the integration line when srg_method=CONTOUR and srg_fit=no.
+    Larger values are more accurate (about 4 gives 1e-5 Ha, 5 gives 1e-7 Ha and 6 gives 1e-9 Ha on the self-energy for water) and cost proportionally more W solves.
+
+srg_nodes_coarse:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 0.0
+  comment: EXPERIMENTAL. With srg_method=CONTOUR and srg_fit=no, number of Gauss nodes per delta used instead of srg_nodes_per_delta while the density-matrix convergence criterion of the previous SCF cycle is larger than srg_stage_tol (staged accuracy, cheaper early cycles).
+    0 switches the staging off.
+
+srg_stage_tol:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0e-4
+  comment: EXPERIMENTAL. Threshold on the density-matrix convergence criterion below which the full srg_nodes_per_delta is used (see srg_nodes_coarse). The switch is one-way, once the full number of nodes is used, it is kept.
+
+srg_nomega:
+  family: post
+  datatype: integer
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 8
+  comment: EXPERIMENTAL. Sets the number of imaginary frequencies used by srg_method=CONTOUR.
+    8 is sufficient for srg_s of 50 or more (the HOMO and LUMO then coincide with the Casida route in the tests); use 16 for srg_s below 50 (with 8, the HOMO of C4H10 differs by 0.03 meV at srg_s=20 and by 0.14 meV at srg_s=10, with 16 not at all).
+
+srg_dfac:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 1.0
+  comment: EXPERIMENTAL. Sets the spacing of the W reference points used by srg_method=CONTOUR in units of delta=1/sqrt(srg_s).
+    The spacing is D=min(srg_dfac*delta,srg_dmax), so it is srg_dmax at low srg_s and srg_dfac*delta at high srg_s.
+    Smaller values are more accurate and need more blocks (see srg_nblock_max). Large molecules with diffuse basis sets may require 0.75 or smaller.
+    It is only used when srg_fit=yes.
+
+srg_dmax:
+  family: post
+  datatype: real
+  mandatory: 'no'
+  experimental: 'yes'
+  default: 0.07
+  comment: EXPERIMENTAL. Sets the largest spacing in Hartree of the W reference points used by srg_method=CONTOUR, see srg_dfac.
+    It is only used when srg_fit=yes.
+
 nomega_sigma:
   family: post
   datatype: integer

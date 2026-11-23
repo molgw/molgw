@@ -1,0 +1,16 @@
+&molgw
+scf='SRG_QSGW'
+ srg_s=500.0
+ srg_method='CONTOUR'
+ srg_fit='yes'
+ srg_nomega=8
+ tolscf=1.0e-8
+
+ basis='6-31G'
+ auxil_basis='auto'
+
+ natom=1
+ nscf=100
+ mpi_poorman='yes'
+/
+Be 0. 0. 0.

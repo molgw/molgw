@@ -1599,6 +1599,19 @@ be_qsgw_ri.in:
     -   gKS LUMO energy:
             reference: 1.282521
             tolerance: 0.0001
+be_srg_qsgw_casida.in:
+    description: SRG-QSGW Be atom cc-pVDZ with RI, SRG self-energy from the RPA poles
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6145824277
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -8.946840
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 1.278414
+            tolerance: 0.0001
 be_qspt2.in:
     description: QSPT2 Be atom cc-pVDZ without RI
     keywords: [GW, MP2]
@@ -4965,4 +4978,82 @@ h2o_g0w0@pbe0_scgw.in:
     -   scGW full AC HOMO energy:
             reference: -11.547299
             tolerance: 1.0e-04
+be_srg_qsgw_contour.in:
+    description: SRG-QSGW Be atom 6-31G with automatic RI, SRG self-energy from the contour deformation with continued-fraction fits (srg_fit=yes) without Casida
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6034448538
+            tolerance: 1.0e-06
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6323725586
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -8.675405
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 2.306871
+            tolerance: 0.0001
+be_srg_qsgw_contour_nofit.in:
+    description: SRG-QSGW Be atom 6-31G with automatic RI, SRG self-energy from the contour integral without fits and without Casida (srg_fit=no, the default)
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6034448538
+            tolerance: 1.0e-06
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6323725586
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -8.675405
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 2.306871
+            tolerance: 0.0001
+be_srg_qsgw_casida_s500.in:
+    description: SRG-QSGW Be atom 6-31G with automatic RI at srg_s=500 from the RPA poles, same references as be_srg_qsgw_contour_nofit.in (guards the contour route)
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6034448538
+            tolerance: 1.0e-07
+    -   gKS HOMO energy:
+            reference: -8.675405
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 2.306871
+            tolerance: 0.0001
+be_srg_qsgw_contour_nofit_partial.in:
+    description: SRG-QSGW Be atom 6-31G with automatic RI, contour integral without fits, stopped after 6 cycles (writes the unconverged-SCF RESTART)
+    keywords: [GW]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6038517968
+            tolerance: 1.0e-05
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6327940529
+            tolerance: 1.0e-05
+    -   gKS HOMO energy:
+            reference: -8.751706
+            tolerance: 0.001
+    -   gKS LUMO energy:
+            reference: 2.239137
+            tolerance: 0.001
+be_srg_qsgw_contour_nofit_restart.in:
+    description: SRG-QSGW Be atom 6-31G with automatic RI, contour integral without fits, restarted from the unconverged-SCF RESTART and converged
+    keywords: [GW]
+    dependence: [be_srg_qsgw_contour_nofit_partial.in]
+    checks:
+    -   RPA Total energy:
+            reference: -14.6034448538
+            tolerance: 1.0e-06
+    -   Galitskii-Migdal Total energy:
+            reference: -14.6323725586
+            tolerance: 1.0e-06
+    -   gKS HOMO energy:
+            reference: -8.675405
+            tolerance: 0.0001
+    -   gKS LUMO energy:
+            reference: 2.306871
+            tolerance: 0.0001
 ...
