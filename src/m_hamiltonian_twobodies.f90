@@ -1535,10 +1535,11 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
   integer              :: nbf, nstate
   integer              :: ibf, jbf, ispin, istate
   integer              :: nocc
-  real(dp), allocatable :: tmp(:, :, :), ymat(:, :, :)
+  real(dp), allocatable :: tmp(:, :, :), ymat(:, :, :), buffer(:)
   real(dp), allocatable :: bmat(:, :), work(:, :), c_occ(:, :)
   integer              :: ipair, iauxil_local
   integer              :: nauxil_kept, kfirst, nk
+  integer              :: iproc, kfirst_p, nk_p, nk_max
   !=====
 
   call timer_exchange%start()
@@ -1560,9 +1561,17 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
   ! Each rank takes a share of the W columns in the final contraction
   kfirst = ( world%rank * nauxil_kept ) / world%nproc + 1
   nk     = ( ( world%rank + 1 ) * nauxil_kept ) / world%nproc - kfirst + 1
+  ! Largest k slice among the other ranks (size of the receive buffer)
+  nk_max = 0
+  do iproc=0, world%nproc - 1
+    if( iproc == world%rank ) cycle
+    nk_p   = ( ( iproc + 1 ) * nauxil_kept ) / world%nproc - ( iproc * nauxil_kept ) / world%nproc
+    nk_max = MAX(nk_max, nk_p)
+  end do
 
-  allocate(tmp(nauxil_local, nbf, nocc))
-  allocate(ymat(nauxil_kept, nbf, nocc))
+  call clean_allocate('tmp (genuine RI exchange)', tmp, nauxil_local, nbf, nocc, verbose=.FALSE.)
+  call clean_allocate('Y slice (genuine RI exchange)', ymat, nk, nbf, nocc, verbose=.FALSE.)
+  call clean_allocate('Y buffer (genuine RI exchange)', buffer, nk_max * nbf * nocc, verbose=.FALSE.)
   allocate(c_occ(nbf, nocc))
 
   do ispin=1, nspin
@@ -1606,14 +1615,36 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
     ! end do
 
     ! Y_{k \alpha i} = \sum_P W_Pk * tmp_{P \alpha i}
-    call DGEMM('T', 'N', nauxil_kept, nbf * nocc, nauxil_local, 1.0d0, eri_2center_inv_factor, MAX(1, nauxil_local), &
-               tmp, MAX(1, nauxil_local), 0.0d0, ymat, nauxil_kept)
-    call world%sum(ymat)
+    ! Computed slice by slice: each rank only keeps its own k slice
+    do iproc=0, world%nproc - 1
+      kfirst_p = ( iproc * nauxil_kept ) / world%nproc + 1
+      nk_p     = ( ( iproc + 1 ) * nauxil_kept ) / world%nproc - kfirst_p + 1
+      if( nk_p == 0 ) cycle
+
+      ! A rank may hold no auxiliary function: its partial sum is zero
+      if( iproc == world%rank ) then
+        if( nauxil_local > 0 ) then
+          call DGEMM('T', 'N', nk_p, nbf * nocc, nauxil_local, 1.0d0, eri_2center_inv_factor(1, kfirst_p), &
+                     nauxil_local, tmp, nauxil_local, 0.0d0, ymat, nk_p)
+        else
+          ymat(:, :, :) = 0.0_dp
+        end if
+        call world%sum(ymat)
+      else
+        if( nauxil_local > 0 ) then
+          call DGEMM('T', 'N', nk_p, nbf * nocc, nauxil_local, 1.0d0, eri_2center_inv_factor(1, kfirst_p), &
+                     nauxil_local, tmp, nauxil_local, 0.0d0, buffer, nk_p)
+        else
+          buffer(1:nk_p * nbf * nocc) = 0.0_dp
+        end if
+        call world%sum(buffer(1:nk_p * nbf * nocc))
+      end if
+    end do
 
     ! \Sigma^x_{\alpha \beta} = - \sum_i f_i \sum_k Y_{k \alpha i} * Y_{k \beta i}
     if( nk > 0 ) then
       do istate=1, nocc
-        call DSYRK('L', 'T', nbf, nk, -occupation(istate, ispin) / spin_fact, ymat(kfirst, 1, istate), nauxil_kept, &
+        call DSYRK('L', 'T', nbf, nk, -occupation(istate, ispin) / spin_fact, ymat(1, 1, istate), nk, &
                    1.0d0, exchange_ao(1, 1, ispin), nbf)
       end do
     end if
@@ -1628,7 +1659,10 @@ subroutine setup_exchange_genuine_ri(occupation, c_matrix, p_matrix, exchange_ao
 
   eexchange = 0.5_dp * SUM( exchange_ao(:, :, :) * p_matrix(:, :, :) )
 
-  deallocate(tmp, ymat, c_occ)
+  call clean_deallocate('tmp (genuine RI exchange)', tmp, verbose=.FALSE.)
+  call clean_deallocate('Y slice (genuine RI exchange)', ymat, verbose=.FALSE.)
+  call clean_deallocate('Y buffer (genuine RI exchange)', buffer, verbose=.FALSE.)
+  deallocate(c_occ)
 
   call timer_exchange%stop()
 
@@ -1646,12 +1680,13 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
   integer              :: nbf, nstate
   integer              :: ibf, jbf, ispin, istate
   integer              :: nocc
-  complex(dp), allocatable :: tmp(:, :, :), ymat(:, :, :)
+  complex(dp), allocatable :: tmp(:, :, :), ymat(:, :, :), buffer(:)
   complex(dp), allocatable :: factor_cmplx(:, :)
   real(dp), allocatable    :: bmat(:, :), work_re(:, :), work_im(:, :)
   real(dp), allocatable    :: c_re(:, :), c_im(:, :)
   integer              :: ipair, iauxil_local
   integer              :: nauxil_kept, kfirst, nk
+  integer              :: iproc, kfirst_p, nk_p, nk_max
   !=====
 
   call timer_exchange%start()
@@ -1673,11 +1708,19 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
   ! Each rank takes a share of the W columns in the final contraction
   kfirst = ( world%rank * nauxil_kept ) / world%nproc + 1
   nk     = ( ( world%rank + 1 ) * nauxil_kept ) / world%nproc - kfirst + 1
+  ! Largest k slice among the other ranks (size of the receive buffer)
+  nk_max = 0
+  do iproc=0, world%nproc - 1
+    if( iproc == world%rank ) cycle
+    nk_p   = ( ( iproc + 1 ) * nauxil_kept ) / world%nproc - ( iproc * nauxil_kept ) / world%nproc
+    nk_max = MAX(nk_max, nk_p)
+  end do
 
   allocate(factor_cmplx(nauxil_local, nauxil_kept))
   factor_cmplx(:, :) = eri_2center_inv_factor(:, :)
-  allocate(tmp(nauxil_local, nbf, nocc))
-  allocate(ymat(nauxil_kept, nbf, nocc))
+  call clean_allocate('tmp (genuine RI exchange)', tmp, nauxil_local, nbf, nocc, verbose=.FALSE.)
+  call clean_allocate('Y slice (genuine RI exchange)', ymat, nk, nbf, nocc, verbose=.FALSE.)
+  call clean_allocate('Y buffer (genuine RI exchange)', buffer, nk_max * nbf * nocc, verbose=.FALSE.)
   allocate(c_re(nbf, nocc), c_im(nbf, nocc))
 
   do ispin=1, nspin
@@ -1724,16 +1767,38 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
     ! end do
 
     ! Y_{k \alpha i} = \sum_P W_Pk * tmp_{P \alpha i}
-    call ZGEMM('T', 'N', nauxil_kept, nbf * nocc, nauxil_local, (1.0d0, 0.0d0), factor_cmplx, MAX(1, nauxil_local), &
-               tmp, MAX(1, nauxil_local), (0.0d0, 0.0d0), ymat, nauxil_kept)
-    call world%sum(ymat)
+    ! Computed slice by slice: each rank only keeps its own k slice
+    do iproc=0, world%nproc - 1
+      kfirst_p = ( iproc * nauxil_kept ) / world%nproc + 1
+      nk_p     = ( ( iproc + 1 ) * nauxil_kept ) / world%nproc - kfirst_p + 1
+      if( nk_p == 0 ) cycle
+
+      ! A rank may hold no auxiliary function: its partial sum is zero
+      if( iproc == world%rank ) then
+        if( nauxil_local > 0 ) then
+          call ZGEMM('T', 'N', nk_p, nbf * nocc, nauxil_local, (1.0d0, 0.0d0), factor_cmplx(1, kfirst_p), &
+                     nauxil_local, tmp, nauxil_local, (0.0d0, 0.0d0), ymat, nk_p)
+        else
+          ymat(:, :, :) = (0.0_dp, 0.0_dp)
+        end if
+        call world%sum(ymat)
+      else
+        if( nauxil_local > 0 ) then
+          call ZGEMM('T', 'N', nk_p, nbf * nocc, nauxil_local, (1.0d0, 0.0d0), factor_cmplx(1, kfirst_p), &
+                     nauxil_local, tmp, nauxil_local, (0.0d0, 0.0d0), buffer, nk_p)
+        else
+          buffer(1:nk_p * nbf * nocc) = (0.0_dp, 0.0_dp)
+        end if
+        call world%sum(buffer(1:nk_p * nbf * nocc))
+      end if
+    end do
 
     ! \Sigma^x_{\alpha \beta} = - \sum_i f_i \sum_k Y_{k \alpha i} * conjg(Y_{k \beta i})
     !                    = - \sum_i f_i ( A**H * A )_{\alpha \beta}  with A = conjg(Y)
     ymat(:, :, :) = CONJG(ymat(:, :, :))
     if( nk > 0 ) then
       do istate=1, nocc
-        call ZHERK('L', 'C', nbf, nk, -occupation(istate, ispin) / spin_fact, ymat(kfirst, 1, istate), nauxil_kept, &
+        call ZHERK('L', 'C', nbf, nk, -occupation(istate, ispin) / spin_fact, ymat(1, 1, istate), nk, &
                    1.0d0, exchange_ao(1, 1, ispin), nbf)
       end do
     end if
@@ -1748,7 +1813,10 @@ subroutine setup_exchange_genuine_ri_cmplx(occupation, c_matrix, p_matrix, excha
 
   eexchange = 0.5_dp * REAL( SUM( exchange_ao(:, :, :) * CONJG( p_matrix(:, :, :) ) ) , dp)
 
-  deallocate(tmp, ymat, factor_cmplx, c_re, c_im)
+  call clean_deallocate('tmp (genuine RI exchange)', tmp, verbose=.FALSE.)
+  call clean_deallocate('Y slice (genuine RI exchange)', ymat, verbose=.FALSE.)
+  call clean_deallocate('Y buffer (genuine RI exchange)', buffer, verbose=.FALSE.)
+  deallocate(factor_cmplx, c_re, c_im)
 
   call timer_exchange%stop()
 

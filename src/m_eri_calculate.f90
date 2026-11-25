@@ -1034,6 +1034,8 @@ subroutine calculate_inverse_eri_2center_scalapack(auxil_basis, rcut)
   end if
   ! The inverse factor is gathered over all the ranks
   if( poorman%nproc > 1 ) call die('calculate_inverse_eri_2center_scalapack: eri3_genuine not coded with poorman parallelization')
+  if( world%nproc > auxil_basis%nbf ) &
+    call die('calculate_inverse_eri_2center_scalapack: eri3_genuine requires no more MPI ranks than auxiliary basis functions')
 
   if( .NOT. is_longrange ) then
 #if defined(HAVE_SCALAPACK)
