@@ -65,6 +65,12 @@ subroutine dm_dump(basis, natural_occupation, natural_orbital)
   !=====
 
 
+  ! Orbitals read from CC4S files are not expanded on a Gaussian basis
+  if( TRIM(init_hamiltonian) == 'CC4S_FILES' ) then
+    write(stdout, '(/,1x,a)') 'No density dump with CC4S input files'
+    return
+  end if
+
   write(stdout, '(/,1x,a)') 'Dump the electronic density into a file'
 
   !
