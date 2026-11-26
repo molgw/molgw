@@ -58,7 +58,10 @@ contains
 subroutine this_is_the_end()
 
   !=====
+  character(len=40) :: git_sha
   !=====
+
+#include "git_sha.f90"
 
   call total_memory_statement()
 
@@ -73,6 +76,7 @@ subroutine this_is_the_end()
   if( print_yaml_ .AND. is_iomaster ) then
     write(unit_yaml, '(/,a)')  'run:'
     write(unit_yaml, '(4x,a,1x,a)')   'MOLGW version:  ', MOLGW_VERSION
+    write(unit_yaml, '(4x,a,1x,a)')   'git commit:     ', '"' // TRIM(ADJUSTL(git_sha)) // '"'
     write(unit_yaml, '(4x,a,1x,i6)')  'mpi tasks:      ', world%nproc
 #if defined(_OPENMP)
     write(unit_yaml, '(4x,a,1x,i6)')  'omp threads:    ', OMP_GET_MAX_THREADS()
