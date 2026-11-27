@@ -1045,7 +1045,6 @@ subroutine read_inputfile_namelist()
   if( kerker_k0 > 1.0e-6_dp ) then
     if( .NOT. has_auxil_basis ) call die('kerker_k0: Kerker preconditioning requires an auxiliary basis')
     if( pbc_ )                  call die('kerker_k0: Kerker preconditioning not implemented with periodic boundary conditions')
-    if( eri3_genuine_ )         call die('kerker_k0: Kerker preconditioning not implemented with eri3_genuine')
     if( complex_scf_ .OR. bogoliubov_scf_ .OR. x2c_ ) &
       call die('kerker_k0: Kerker preconditioning only implemented for the real SCF loop')
   end if

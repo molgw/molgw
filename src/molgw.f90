@@ -283,7 +283,8 @@ program molgw
       else
 
         ! 2-center and 3-center integrals
-        ! Kerker preconditioning needs (P|1/r12|Q)^{-1/2}, which is then kept after the 3-center integrals
+        ! Kerker preconditioning needs (P|1/r12|Q)^{-1/2}: kept after the 3-center integrals for orthonormalized RI,
+        ! always available as eri_2center_inv_factor for genuine RI
         call calculate_eri_ri(basis, auxil_basis, 0.0_dp, keep_sqrtinv=( kerker_k0 > 1.0e-6_dp ))
 
         if( kerker_k0 > 1.0e-6_dp ) call init_kerker(auxil_basis)

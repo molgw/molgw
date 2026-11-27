@@ -761,11 +761,14 @@ end subroutine calculate_eri_ri
 
 
 !=========================================================================
-subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_auxil)
+subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_auxil, eri_2center_out)
   type(basis_set), intent(inout) :: auxil_basis
   real(dp), intent(in)           :: rcut
   logical, intent(in), optional   :: mask_auxil(:)
+  ! When present, the integrals are returned in eri_2center_out and eri_2center is left untouched
+  real(dp), allocatable, intent(inout), optional :: eri_2center_out(:, :)
   !=====
+  real(dp), allocatable         :: v2c(:, :)
   logical                      :: is_longrange
   integer                      :: ishell, kshell
   integer                      :: n1c, n3c
@@ -802,6 +805,8 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
   rcut_libint = rcut
   agt = get_gaussian_type_tag(auxil_basis%gaussian_type)
   recalculation = ALLOCATED(eri_2center) .AND. PRESENT(mask_auxil)
+  if( PRESENT(eri_2center_out) .AND. PRESENT(mask_auxil) ) &
+    call die('calculate_integrals_eri_2center_scalapack: no recalculation with eri_2center_out')
 
   if( .NOT. is_longrange ) then
 #if defined(HAVE_SCALAPACK)
@@ -856,17 +861,22 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
 
     !
     ! Possibility to recalculate a few integrals only
-    if( .NOT. recalculation ) then
+    if( PRESENT(eri_2center_out) ) then
+      if( ALLOCATED(eri_2center_out) ) call clean_deallocate('2-center integrals (output)', eri_2center_out)
+      call clean_allocate('2-center integrals (output)', v2c, mlocal, nlocal)
+      v2c(:, :) = 0.0_dp
+    else if( .NOT. recalculation ) then
       ! Just in case it is already allocated but no optional mask_auxil is given
       call clean_deallocate('2-center integrals', eri_2center)
-      call clean_allocate('2-center integrals', eri_2center, mlocal, nlocal)
-      eri_2center(:, :) = 0.0_dp
+      call clean_allocate('2-center integrals', v2c, mlocal, nlocal)
+      v2c(:, :) = 0.0_dp
     else
       write(stdout, '(3x,a,i6,a,i6)') '=> This is a recalculation for auxiliary basis shell: ', &
                                     COUNT(mask_auxil(:)), ' / ', auxil_basis%nshell
       if( SIZE(eri_2center, DIM=1) /= mlocal .OR. SIZE(eri_2center, DIM=2) /= nlocal ) then
         call die('calculate_integrals_eri_2center_scalapack: recalculation but wrong dimensions of eri_2center')
       end if
+      call move_alloc(eri_2center, v2c)
     end if
 
 
@@ -888,7 +898,7 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
       if( .NOT. do_shell ) cycle
 
       !
-      ! Only the lower part of eri_2center is calculated
+      ! Only the lower part of the 2-center integrals is calculated
       do ishell=kshell, auxil_basis%nshell
         ami = auxil_basis%shell(ishell)%am
         ni = number_basis_function_am( auxil_basis%gaussian_type , ami )
@@ -980,7 +990,7 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
             end if
 
 
-            eri_2center(ilocal, klocal) = integrals(ibf, kbf)
+            v2c(ilocal, klocal) = integrals(ibf, kbf)
 
           end do
         end do
@@ -991,6 +1001,12 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
     end do   ! kshell
     !$OMP END DO
     !$OMP END PARALLEL
+
+    if( PRESENT(eri_2center_out) ) then
+      call move_alloc(v2c, eri_2center_out)
+    else
+      call move_alloc(v2c, eri_2center)
+    end if
 
   end if
 
