@@ -5,7 +5,7 @@ CPPFLAGS=-DDEBUG
 
 CXX=g++
 FCFLAGS=-cpp  -O0 -g -fcheck=all
-CXXFLAGS=-cpp -O2 # -O0 -g -fbounds-check
+CXXFLAGS=-O2 # -O0 -g -fbounds-check
 
 LAPACK=-L/opt/lapack-3.9.0/ -llapack -lblas
 

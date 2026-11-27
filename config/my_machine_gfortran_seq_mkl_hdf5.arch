@@ -2,10 +2,10 @@
 # Parallel MPI/SCALAPACK compilation with MKL
 FC=gfortran
 
-CPPFLAGS= -cpp -DHAVE_MKL  -DHAVE_HDF5
+CPPFLAGS= -DHAVE_MKL  -DHAVE_HDF5
 
 CXX=g++
-FCFLAGS= -O0 -fcheck=all
+FCFLAGS= -cpp -O0 -fcheck=all
 CXXFLAGS= -O0
 
 # MKL without threads

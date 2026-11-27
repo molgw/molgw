@@ -8,7 +8,7 @@ CPPFLAGS=-DNO_LIBCINT
 
 CXX=g++
 FCFLAGS= -cpp -O3 -march=native -mtune=native 
-CXXFLAGS= -cpp -O3 -march=native -mtune=native
+CXXFLAGS= -O3 -march=native -mtune=native
 
 LAPACK=  /opt/openblas-0.3.7/lib/libopenblas.a -lm -ldl -lpthread
 

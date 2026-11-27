@@ -8,7 +8,7 @@ CPPFLAGS=-DHAVE_SCALAPACK
 
 CXX=g++
 FCFLAGS= -cpp -O3 -march=native -mtune=native  # -O0 -g -check all -traceback 
-CXXFLAGS= -cpp -O3 -march=native -mtune=native  # -O0 -g -fbounds-check
+CXXFLAGS= -O3 -march=native -mtune=native  # -O0 -g -fbounds-check
 
 LAPACK=-L${HOME}/src/lapack-3.5.0/ -llapack -lblas
 

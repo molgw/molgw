@@ -1,8 +1,8 @@
 
-CPPFLAGS= -cpp 
+CPPFLAGS=
 
 FC=gfortran
-FCFLAGS= -O0 
+FCFLAGS= -cpp -O0
 
 CXX=g++
 CXXFLAGS= -O0

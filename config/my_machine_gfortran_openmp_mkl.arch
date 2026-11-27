@@ -9,7 +9,7 @@ CPPFLAGS=-DHAVE_MKL -DHAVE_FFTW3 -DNO_LIBCINT
 
 CXX=g++
 FCFLAGS= -cpp -m64 -I${MKLROOT}/include -O3 -march=native -mtune=native 
-CXXFLAGS= -cpp -O3 -march=native -mtune=native
+CXXFLAGS= -O3 -march=native -mtune=native
 
 # MKL with threads
 LAPACK=  -L${MKLROOT}/lib/intel64 -Wl,--no-as-needed -lmkl_gf_lp64 -lmkl_gnu_thread -lmkl_core -lgomp -lpthread -lm -ldl

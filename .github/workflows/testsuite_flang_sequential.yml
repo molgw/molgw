@@ -53,7 +53,6 @@ jobs:
       - name: Make
         run: |
           echo "LIBCINT=../libcint-6.2.0/build/libcint.a" > my_machine.arch
-          echo "CPPFLAGS=-cpp" >> my_machine.arch
           echo "CC=clang++-19" >> my_machine.arch
           echo "FC=flang-new-19" >> my_machine.arch
           echo "FCFLAGS=-cpp -O0 -mmlir -allow-assumed-rank -I/usr/include/" >> my_machine.arch
