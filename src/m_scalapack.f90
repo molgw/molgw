@@ -836,7 +836,7 @@ subroutine diagonalize_inplace_sca_dp(flavor, matrix, desc, eigval, comm_grid)
         allocate(ifail(nglobal))
         ABSTOL = PDLAMCH(desc(CTXT_), 'U')
         call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                    ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
+                    ABSTOL, neigval, neigvec, eigval, -1.0_dp,                 &
                     eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
                     ifail, iclustr, gap, info)
       case default
@@ -862,9 +862,13 @@ subroutine diagonalize_inplace_sca_dp(flavor, matrix, desc, eigval, comm_grid)
         deallocate(iwork)
         allocate(iwork(liwork))
         call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                    ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
+                    ABSTOL, neigval, neigvec, eigval, -1.0_dp,                 &
                     eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
                     ifail, iclustr, gap, info)
+        if( info /= 0 ) then
+          write(msg, '(a,i8)') 'diagonalize_inplace_sca_dp: PDSYEVX returned info=', info
+          call issue_warning(msg)
+        end if
         deallocate(iwork, ifail)
       case default
         call PDSYEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, info)
@@ -1122,7 +1126,7 @@ subroutine diagonalize_outofplace_sca_dp(flavor, matrix, desc, eigval, eigvec, d
       allocate(iwork(1), ifail(nglobal))
       ABSTOL = PDLAMCH(desc(CTXT_), 'U')
       call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                  ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
+                  ABSTOL, neigval, neigvec, eigval, -1.0_dp,                 &
                   eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
                   ifail, iclustr, gap, info)
 
@@ -1133,9 +1137,13 @@ subroutine diagonalize_outofplace_sca_dp(flavor, matrix, desc, eigval, eigvec, d
       deallocate(iwork)
       allocate(iwork(liwork))
       call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                  ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
+                  ABSTOL, neigval, neigvec, eigval, -1.0_dp,                 &
                   eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
                   ifail, iclustr, gap, info)
+      if( info /= 0 ) then
+        write(msg, '(a,i8)') 'diagonalize_outofplace_sca_dp: PDSYEVX returned info=', info
+        call issue_warning(msg)
+      end if
       deallocate(iwork, ifail)
       deallocate(work)
 
