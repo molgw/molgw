@@ -168,6 +168,38 @@ end subroutine init_mpi_other_communicators
 
 
 !=========================================================================
+! Split world into sub-communicators: the ranks with the same color share comm, ordered as in world
+subroutine split_world_communicator(color, comm)
+  integer, intent(in)  :: color
+  integer, intent(out) :: comm
+  !=====
+  integer :: ier
+  !=====
+
+#if defined(HAVE_MPI)
+  call MPI_COMM_SPLIT(world%comm, color, world%rank, comm, ier)
+#else
+  comm = world%comm
+#endif
+
+end subroutine split_world_communicator
+
+
+!=========================================================================
+subroutine free_communicator(comm)
+  integer, intent(inout) :: comm
+  !=====
+  integer :: ier
+  !=====
+
+#if defined(HAVE_MPI)
+  call MPI_COMM_FREE(comm, ier)
+#endif
+
+end subroutine free_communicator
+
+
+!=========================================================================
 subroutine finish_mpi()
   integer :: ier
   !=====

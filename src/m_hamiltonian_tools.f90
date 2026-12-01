@@ -1487,6 +1487,8 @@ subroutine diagonalize_hamiltonian_scalapack(hamiltonian, x_matrix, energy, c_ma
   integer  :: m_small, n_small
   real(dp), allocatable :: ham_local(:, :), c_matrix_local(:, :), s_matrix_local(:, :)
   real(dp), allocatable :: h_small(:, :)
+  integer :: comm_grid
+  logical :: use_elpa
 #endif
   integer  :: ispin
   real(dp), allocatable :: h_small2(:, :, :)
@@ -1512,6 +1514,11 @@ subroutine diagonalize_hamiltonian_scalapack(hamiltonian, x_matrix, energy, c_ma
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
 
     c_matrix(:, :, :) = 0.0_dp
+
+    ! ELPA needs a communicator restricted to the ranks of the grid (the split is collective over world)
+    use_elpa = ( INDEX('lLnNgGhH', scf_diago_flavor(1:1)) > 0 )
+    comm_grid = world%comm
+    if( use_elpa ) call split_world_communicator(MERGE(0, 1, cntxt > 0), comm_grid)
 
     !
     ! Participate to the diagonalization only if the CPU has been selected
@@ -1579,7 +1586,7 @@ subroutine diagonalize_hamiltonian_scalapack(hamiltonian, x_matrix, energy, c_ma
 
 
 
-        call diagonalize_sca(scf_diago_flavor, h_small, descs, energy(:, ispin))
+        call diagonalize_sca(scf_diago_flavor, h_small, descs, energy(:, ispin), comm_grid)
 
 
         !       c_matrix(:, :, ispin) = MATMUL( x_matrix(:, :) , h_small(:, :) )
@@ -1617,6 +1624,7 @@ subroutine diagonalize_hamiltonian_scalapack(hamiltonian, x_matrix, energy, c_ma
     else
       energy(:, :) = 0.0_dp
     end if
+    if( use_elpa ) call free_communicator(comm_grid)
 
 
     ! Poor man distribution TODO replace by a broadcast

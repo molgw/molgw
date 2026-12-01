@@ -751,11 +751,12 @@ end subroutine diagonalize_eigval_sca
 ! Diagonalize a REAL SYMMETRIC distributed matrix
 !
 !=========================================================================
-subroutine diagonalize_inplace_sca_dp(flavor, matrix, desc, eigval)
+subroutine diagonalize_inplace_sca_dp(flavor, matrix, desc, eigval, comm_grid)
   character(len=1), intent(in) :: flavor
   integer, intent(in)          :: desc(NDEL)
   real(dp), intent(inout)      :: matrix(:, :)
   real(dp), intent(out)        :: eigval(:)
+  integer, intent(in), optional :: comm_grid  ! communicator of the ranks of the grid (default: world)
   !=====
   integer              :: desc_eigvec(NDEL)
   integer              :: mlocal, nlocal, nglobal
@@ -770,9 +771,15 @@ subroutine diagonalize_inplace_sca_dp(flavor, matrix, desc, eigval)
   real(dp)             :: gap(nprow_sd*npcol_sd)
   integer              :: iclustr(2*nprow_sd*npcol_sd)
   integer, allocatable  :: ifail(:)
+#if defined(HAVE_ELPA)
+  type(elpa_hdl_t)     :: elpa_hdl
+  integer              :: use_gpu, comm_elpa
+  logical              :: use_two_stage
+#endif
   !=====
 
-  nglobal = SIZE(eigval(:))
+  ! eigval may be longer than the matrix (e.g. nbf instead of nstate)
+  nglobal = desc(M_)
 
 #if defined(HAVE_SCALAPACK)
 
@@ -788,61 +795,86 @@ subroutine diagonalize_inplace_sca_dp(flavor, matrix, desc, eigval)
 
     allocate(eigvec(mlocal, nlocal))
 
-    !
-    ! First call to get the dimensions of the work arrays
-    lwork = -1
-    allocate(work(3))
+    ! ELPA-based flavors (see diagonalize_outofplace_sca_dp)
+    if( INDEX('lLnNgGhH', flavor) > 0 ) then
+#if defined(HAVE_ELPA)
+      use_gpu = 0
+      use_two_stage = .TRUE.
+      if( INDEX('gGhH', flavor) > 0 ) use_gpu = 1
+      if( INDEX('gGnN', flavor) > 0 ) use_two_stage = .FALSE.
+      if( PRESENT(comm_grid) ) then
+        comm_elpa = comm_grid
+      else
+        if( nprow * npcol /= world%nproc ) call die('diagonalize_inplace_sca_dp: ELPA on a sub-grid requires comm_grid')
+        comm_elpa = world%comm
+      end if
 
-    select case(flavor)
-    case('r', 'R')
-      liwork = -1
-      allocate(iwork(1))
-      call PDSYEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0d0, 0.0d0, 0, 0, &
-                  neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork, info)
-    case('x', 'X')
-      liwork = -1
-      allocate(iwork(1))
-      allocate(ifail(nglobal))
-      ABSTOL = PDLAMCH(desc(CTXT_), 'U')
-      call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                  ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
-                  eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
-                  ifail, iclustr, gap, info)
-    case default
-      call PDSYEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, info)
-    end select
+      call elpa_func_allocate(elpa_hdl, gpu=use_gpu, blacs_ctx=desc(CTXT_))
+      call elpa_func_set_matrix(elpa_hdl, nglobal, desc(MB_), nglobal, mlocal, nlocal)
+      call elpa_func_get_communicators(elpa_hdl, comm_elpa, iprow, ipcol)
+      call elpa_func_solve_evp(elpa_hdl, matrix, eigvec, eigval(1:nglobal), nglobal, use_two_stage)
+      call elpa_func_deallocate(elpa_hdl)
+#else
+      call die('diagonalize_inplace_sca_dp: you requested a diago flavor among {L, N, G, H}, ' // &
+               'but MOLGW was not compiled with ELPA support.')
+#endif
+    else
+      !
+      ! First call to get the dimensions of the work arrays
+      lwork = -1
+      allocate(work(3))
 
-    !
-    ! Second call to actually perform the diago
-    lwork = NINT(work(1))
-    deallocate(work)
-    allocate(work(lwork))
+      select case(flavor)
+      case('r', 'R')
+        liwork = -1
+        allocate(iwork(1))
+        call PDSYEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0d0, 0.0d0, 0, 0, &
+                    neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork, info)
+      case('x', 'X')
+        liwork = -1
+        allocate(iwork(1))
+        allocate(ifail(nglobal))
+        ABSTOL = PDLAMCH(desc(CTXT_), 'U')
+        call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
+                    ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
+                    eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
+                    ifail, iclustr, gap, info)
+      case default
+        call PDSYEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, info)
+      end select
 
-    select case(flavor)
-    case('r', 'R')
-      liwork = iwork(1)
-      deallocate(iwork)
-      allocate(iwork(liwork))
-      call PDSYEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0d0, 0.0d0, 0, 0, &
-                  neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork, info)
-      deallocate(iwork)
-    case('x', 'X')
-      liwork = iwork(1)
-      deallocate(iwork)
-      allocate(iwork(liwork))
-      call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                  ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
-                  eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
-                  ifail, iclustr, gap, info)
-      deallocate(iwork, ifail)
-    case default
-      call PDSYEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, info)
-    end select
+      !
+      ! Second call to actually perform the diago
+      lwork = NINT(work(1))
+      deallocate(work)
+      allocate(work(lwork))
+
+      select case(flavor)
+      case('r', 'R')
+        liwork = iwork(1)
+        deallocate(iwork)
+        allocate(iwork(liwork))
+        call PDSYEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0d0, 0.0d0, 0, 0, &
+                    neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork, info)
+        deallocate(iwork)
+      case('x', 'X')
+        liwork = iwork(1)
+        deallocate(iwork)
+        allocate(iwork(liwork))
+        call PDSYEVX('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
+                    ABSTOL, neigval, neigvec, eigval, 0.0_dp,                  &
+                    eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork,        &
+                    ifail, iclustr, gap, info)
+        deallocate(iwork, ifail)
+      case default
+        call PDSYEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, info)
+      end select
+      deallocate(work)
+    end if
 
 
     matrix(:, :) = eigvec(:, :)
 
-    deallocate(work)
     deallocate(eigvec)
 
   else
@@ -862,11 +894,12 @@ end subroutine diagonalize_inplace_sca_dp
 ! Diagonalize a COMPLEX HERMITIAN distributed matrix
 !
 !=========================================================================
-subroutine diagonalize_inplace_sca_cdp(flavor, matrix, desc, eigval)
+subroutine diagonalize_inplace_sca_cdp(flavor, matrix, desc, eigval, comm_grid)
   character(len=1), intent(in) :: flavor
   integer, intent(in)          :: desc(NDEL)
   complex(dp), intent(inout)   :: matrix(:, :)
   real(dp), intent(out)        :: eigval(:)
+  integer, intent(in), optional :: comm_grid  ! communicator of the ranks of the grid (default: world)
   !=====
   integer              :: nglobal
   integer              :: desc_eigvec(NDEL)
@@ -878,9 +911,15 @@ subroutine diagonalize_inplace_sca_cdp(flavor, matrix, desc, eigval)
   real(dp), allocatable    :: rwork(:)
   integer, allocatable     :: iwork(:)
   complex(dp), allocatable :: eigvec(:, :)
+#if defined(HAVE_ELPA)
+  type(elpa_hdl_t)     :: elpa_hdl
+  integer              :: use_gpu, comm_elpa
+  logical              :: use_two_stage
+#endif
   !=====
 
-  nglobal = SIZE(eigval)
+  ! eigval may be longer than the matrix (e.g. nbf instead of nstate)
+  nglobal = desc(M_)
 
 #if defined(HAVE_SCALAPACK)
   call BLACS_GRIDINFO( desc(CTXT_), nprow, npcol, iprow, ipcol )
@@ -894,37 +933,62 @@ subroutine diagonalize_inplace_sca_cdp(flavor, matrix, desc, eigval)
 
     allocate(eigvec(mlocal, nlocal))
 
-    !
-    ! First call to get the dimensions of the work arrays
-    lwork  = -1
-    lrwork = -1
-    liwork = -1
-    allocate(work(1), rwork(1), iwork(1))
-    select case(flavor)
-    case('r', 'R')
-      call PZHEEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                   neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, &
-                   work, lwork, rwork, lrwork, iwork, liwork, info)
-    case default
-      call PZHEEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, rwork, lrwork, info)
-    end select
+    ! ELPA-based flavors (see diagonalize_outofplace_sca_dp)
+    if( INDEX('lLnNgGhH', flavor) > 0 ) then
+#if defined(HAVE_ELPA)
+      use_gpu = 0
+      use_two_stage = .TRUE.
+      if( INDEX('gGhH', flavor) > 0 ) use_gpu = 1
+      if( INDEX('gGnN', flavor) > 0 ) use_two_stage = .FALSE.
+      if( PRESENT(comm_grid) ) then
+        comm_elpa = comm_grid
+      else
+        if( nprow * npcol /= world%nproc ) call die('diagonalize_inplace_sca_cdp: ELPA on a sub-grid requires comm_grid')
+        comm_elpa = world%comm
+      end if
 
-    !
-    ! Second call to actually perform the diago
-    lwork  = NINT(REAL(work(1), dp))
-    lrwork = NINT(rwork(1))
-    liwork = MAX(1, iwork(1))
-    deallocate(work, rwork, iwork)
-    allocate(work(lwork), rwork(lrwork), iwork(liwork))
-    select case(flavor)
-    case('r', 'R')
-      call PZHEEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
-                   neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, &
-                   work, lwork, rwork, lrwork, iwork, liwork, info)
-    case default
-      call PZHEEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, rwork, lrwork, info)
-    end select
-    deallocate(work, rwork, iwork)
+      call elpa_func_allocate(elpa_hdl, gpu=use_gpu, blacs_ctx=desc(CTXT_))
+      call elpa_func_set_matrix(elpa_hdl, nglobal, desc(MB_), nglobal, mlocal, nlocal)
+      call elpa_func_get_communicators(elpa_hdl, comm_elpa, iprow, ipcol)
+      call elpa_func_solve_evp(elpa_hdl, matrix, eigvec, eigval(1:nglobal), nglobal, use_two_stage)
+      call elpa_func_deallocate(elpa_hdl)
+#else
+      call die('diagonalize_inplace_sca_cdp: you requested a diago flavor among {L, N, G, H}, ' // &
+               'but MOLGW was not compiled with ELPA support.')
+#endif
+    else
+      !
+      ! First call to get the dimensions of the work arrays
+      lwork  = -1
+      lrwork = -1
+      liwork = -1
+      allocate(work(1), rwork(1), iwork(1))
+      select case(flavor)
+      case('r', 'R')
+        call PZHEEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
+                     neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, &
+                     work, lwork, rwork, lrwork, iwork, liwork, info)
+      case default
+        call PZHEEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, rwork, lrwork, info)
+      end select
+
+      !
+      ! Second call to actually perform the diago
+      lwork  = NINT(REAL(work(1), dp))
+      lrwork = NINT(rwork(1))
+      liwork = MAX(1, iwork(1))
+      deallocate(work, rwork, iwork)
+      allocate(work(lwork), rwork(lrwork), iwork(liwork))
+      select case(flavor)
+      case('r', 'R')
+        call PZHEEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
+                     neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, &
+                     work, lwork, rwork, lrwork, iwork, liwork, info)
+      case default
+        call PZHEEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, rwork, lrwork, info)
+      end select
+      deallocate(work, rwork, iwork)
+    end if
 
     matrix(:, :) = eigvec(:, :)
 
@@ -1205,6 +1269,8 @@ subroutine diagonalize_scalapack_dp(flavor, scalapack_block_min, matrix_global, 
   real(dp), allocatable :: matrix(:, :)
   real(dp), allocatable :: eigvec(:, :)
   integer :: rank_master
+  integer :: comm_grid
+  logical :: use_elpa
   !=====
 
   nmat = SIZE(eigval)
@@ -1230,6 +1296,11 @@ subroutine diagonalize_scalapack_dp(flavor, scalapack_block_min, matrix_global, 
     end if
     call world%max(rank_master)
 
+    ! ELPA needs a communicator restricted to the ranks of the grid (the split is collective over world)
+    use_elpa = ( INDEX('lLnNgGhH', flavor) > 0 )
+    comm_grid = world%comm
+    if( use_elpa ) call split_world_communicator(MERGE(0, 1, iprow < nprow .AND. ipcol < npcol), comm_grid)
+
     !
     ! Participate to the diagonalization only if the CPU has been selected
     ! in the grid
@@ -1244,7 +1315,7 @@ subroutine diagonalize_scalapack_dp(flavor, scalapack_block_min, matrix_global, 
       ! Set up the local copy of the matrix_global
       call create_distributed_copy(matrix_global, descm, matrix)
 
-      call diagonalize_sca(flavor, matrix, descm, eigval)
+      call diagonalize_sca(flavor, matrix, descm, eigval, comm_grid)
 
     end if
 
@@ -1254,6 +1325,7 @@ subroutine diagonalize_scalapack_dp(flavor, scalapack_block_min, matrix_global, 
       deallocate(matrix)
       call BLACS_GRIDEXIT( cntxt )
     end if
+    if( use_elpa ) call free_communicator(comm_grid)
 
     ! Then the master proc (0, 0) broadcasts to all the others
     call world%bcast(rank_master, eigval)
@@ -1290,6 +1362,8 @@ subroutine diagonalize_scalapack_cdp(flavor, scalapack_block_min, matrix_global,
   integer :: descm(NDEL), descz(NDEL)
   complex(dp), allocatable :: matrix(:, :)
   integer :: rank_master
+  integer :: comm_grid
+  logical :: use_elpa
   !=====
 
   nmat = SIZE(eigval)
@@ -1315,6 +1389,11 @@ subroutine diagonalize_scalapack_cdp(flavor, scalapack_block_min, matrix_global,
     end if
     call world%max(rank_master)
 
+    ! ELPA needs a communicator restricted to the ranks of the grid (the split is collective over world)
+    use_elpa = ( INDEX('lLnNgGhH', flavor) > 0 )
+    comm_grid = world%comm
+    if( use_elpa ) call split_world_communicator(MERGE(0, 1, iprow < nprow .AND. ipcol < npcol), comm_grid)
+
     !
     ! Participate to the diagonalization only if the CPU has been selected
     ! in the grid
@@ -1329,7 +1408,7 @@ subroutine diagonalize_scalapack_cdp(flavor, scalapack_block_min, matrix_global,
       ! Set up the local copy of the matrix_global
       call create_distributed_copy(matrix_global, descm, matrix)
 
-      call diagonalize_sca(flavor, matrix, descm, eigval)
+      call diagonalize_sca(flavor, matrix, descm, eigval, comm_grid)
 
     end if
 
@@ -1339,6 +1418,7 @@ subroutine diagonalize_scalapack_cdp(flavor, scalapack_block_min, matrix_global,
       deallocate(matrix)
       call BLACS_GRIDEXIT( cntxt )
     end if
+    if( use_elpa ) call free_communicator(comm_grid)
 
     ! Then the master proc (0, 0) broadcasts to all the others
     call world%bcast(rank_master, eigval)
