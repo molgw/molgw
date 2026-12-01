@@ -871,9 +871,12 @@ subroutine diagonalize_inplace_sca_cdp(flavor, matrix, desc, eigval)
   integer              :: nglobal
   integer              :: desc_eigvec(NDEL)
   integer              :: mlocal, nlocal
-  integer              :: lwork, lrwork, info
+  integer              :: lwork, lrwork, liwork, info
   integer              :: nprow, npcol, iprow, ipcol
-  complex(dp), allocatable :: work(:), rwork(:)
+  integer              :: neigval, neigvec
+  complex(dp), allocatable :: work(:)
+  real(dp), allocatable    :: rwork(:)
+  integer, allocatable     :: iwork(:)
   complex(dp), allocatable :: eigvec(:, :)
   !=====
 
@@ -892,31 +895,36 @@ subroutine diagonalize_inplace_sca_cdp(flavor, matrix, desc, eigval)
     allocate(eigvec(mlocal, nlocal))
 
     !
-    ! First call to get the dimension of the array work
+    ! First call to get the dimensions of the work arrays
     lwork  = -1
     lrwork = -1
-    allocate(work(1))
-    allocate(rwork(1))
+    liwork = -1
+    allocate(work(1), rwork(1), iwork(1))
     select case(flavor)
+    case('r', 'R')
+      call PZHEEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
+                   neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, &
+                   work, lwork, rwork, lrwork, iwork, liwork, info)
     case default
       call PZHEEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, rwork, lrwork, info)
     end select
-
 
     !
     ! Second call to actually perform the diago
     lwork  = NINT(REAL(work(1), dp))
-    lrwork = NINT(REAL(rwork(1), dp))
-
-    deallocate(work)
-    allocate(work(lwork))
+    lrwork = NINT(rwork(1))
+    liwork = MAX(1, iwork(1))
+    deallocate(work, rwork, iwork)
+    allocate(work(lwork), rwork(lrwork), iwork(liwork))
     select case(flavor)
+    case('r', 'R')
+      call PZHEEVR('V', 'A', 'L', nglobal, matrix, 1, 1, desc, 0.0_dp, 0.0_dp, 0, 0, &
+                   neigval, neigvec, eigval, eigvec, 1, 1, desc_eigvec, &
+                   work, lwork, rwork, lrwork, iwork, liwork, info)
     case default
       call PZHEEV('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, rwork, lrwork, info)
     end select
-
-    deallocate(work)
-
+    deallocate(work, rwork, iwork)
 
     matrix(:, :) = eigvec(:, :)
 
