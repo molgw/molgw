@@ -1209,6 +1209,9 @@ subroutine diagonalize_scalapack_dp(flavor, scalapack_block_min, matrix_global, 
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descm(:)     = 0
+    descm(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Diagonalization using SCALAPACK with a grid', nprow, ' x ', npcol
 
     ! Find the master
@@ -1291,6 +1294,9 @@ subroutine diagonalize_scalapack_cdp(flavor, scalapack_block_min, matrix_global,
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descm(:)     = 0
+    descm(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Diagonalization using SCALAPACK with a grid', nprow, ' x ', npcol
 
     ! Find the master
@@ -1385,6 +1391,9 @@ subroutine matmul_ab_scalapack_dp(scalapack_block_min, a_matrix, b_matrix, c_mat
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descc(:)     = 0
+    descc(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Matrix product using SCALAPACK with a grid', nprow, ' x ', npcol
 
     !
@@ -1496,6 +1505,9 @@ subroutine matmul_ab_scalapack_cdp(scalapack_block_min, a_matrix, b_matrix, c_ma
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descc(:)     = 0
+    descc(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Matrix product using SCALAPACK with a grid', nprow, ' x ', npcol
 
     !
@@ -1613,6 +1625,9 @@ subroutine matmul_abc_scalapack_dp(scalapack_block_min, a_matrix, b_matrix, c_ma
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descd(:)     = 0
+    descd(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Matrix product using SCALAPACK with a grid', nprow, ' x ', npcol
 
 
@@ -1766,6 +1781,9 @@ subroutine matmul_abc_scalapack_cdp(scalapack_block_min, a_matrix, b_matrix, c_m
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descd(:)     = 0
+    descd(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Matrix product using SCALAPACK with a grid', nprow, ' x ', npcol
 
 
@@ -1926,6 +1944,9 @@ subroutine matmul_transaba_scalapack_dp(scalapack_block_min, a_matrix, b_matrix,
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descc(:)     = 0
+    descc(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Matrix product using SCALAPACK with a grid', nprow, ' x ', npcol
 
     !
@@ -2077,6 +2098,9 @@ subroutine matmul_transaba_scalapack_cdp(scalapack_block_min, a_matrix, b_matrix
     call BLACS_GET( -1, 0, cntxt )
     call BLACS_GRIDINIT( cntxt, 'R', nprow, npcol )
     call BLACS_GRIDINFO( cntxt, nprow, npcol, iprow, ipcol )
+    ! ranks outside the grid get the invalid context -1: they skip the grid operations in gather_distributed_copy
+    descc(:)     = 0
+    descc(CTXT_) = cntxt
     write(stdout, '(a, i4, a, i4)') ' Matrix product using SCALAPACK with a grid', nprow, ' x ', npcol
 
     !
