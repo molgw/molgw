@@ -212,6 +212,7 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
   if( ALLOCATED(res_hist) ) then
     res_hist(:, :, :, 2:)   = res_hist(:, :, :, 1:nhistmax-1)
   end if
+  if( PRESENT(x_aux) .OR. PRESENT(ham_kerker) ) call timer_kerker_mixing%start()
   if( PRESENT(x_aux) ) then
     if( .NOT. ALLOCATED(x_hist) ) then
       allocate(x_hist(SIZE(x_aux), nhistmax))
@@ -228,6 +229,7 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
     hk_hist(:, :, 2:) = hk_hist(:, :, 1:nhistmax-1)
     call create_distributed_copy(ham_kerker, desch, hk_hist(:, :, 1))
   end if
+  if( PRESENT(x_aux) .OR. PRESENT(ham_kerker) ) call timer_kerker_mixing%stop()
   if( ALLOCATED(a_matrix_hist) ) then
     a_matrix_hist(2:, 2:) = a_matrix_hist(1:nhistmax-1, 1:nhistmax-1)
     a_matrix_hist(1, :)   = 0.0_dp
@@ -266,6 +268,7 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
   end if
 
   ! The auxiliary density and the Kerker correction follow the hamiltonian with the same mixing coefficients
+  if( PRESENT(x_aux) .OR. PRESENT(ham_kerker) ) call timer_kerker_mixing%start()
   if( PRESENT(x_aux) ) then
     if( mixing_scheme == 'SIMPLE' ) then
       if( nhist_current >= 2 ) x_hist(:, 1) = alpha_mixing * x_hist(:, 1) + (1.0_dp - alpha_mixing) * x_hist(:, 2)
@@ -292,6 +295,7 @@ subroutine hamiltonian_prediction(s_matrix, x_matrix, p_matrix, ham, etot, x_aux
     end do
     deallocate(hk_mix, hk_global)
   end if
+  if( PRESENT(x_aux) .OR. PRESENT(ham_kerker) ) call timer_kerker_mixing%stop()
 
   ! p_matrix_in(:,:,:) = p_matrix(:,:,:)
   call create_distributed_copy(p_matrix, desch, p_matrix_in)

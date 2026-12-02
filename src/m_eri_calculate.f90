@@ -761,13 +761,16 @@ end subroutine calculate_eri_ri
 
 
 !=========================================================================
-subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_auxil, eri_2center_out)
+subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_auxil, eri_2center_out, timed)
   type(basis_set), intent(inout) :: auxil_basis
   real(dp), intent(in)           :: rcut
   logical, intent(in), optional   :: mask_auxil(:)
   ! When present, the integrals are returned in eri_2center_out and eri_2center is left untouched
   real(dp), allocatable, intent(inout), optional :: eri_2center_out(:, :)
+  ! When .FALSE., the 2-center integral timers are left to the caller
+  logical, intent(in), optional   :: timed
   !=====
+  logical                      :: timed_
   real(dp), allocatable         :: v2c(:, :)
   logical                      :: is_longrange
   integer                      :: ishell, kshell
@@ -794,10 +797,15 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
   integer(C_INT) :: shls(2)
   !=====
 
-  if( TIMING_current_stage == TIMING_POSTSCF ) then
-    call timer_tddft_eri_2center_ints%start()
-  else
-    call timer_eri_2center_ints%start()
+  timed_ = .TRUE.
+  if( PRESENT(timed) ) timed_ = timed
+
+  if( timed_ ) then
+    if( TIMING_current_stage == TIMING_POSTSCF ) then
+      call timer_tddft_eri_2center_ints%start()
+    else
+      call timer_eri_2center_ints%start()
+    end if
   end if
 
 
@@ -1011,10 +1019,12 @@ subroutine calculate_integrals_eri_2center_scalapack(auxil_basis, rcut, mask_aux
   end if
 
 
-  if( TIMING_current_stage == TIMING_POSTSCF ) then
-    call timer_tddft_eri_2center_ints%stop()
-  else
-    call timer_eri_2center_ints%stop()
+  if( timed_ ) then
+    if( TIMING_current_stage == TIMING_POSTSCF ) then
+      call timer_tddft_eri_2center_ints%stop()
+    else
+      call timer_eri_2center_ints%stop()
+    end if
   end if
 
 end subroutine calculate_integrals_eri_2center_scalapack

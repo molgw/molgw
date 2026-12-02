@@ -68,6 +68,8 @@ module m_timing
   type(timer), target :: timer_eri_3center
   type(timer), target :: timer_eri_3center_ints
   type(timer), target :: timer_eri_3center_matmul
+  type(timer), target :: timer_kerker_init
+  type(timer), target :: timer_kerker_erf_ints
   type(timer), target :: timer_eri_3center_ao2mo
   type(timer), target :: timer_eri_4center_ao2mo
 
@@ -96,6 +98,7 @@ module m_timing
   type(timer), target :: timer_dft_vxc
   type(timer), target :: timer_diago_hamiltonian
   type(timer), target :: timer_diis
+  type(timer), target :: timer_kerker_mixing
   type(timer), target :: timer_restart_file
   type(timer), target :: timer_fno
   type(timer), target :: timer_force
@@ -254,6 +257,8 @@ subroutine init_timers()
   call timer_eri_3center%init('3-center integrals')
   call timer_eri_3center_ints%init('Integrals evaluation')
   call timer_eri_3center_matmul%init('Matrix multiplication')
+  call timer_kerker_init%init('Kerker initialization')
+  call timer_kerker_erf_ints%init('Erf-attenuated 2-center integrals')
   call timer_eri_3center_ao2mo%init('3-center AO to MO transform')
   call timer_eri_4center_ao2mo%init('4-center AO to MO transform')
 
@@ -281,6 +286,7 @@ subroutine init_timers()
   call timer_dft_vxc%init('Setting up Vxc')
   call timer_diago_hamiltonian%init('Hamiltonian diagonalization')
   call timer_diis%init('Pulay DIIS mixing')
+  call timer_kerker_mixing%init('Kerker mixing')
   call timer_restart_file%init('RESTART file writing')
   call timer_fno%init('Virtual FNO generation')
   call timer_force%init('Forces')
@@ -536,6 +542,8 @@ subroutine output_timers()
   call timer_eri_3center%print(1)
   call timer_eri_3center_ints%print(2)
   call timer_eri_3center_matmul%print(2)
+  call timer_kerker_init%print(1)
+  call timer_kerker_erf_ints%print(2)
   call timer_overlap%print(1)
   call timer_approx_ham%print(1)
   call timer_hamiltonian_kin%print(1)
@@ -563,6 +571,7 @@ subroutine output_timers()
   call timer_pbc_potential_to_hao%print(1)
   call timer_diago_hamiltonian%print(1)
   call timer_diis%print(1)
+  call timer_kerker_mixing%print(1)
   call timer_restart_file%print(1)
   call timer_fno%print(1)
   call timer_force%print(1)

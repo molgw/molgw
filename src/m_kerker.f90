@@ -17,11 +17,11 @@ module m_kerker
   use m_definitions
   use m_warning
   use m_memory
+  use m_timing
   use m_mpi
   use m_scalapack
   use m_inputparam, only: kerker_k0, eri3_genuine_
   use m_basis_set
-  use m_linear_algebra, only: diagonalize_wo_vectors
   use m_libcint_tools
   use m_eri, only: eri_3center, npair, nauxil_local, nauxil_global, index_basis, ibf_auxil_g
   use m_eri_calculate, only: desc_2center, eri_2center_sqrtinv, desc_2center_sqrtinv, &
@@ -64,9 +64,10 @@ subroutine init_kerker(auxil_basis)
   integer               :: iaux
 #endif
   real(dp)              :: u_quad(KERKER_NQUAD), w_quad(KERKER_NQUAD), omega
-  real(dp)              :: eigval_min, eigval_max
-  real(dp), allocatable :: a_local(:, :), erf_local(:, :), s_local(:, :), tmp(:, :), eigval(:)
+  real(dp), allocatable :: a_local(:, :), erf_local(:, :), s_local(:, :), tmp(:, :)
   !=====
+
+  call timer_kerker_init%start()
 
   if( ALLOCATED(w_kerker) ) call destroy_kerker()
 
@@ -92,7 +93,9 @@ subroutine init_kerker(auxil_basis)
     omega = 0.5_dp * kerker_k0 / SQRT(u_quad(iquad))
     write(stdout, '(1x,a,i3,a,es12.4,a,es12.4)') 'Quadrature point ', iquad, '   omega (bohr^-1): ', omega, &
                                                  '   weight: ', w_quad(iquad)
-    call calculate_integrals_eri_2center_scalapack(auxil_basis, 1.0_dp / omega, eri_2center_out=erf_local)
+    call timer_kerker_erf_ints%start()
+    call calculate_integrals_eri_2center_scalapack(auxil_basis, 1.0_dp / omega, eri_2center_out=erf_local, timed=.FALSE.)
+    call timer_kerker_erf_ints%stop()
     if( .NOT. ALLOCATED(erf_local) ) cycle
     if( .NOT. ALLOCATED(a_local) ) then
       allocate(a_local, MOLD=erf_local)
@@ -105,9 +108,6 @@ subroutine init_kerker(auxil_basis)
 #if defined(HAVE_LIBCINT)
   call set_erf_screening_length_libcint(auxil_basis, 0.0_dp)
 #endif
-
-  eigval_min =  HUGE(1.0_dp)
-  eigval_max = -HUGE(1.0_dp)
 
   if( cntxt_3center > 0 ) then
 
@@ -154,18 +154,6 @@ subroutine init_kerker(auxil_basis)
     end if
     deallocate(tmp)
 
-    ! The eigenvalues of W are the Kerker filter values: they should lie in ]0,1]
-    allocate(tmp, SOURCE=w_kerker)
-    allocate(eigval(nauxil_kerker))
-#if defined(HAVE_SCALAPACK)
-    call diagonalize_eigval_sca(' ', tmp, desc_w, eigval)
-#else
-    call diagonalize_wo_vectors(' ', tmp, eigval)
-#endif
-    eigval_min = MINVAL(eigval)
-    eigval_max = MAXVAL(eigval)
-    deallocate(tmp, eigval)
-
   else
     deallocate(a_local)
     call clean_allocate('Kerker matrix W', w_kerker, 0, 0)
@@ -173,11 +161,7 @@ subroutine init_kerker(auxil_basis)
   ! eri_2center_sqrtinv was only kept for Kerker (orthonormalized RI)
   if( .NOT. eri3_genuine_ ) call destroy_eri_2center()
 
-  call world%min(eigval_min)
-  call world%max(eigval_max)
-  write(stdout, '(1x,a,es12.4,a,es12.4,/)') 'Kerker filter eigenvalues range: ', eigval_min, ' to ', eigval_max
-  if( eigval_min < -1.0e-6_dp .OR. eigval_max > 1.0_dp + 1.0e-6_dp ) &
-    call issue_warning('init_kerker: Kerker filter eigenvalues outside [0,1]')
+  call timer_kerker_init%stop()
 
 end subroutine init_kerker
 

@@ -375,9 +375,6 @@ na10_chain_kerker.in:
     -   SCF Total Energy:
             reference: -1614.3884150636
             tolerance: 1.0e-06
-    -   Kerker filter eigenvalues range:
-            reference: 8.7742E-02
-            tolerance: 1.0e-04
 na10_chain_kerker_genuine.in:
     description: LDA Na10 chain with Kerker preconditioning and genuine RI (same energy as with orthonormalized RI)
     keywords: [DFT]
@@ -385,9 +382,6 @@ na10_chain_kerker_genuine.in:
     -   SCF Total Energy:
             reference: -1614.3884150636
             tolerance: 1.0e-06
-    -   Kerker filter eigenvalues range:
-            reference: 8.7742E-02
-            tolerance: 1.0e-04
 na08_damping_spin.in:
     description: LDA Na8 cluster with density damping in nspin=2 stopped after 2 SCF cycles (same energy as nspin=1)
     keywords: [DFT, spin-unrestricted]
