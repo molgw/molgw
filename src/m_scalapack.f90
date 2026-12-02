@@ -1118,6 +1118,10 @@ subroutine diagonalize_outofplace_sca_dp(flavor, matrix, desc, eigval, eigvec, d
       allocate(iwork(liwork))
       call PDSYEVD('V', 'L', nglobal, matrix, 1, 1, desc, eigval, eigvec, 1, 1, desc_eigvec, work, lwork, iwork, liwork, info)
       deallocate(iwork)
+      if( info /= 0 ) then
+        write(msg, '(a,i8,a)') 'diagonalize_outofplace_sca_dp: PDSYEVD returned info=', info, '. Use the diago flavor R'
+        call die(msg)
+      end if
 
     case('x', 'X')
       lwork = -1
