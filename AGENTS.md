@@ -341,7 +341,7 @@ python3 run_testsuite.py --list
 
 ## Version and History
 
-- Current version: 3.4 (from `utils/molgw/molgw/__init__.py`)
+- Current version: 3.5 (from `utils/molgw/molgw/__init__.py`)
 - License: GNU General Public License v3 or later
 - Main author: Fabien Bruneval; contributors listed in `README.md`
 

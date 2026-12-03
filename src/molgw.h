@@ -12,7 +12,7 @@
 #endif
 
 #if !defined(MOLGW_VERSION)
-#define MOLGW_VERSION "3.4"
+#define MOLGW_VERSION "3.5"
 #endif
 
 #if !defined(NO_LIBCINT)

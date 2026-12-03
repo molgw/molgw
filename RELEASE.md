@@ -6,12 +6,16 @@
 
 ### Overview
 
+- Self-consistent GW and GF2 at finite temperature with the intermediate representation basis
+- Analytic forces for HF and DFT (LDA, GGA, global hybrids) with RI
+- RT-TDDFT with moving pseudopotentials
 - Faster diagonalizations with ELPA for CPU and GPU
 - RESTART from a different basis made safer
-- RESTART from a optmized virtual orbital space
+- RESTART from an optimized virtual orbital space
 - Linking with accelerated integral library `qcint`
 - Interface with CC4S
 - Now available the HF/DFT Bogoliubov methods for molecular systems
+- Experimental: periodic boundary conditions at the Gamma point for ground-state HF/DFT with GTH pseudopotentials
 - Bug fixes (including GTH pseudopotential)
 - Vast refactoring and beautifications with Claude
 
@@ -22,6 +26,7 @@
 - Marc Sarraute (AS+)
 - Guillaume Piris (SRMP, CEA, Université Paris-Saclay, France)
 - Caroline McKeon (UC Berkeley, USA)
+- Wang Shengrui (Beijing Normal University, China)
 
 ### Changes affecting the usage
 
@@ -29,23 +34,39 @@
 - Positive semi-definite version of GW+2SOSEX self-energy
 - Export data to CC4S for MP2 or coupled-cluster post-processing
 - Import Coulomb integrals and HF eigenvalues in the CC4S formats
-- Possibility to rename the yaml output file with `yaml_output` input variable
 - Possibility to rename the RESTART input file with `restart_input` input variable
 - Modern ELPA for CPU and GPU
-- RT-TDDFT with pseudopotential
-- Linear-response TDDFT and BSE output of non-interacting electron-hole pair contribution
+- RT-TDDFT with pseudopotentials and projectiles made of several atoms (`natom_projectile`), ghost atoms (`nghost_projectile`), electron translation factor in the ECP (`include_etf_in_ecp`), and projectile population tuning (`scf_energy_shift`)
+- Linear-response TDDFT and BSE output of the non-interacting electron-hole pair contribution (`print_bare_energy`) and of the transition dipoles (`print_transition_dipole`)
+- Self-consistent GW and GF2 with `postscf='SCGW'` or `postscf='SCGF2'` (`scgw_*` input variables)
+- Forces at the input geometry with `move_nuclei='force'` (requires LIBCINT)
+- Experimental: periodic systems (ground-state HF/DFT only) defined by `a1`, `a2`, `a3` or `poscar_file`, with plane-wave auxiliary basis controlled by `fft_*` input variables
+- New positive semi-definite TDHF self-energies `postscf='SIGMA_TDHF_PSD'` and `'SIGMA_TDSCHF_PSD'` (`selfenergy_tdhf_*` input variables)
+- Correlated density matrices from MP2, idPT2, idGW, and RPA; singles contribution to MP2 and RPA energies with `correlation_singles`
+- Read and write MOLDEN files with `read_molden` and `print_molden`
+- NOFT: ADAM orbital optimizer, new functionals PNOF5_SUP, PNOF7_SUP, PNOF7_PHASES, analytic pCCD gradients, HFB
+- Resolution-of-the-identity in the TDDFT kernel with `tddft_kernel_auxil`
+- `frozencore` is now a character variable: `'no'`, `'manual'` (default, uses `ncoreg` and `ncorew`), `'yes'`/`'molgw'`, `'gaussian'`. `tddft_frozencore` is removed.
+- molgw.yaml: the `scf is converged` key is replaced by an `scf loop` block; new entries for forces, dipole, transition nature, natural occupations, and git commit
+- The molgw python module is split into submodules (gw100, core65, ml23, acc24, statistics)
+- New auxiliary basis sets Def2-universal-JKFIT and Def2-TZVPP-RIFIT, and new GTH basis sets and pseudopotentials
 
 ### Changes affecting the results
 
 - Adding an orthogonalization step when reading a RESTART file using a different basis
 - Bug fix for range-separated hybrid in LR-TDDFT when alpha=0, beta /= 0
-- Spectral functions in files `selfenergy_XX_stateYYYY.dat` had incorrect eta sign 
+- Spectral functions in files `selfenergy_XX_stateYYYY.dat` had incorrect eta sign
 - Bug fix for GTH pseudopotentials
+- X2C is now built from the large component only and renormalized with Lambda^-1/2
+- Linearized quasiparticle energies with Pade self-energies are expanded at E0 instead of the Fermi energy
+- Default `nscf` changed from 50 to 100; default `noft_nr_occ` changed from 'no' to 'yes'
 
 ### Changes affecting the compilation
 
-- Possibility to linking against `qcint` or `libcint` without any change
+- Possibility to link against `qcint` or `libcint` without any change
 - ELPA flags should be set up to benefit from ELPA acceleration (`-DHAVE_ELPA` CPP flag, `ELPA` for libs, `ELPA_INCS` for the fortran module)
+- Optional library sparse-ir for self-consistent GW and GF2 (`SPARSEIR_ROOT` and `-DHAVE_SPARSE_IR` CPP flag)
+- The Makefile variable `FFTW` is renamed `FFTW3`. FFTW3 is required for periodic boundary conditions.
 
 ### Changes affecting the developers
 
@@ -53,6 +74,7 @@
 - Testsuite has been refactored. The main file is now `tests/inputs/testsuite.yaml`.
 `run_testsuite.py` has many more options, including a keyword-based selection of tests.
 - New timers objects in place of the integer-based architecture
+- An `AGENTS.md` file gives guidance to coding agents. The test suite checks that molgw.yaml is valid and can test its values with `checks_yaml`.
 
 ---
 

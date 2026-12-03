@@ -12,7 +12,7 @@ molgw module contains classes and modules to automate running and reading of MOL
 """
 
 __author__ = "Fabien Bruneval"
-__version__ = "3.4"
+__version__ = "3.5"
 
 from .errors import MolgwError
 from .constants import bohr_ang, Ha_eV, c_speedlight, periodic_table, z_element, get_element_symbol

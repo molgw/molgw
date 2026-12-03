@@ -80,6 +80,7 @@ Optional libraries
 - [FFTW3](https://www.fftw.org/) for fast Fourier transforms
 - [HDF5](https://www.hdfgroup.org/) for HDF5 output of some matrices (see `~molgw/HDF5_INSTALL.md`)
 - [QCINT](https://github.com/sunqm/qcint) can replace LIBCINT for faster integrals
+- [sparse-ir](https://github.com/SpM-lab/sparse-ir-rs) for self-consistent GW and GF2 (`postscf='SCGW'` or `postscf='SCGF2'`)
 
 
 ## Basis sets
