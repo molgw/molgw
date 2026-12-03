@@ -15,13 +15,6 @@
      $                        LAMBDA, X1, IX, JX, DESCX, X2, WORK,
      $                        LWORK, IWORK, LIWORK, INFO )
 *
-#if defined(HAVE_ELPA_OLD)
-#if defined(HAVE_MPI)
-      USE MPI,only: MPI_COMM_WORLD
-#endif
-      USE ELPA1
-      USE ELPA
-#endif
       IMPLICIT NONE
 *
 *     .. Scalar Arguments ..
@@ -277,10 +270,6 @@
       DOUBLE PRECISION   PDLAMCH
       INTEGER,ALLOCATABLE ::         ICLUSTR(:)
       DOUBLE PRECISION,ALLOCATABLE :: GAP(:)
-#if defined(HAVE_ELPA_OLD)
-      LOGICAL         :: SUCCESS
-      INTEGER         :: COMM_ROW,COMM_COL
-#endif
 *     ..
 *     .. Intrinsic Functions ..
       INTRINSIC          DBLE, DSQRT
@@ -428,7 +417,6 @@
 *     Diagonalization: V**T * (L**T * K * L) * V = diag(lambda).
 *
       T_DIAG = MPI_WTIME()
-#if !defined(HAVE_ELPA_OLD)
       SELECT CASE(FLAVOR)
       CASE('r','R')
          CALL PDSYEVR( 'V', 'A', 'L', N, K, IK, JK, DESCK, ZERO, ZERO,
@@ -452,16 +440,6 @@
      $        IX, JX, DESCX, WORK( INDWORK ), LLWORK, ITMP )
       END SELECT
 
-#else
-      ITMP = GET_ELPA_COMMUNICATORS(MPI_COMM_WORLD,MYROW,MYCOL,
-     $                              COMM_ROW,COMM_COL)
-      SUCCESS = ELPA_SOLVE_EVP_REAL(N, N, K, DESCK(LLD_), LAMBDA,
-     $                  X1, DESCX(LLD_),
-     $                  DESCK(MB_), MCOLS,
-     $                  COMM_ROW, COMM_COL, MPI_COMM_WORLD)
-      ITMP = -1
-      IF (SUCCESS) ITMP = 0
-#endif
       T_DIAG = MPI_WTIME() - T_DIAG
 *      IF ( MYROW+MYCOL .EQ. 0 )
 *     $   WRITE( *, * ) 't_diag = ', T_DIAG, ';'
